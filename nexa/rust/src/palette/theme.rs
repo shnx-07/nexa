@@ -29,6 +29,11 @@ pub fn nexa_config_dir() -> PathBuf {
     PathBuf::from(home).join(".config/nexa/config")
 }
 
+pub fn nexa_user_dir() -> PathBuf {
+    let home = env::var("HOME").unwrap_or_else(|_| String::from("."));
+    PathBuf::from(home).join(".config/nexa/user")
+}
+
 pub fn cache_dir() -> PathBuf {
     let home = env::var("HOME").unwrap_or_else(|_| String::from("."));
     PathBuf::from(home).join(".cache/nexa")
@@ -135,6 +140,7 @@ fn get_role(
 pub fn matugen_to_canonical(
     data: &serde_json::Value,
     mode: &str,
+    style: &str,
 ) -> Result<serde_json::Value, String> {
     let colors_obj = data
         .get("colors")
@@ -142,6 +148,7 @@ pub fn matugen_to_canonical(
         .ok_or_else(|| "Missing colors in matugen json".to_string())?;
 
     let is_light = mode.eq_ignore_ascii_case("light");
+    let is_accents_only = style == "wallpaperAccents";
 
     let req = |role: &str, fallbacks: &[&str]| -> String {
         get_role(colors_obj, role, fallbacks).unwrap_or_else(|| "#808080".into())
@@ -149,6 +156,7 @@ pub fn matugen_to_canonical(
 
     let mut colors = serde_json::Map::new();
 
+    // Vibrant Accents extracted from wallpaper via Matugen
     colors.insert("primary".into(), req("primary", &[]).into());
     colors.insert("on_primary".into(), req("on_primary", &[]).into());
     colors.insert("primary_container".into(), req("primary_container", &[]).into());
@@ -164,30 +172,87 @@ pub fn matugen_to_canonical(
     colors.insert("tertiary_container".into(), req("tertiary_container", &[]).into());
     colors.insert("on_tertiary_container".into(), req("on_tertiary_container", &[]).into());
 
-    colors.insert("background".into(), req("background", &[]).into());
-    colors.insert("on_background".into(), req("on_background", &[]).into());
+    if is_accents_only {
+        if is_light {
+            // Clean neutral Light Foundation (Ryoku-grade paper & ink)
+            colors.insert("background".into(), "#f6f7fb".into());
+            colors.insert("on_background".into(), "#111218".into());
 
-    colors.insert("surface".into(), req("surface", &[]).into());
-    colors.insert("surface_dim".into(), req("surface_dim", &["surface"]).into());
-    colors.insert("surface_bright".into(), req("surface_bright", &["surface_container_highest"]).into());
-    colors.insert("surface_variant".into(), req("surface_variant", &["surface_container_high"]).into());
-    colors.insert("surface_container_lowest".into(), req("surface_container_lowest", &["surface_dim", "surface"]).into());
-    colors.insert("surface_container_low".into(), req("surface_container_low", &["surface"]).into());
-    colors.insert("surface_container".into(), req("surface_container", &[]).into());
-    colors.insert("surface_container_high".into(), req("surface_container_high", &["surface_container"]).into());
-    colors.insert("surface_container_highest".into(), req("surface_container_highest", &["surface_container_high"]).into());
+            colors.insert("surface".into(), "#ffffff".into());
+            colors.insert("surface_dim".into(), "#ebedf3".into());
+            colors.insert("surface_bright".into(), "#ffffff".into());
+            colors.insert("surface_variant".into(), "#e4e6ee".into());
+            colors.insert("surface_container_lowest".into(), "#ffffff".into());
+            colors.insert("surface_container_low".into(), "#f6f7fb".into());
+            colors.insert("surface_container".into(), "#edeff5".into());
+            colors.insert("surface_container_high".into(), "#e4e6ee".into());
+            colors.insert("surface_container_highest".into(), "#dcdee8".into());
 
-    colors.insert("on_surface".into(), req("on_surface", &[]).into());
-    colors.insert("on_surface_variant".into(), req("on_surface_variant", &[]).into());
+            colors.insert("on_surface".into(), "#111218".into());
+            colors.insert("on_surface_variant".into(), "#555866".into());
 
-    colors.insert("inverse_surface".into(), req("inverse_surface", &[]).into());
-    colors.insert("inverse_on_surface".into(), req("inverse_on_surface", &[]).into());
-    colors.insert("inverse_primary".into(), req("inverse_primary", &[]).into());
+            colors.insert("inverse_surface".into(), "#111218".into());
+            colors.insert("inverse_on_surface".into(), "#ffffff".into());
+            colors.insert("inverse_primary".into(), req("inverse_primary", &[]).into());
 
-    colors.insert("outline".into(), req("outline", &[]).into());
-    colors.insert("outline_variant".into(), req("outline_variant", &[]).into());
-    colors.insert("shadow".into(), req("shadow", &[]).into());
-    colors.insert("scrim".into(), req("scrim", &["shadow"]).into());
+            colors.insert("outline".into(), "#b0b3c2".into());
+            colors.insert("outline_variant".into(), "#cbcedb".into());
+            colors.insert("shadow".into(), "#000000".into());
+            colors.insert("scrim".into(), "#000000".into());
+        } else {
+            // Deep obsidian / pitch-black neutral Dark Foundation (Ryoku-grade)
+            colors.insert("background".into(), "#0a0b10".into());
+            colors.insert("on_background".into(), "#e6e7ec".into());
+
+            colors.insert("surface".into(), "#0f1017".into());
+            colors.insert("surface_dim".into(), "#0a0b10".into());
+            colors.insert("surface_bright".into(), "#1e202c".into());
+            colors.insert("surface_variant".into(), "#1d1f2b".into());
+            colors.insert("surface_container_lowest".into(), "#0a0b10".into());
+            colors.insert("surface_container_low".into(), "#12131b".into());
+            colors.insert("surface_container".into(), "#171822".into());
+            colors.insert("surface_container_high".into(), "#1d1f2b".into());
+            colors.insert("surface_container_highest".into(), "#242635".into());
+
+            colors.insert("on_surface".into(), "#e6e7ec".into());
+            colors.insert("on_surface_variant".into(), "#9da1b2".into());
+
+            colors.insert("inverse_surface".into(), "#e6e7ec".into());
+            colors.insert("inverse_on_surface".into(), "#0a0b10".into());
+            colors.insert("inverse_primary".into(), req("inverse_primary", &[]).into());
+
+            colors.insert("outline".into(), "#3d4052".into());
+            colors.insert("outline_variant".into(), "#282a36".into());
+            colors.insert("shadow".into(), "#000000".into());
+            colors.insert("scrim".into(), "#000000".into());
+        }
+    } else {
+        // Full Wallpaper Spectrum (Material You tonal generation)
+        colors.insert("background".into(), req("background", &[]).into());
+        colors.insert("on_background".into(), req("on_background", &[]).into());
+
+        colors.insert("surface".into(), req("surface", &[]).into());
+        colors.insert("surface_dim".into(), req("surface_dim", &["surface"]).into());
+        colors.insert("surface_bright".into(), req("surface_bright", &["surface_container_highest"]).into());
+        colors.insert("surface_variant".into(), req("surface_variant", &["surface_container_high"]).into());
+        colors.insert("surface_container_lowest".into(), req("surface_container_lowest", &["surface_dim", "surface"]).into());
+        colors.insert("surface_container_low".into(), req("surface_container_low", &["surface"]).into());
+        colors.insert("surface_container".into(), req("surface_container", &[]).into());
+        colors.insert("surface_container_high".into(), req("surface_container_high", &["surface_container"]).into());
+        colors.insert("surface_container_highest".into(), req("surface_container_highest", &["surface_container_high"]).into());
+
+        colors.insert("on_surface".into(), req("on_surface", &[]).into());
+        colors.insert("on_surface_variant".into(), req("on_surface_variant", &[]).into());
+
+        colors.insert("inverse_surface".into(), req("inverse_surface", &[]).into());
+        colors.insert("inverse_on_surface".into(), req("inverse_on_surface", &[]).into());
+        colors.insert("inverse_primary".into(), req("inverse_primary", &[]).into());
+
+        colors.insert("outline".into(), req("outline", &[]).into());
+        colors.insert("outline_variant".into(), req("outline_variant", &[]).into());
+        colors.insert("shadow".into(), req("shadow", &[]).into());
+        colors.insert("scrim".into(), req("scrim", &["shadow"]).into());
+    }
 
     // Standard semantics
     colors.insert("error".into(), (if is_light { "#bb1b28" } else { "#f0757f" }).into());
@@ -209,6 +274,29 @@ pub fn matugen_to_canonical(
     colors.insert("on_info".into(), (if is_light { "#ffffff" } else { "#062b37" }).into());
     colors.insert("info_container".into(), (if is_light { "#cdeaf4" } else { "#1c3e4a" }).into());
     colors.insert("on_info_container".into(), (if is_light { "#073240" } else { "#a3e0f5" }).into());
+
+    // Safe User-Override Layer (~/.config/nexa/user/user_theme.json)
+    let user_theme = nexa_user_dir().join("user_theme.json");
+    if user_theme.exists() {
+        if let Ok(content) = fs::read_to_string(&user_theme) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
+                let map = val.get("colors").and_then(|c| c.as_object()).or_else(|| val.as_object());
+                if let Some(user_colors) = map {
+                    for (k, v) in user_colors {
+                        if k.starts_with("//") {
+                            continue;
+                        }
+                        if let Some(hex_str) = v.as_str() {
+                            let clean = hex_str.trim();
+                            if clean.starts_with('#') {
+                                colors.insert(k.clone(), clean.to_lowercase().into());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     let mut rgb = serde_json::Map::new();
     for (k, v) in &colors {
@@ -350,6 +438,20 @@ pub fn render_canonical(canonical_path: &Path, mode: &str) -> Result<(), String>
     sync_chrome_theme(&palette_file, mode);
     set_gtk_color_preference(mode);
 
+    // Sync folder icons to active accent
+    let primary_hex = if palette_file.exists() {
+        if let Ok(text) = fs::read_to_string(&palette_file) {
+            text.lines()
+                .find(|l| l.starts_with("PRIMARY="))
+                .map(|l| l.split('=').nth(1).unwrap_or("").trim_matches('"').trim_matches('\'').to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    sync_folder_icons(primary_hex.as_deref());
+
     let gtk4_css = PathBuf::from(&home).join(".config/gtk-4.0/gtk.css");
     if gtk4_css.exists() {
         let _ = Command::new("touch").arg(&gtk4_css).status();
@@ -377,7 +479,7 @@ pub fn render_canonical(canonical_path: &Path, mode: &str) -> Result<(), String>
     Ok(())
 }
 
-pub fn generate_wallpaper_canonical(source: &Path, mode: &str) -> Result<PathBuf, String> {
+pub fn generate_wallpaper_canonical(source: &Path, mode: &str, style: &str) -> Result<PathBuf, String> {
     let home = env::var("HOME").unwrap_or_else(|_| String::from("."));
     let export_cfg = PathBuf::from(&home).join(".config/matugen/config-export.toml");
     let scheme_type = load_config().scheme_type;
@@ -408,7 +510,7 @@ pub fn generate_wallpaper_canonical(source: &Path, mode: &str) -> Result<PathBuf
     let raw_json: serde_json::Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("Failed to parse matugen export JSON: {e}"))?;
 
-    let canonical = matugen_to_canonical(&raw_json, mode)?;
+    let canonical = matugen_to_canonical(&raw_json, mode, style)?;
 
     let target_dir = cache_dir().join("theme");
     let _ = fs::create_dir_all(&target_dir);
@@ -476,9 +578,100 @@ pub fn apply() -> Result<(), String> {
             if theme_source.is_empty() {
                 return Err("No THEME_SOURCE configured in wallpaper.conf".into());
             }
-            let canonical = generate_wallpaper_canonical(Path::new(&theme_source), &cfg.mode)?;
+            let canonical = generate_wallpaper_canonical(Path::new(&theme_source), &cfg.mode, &cfg.style)?;
             render_canonical(&canonical, &cfg.mode)
         }
         _ => Err(format!("Unknown style: {}", cfg.style)),
+    }
+}
+
+pub fn sync_folder_icons(primary_hex: Option<&str>) {
+    let home = env::var("HOME").unwrap_or_else(|_| String::from("."));
+    let script = PathBuf::from(&home).join(".config/nexa/scripts/nexa-folders");
+    if script.exists() {
+        let mut cmd = Command::new(&script);
+        if let Some(hex) = primary_hex {
+            cmd.arg(hex);
+        }
+        let _ = cmd.status();
+    }
+}
+
+pub fn init_user_override_dir() {
+    let dir = nexa_user_dir();
+    if let Err(e) = fs::create_dir_all(&dir) {
+        eprintln!("Failed to create user override directory {}: {e}", dir.display());
+        return;
+    }
+
+    let readme_path = dir.join("README.md");
+    if !readme_path.exists() {
+        let readme = r##"# NEXA Safe User-Override Layer
+
+This directory (`~/.config/nexa/user/`) is your safe, persistent override zone.
+Files placed here are **never** modified or overwritten by upstream NEXA updates or Git pulls.
+
+## Supported Override Files
+
+1. **`user_theme.json`**:
+   Override specific Material 3 colors or semantic roles without modifying Matugen templates.
+   Example:
+   ```json
+   {
+     "colors": {
+       "primary": "#ffd043",
+       "secondary": "#ff9800",
+       "surface": "#121415"
+     }
+   }
+   ```
+
+2. **`user_settings.json`**:
+   Override persistent runtime flags and state overrides.
+
+3. **`user_binds.conf`**:
+   Custom user compositor or application shortcuts.
+"##;
+        let _ = fs::write(&readme_path, readme);
+    }
+
+    let template_theme = dir.join("user_theme.json");
+    if !template_theme.exists() {
+        let example = r##"{
+  "//": "Uncomment and define any Material 3 color role overrides below:",
+  "colors": {
+    "// primary": "#ffd043",
+    "// secondary": "#ff9800",
+    "// surface": "#141617"
+  }
+}
+"##;
+        let _ = fs::write(&template_theme, example);
+    }
+
+    println!("[OK] Initialized NEXA safe user-override layer at {}", dir.display());
+    println!("  - Readme: {}", readme_path.display());
+    println!("  - Theme template: {}", template_theme.display());
+}
+
+pub fn print_user_override_status() {
+    let dir = nexa_user_dir();
+    println!("NEXA Safe User-Override Layer");
+    println!("----------------------------");
+    println!("Directory: {}", dir.display());
+    if !dir.exists() {
+        println!("Status   : Not initialized. Run 'nexad user init' to create it.");
+        return;
+    }
+    println!("Status   : Active");
+
+    let entries = ["user_theme.json", "user_settings.json", "user_binds.conf", "README.md"];
+    for name in &entries {
+        let p = dir.join(name);
+        if p.exists() {
+            println!("  [OK] {name}");
+        } else {
+            println!("  [  ] {name} (optional)");
+        }
     }
 }

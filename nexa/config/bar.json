@@ -3,6 +3,7 @@
   "autohide": false,
   "floating": true,
   "height": 44,
+  "workspace_style": "devanagari",
   "show_workspaces": true,
   "show_title": true,
   "show_island": true,

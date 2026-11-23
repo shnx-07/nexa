@@ -1,108 +1,44 @@
 -- ============================================================
--- MONITOR CONFIGURATIONS (Clean Auto-Switch Single Display)
--- When HDMI connects -> HDMI is primary at 0x0, laptop disabled
--- When HDMI disconnects -> Laptop is primary at 0x0, HDMI disabled
+-- NEXA HYPRLAND MONITOR SUBSYSTEM (Modern Dynamic Architecture)
+-- Pure hardware-derived management with physical DPI autoscale,
+-- link training drift recovery, and user-override isolation.
 -- ============================================================
 
-local external = "HDMI-A-1"
-local ext_mode = "2560x1440@144"
-
-local laptop = "eDP-1"
-local lap_mode = "1920x1080@60"
-
-local function is_hdmi_connected()
-	local p = io.popen("cat /sys/class/drm/*HDMI*/status 2>/dev/null")
-	if p then
-		local out = p:read("*a")
-		p:close()
-		for line in out:gmatch("[^\r\n]+") do
-			-- Strictly match whole word "connected", never "disconnected"
-			if line:match("^%s*connected%s*$") then
-				return true
-			end
-		end
+local function optional(mod)
+	local ok, err = pcall(require, mod)
+	if not ok and not tostring(err):find("module '" .. mod .. "' not found") then
+		print("[NexaHypr] Error loading " .. mod .. ": " .. tostring(err))
 	end
-	return false
+	return ok
 end
 
--- ── Startup / Reload Declarations ───────────────────────────
-if is_hdmi_connected() then
-	-- HDMI is plugged in: External monitor is primary at 0x0, laptop screen off
+-- ── 1. Load Nexa Generated Drop-in Layout (if exists) ────────
+-- Regenerated automatically by `nexad display persist` / `autoscale`.
+local has_generated = optional("config.monitors_generated")
+
+-- ── 2. Fallback when no generated config exists yet ──────────
+if not has_generated then
+	-- Catch-all for monitors: safe preferred mode at scale 1
 	hl.monitor({
-		output = external,
-		mode = ext_mode,
-		position = "0x0",
+		output = "",
+		mode = "preferred",
+		position = "auto",
 		scale = 1,
-		disabled = false,
-	})
-	hl.monitor({
-		output = laptop,
-		disabled = true,
-	})
-else
-	-- HDMI is unplugged: Laptop screen is primary at 0x0, HDMI disabled
-	hl.monitor({
-		output = laptop,
-		mode = lap_mode,
-		position = "0x0",
-		scale = 1,
-		disabled = false,
-	})
-	hl.monitor({
-		output = external,
-		disabled = true,
+		supports_hdr = -1,
 	})
 end
 
--- ── Dynamic Hot-Plug Events ─────────────────────────────────
-hl.on("monitor.added", function(monitor)
-	local name = type(monitor) == "table" and (monitor.name or monitor.output) or tostring(monitor or "")
-	if name:find("HDMI") or name:find(external) then
-		-- 1. Enable external monitor as primary display at 0x0
-		hl.monitor({
-			output = name,
-			mode = ext_mode,
-			position = "0x0",
-			scale = 1,
-			disabled = false,
-		})
+-- ── 3. Load User Manual Overrides ───────────────────────────
+-- Custom hand-written rules in ~/.config/hypr/config/monitors_user.lua
+-- always win and are never overwritten.
+optional("config.monitors_user")
 
-		-- 2. Disable laptop screen (Hyprland natively migrates all workspaces/windows)
-		hl.monitor({
-			output = laptop,
-			disabled = true,
-		})
+-- ── 4. Dynamic Hotplug & Link Training Event Hooks ──────────
+local function on_display_change()
+	-- Trigger Nexa's production autoscale & drift settle engine, then restore wallpaper
+	local cmd = "sleep 0.5 && (command -v nexad >/dev/null 2>&1 && nexad display autoscale || true) && (command -v nexad >/dev/null 2>&1 && nexad wallpaper restore || true)"
+	hl.exec_cmd(cmd)
+end
 
-		-- 3. Restart Nexa cleanly and refresh wallpaper on external display
-		hl.exec_cmd(
-			"sleep 0.6 && ~/.config/nexa/scripts/nexa.sh restart && ~/.config/nexa/rust/target/release/nexad wallpaper restore"
-		)
-	end
-end)
-
-hl.on("monitor.removed", function(monitor)
-	local name = type(monitor) == "table" and (monitor.name or monitor.output) or tostring(monitor or "")
-	if name:find("HDMI") or name:find(external) or name == "" then
-		-- 1. Re-enable laptop screen as primary display at 0x0
-		hl.monitor({
-			output = laptop,
-			mode = lap_mode,
-			position = "0x0",
-			scale = 1,
-			disabled = false,
-		})
-
-		-- 2. Explicitly disable external monitor
-		hl.monitor({
-			output = external,
-			disabled = true,
-		})
-
-		-- 3. Restart Nexa cleanly and refresh wallpaper on laptop screen
-		hl.exec_cmd(
-			"sleep 0.6 && ~/.config/nexa/scripts/nexa.sh restart && ~/.config/nexa/rust/target/release/nexad wallpaper restore"
-		)
-	end
-end)
-
-
+hl.on("monitor.added", on_display_change)
+hl.on("monitor.removed", on_display_change)

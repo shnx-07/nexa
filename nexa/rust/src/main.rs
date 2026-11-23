@@ -12,7 +12,7 @@ pub mod wallpaper;
 // Re-exports so internal code and CLI commands continue to work seamlessly
 pub use core::{state, system};
 pub use desktop::{island, lock, power, shelf, workspace};
-pub use hardware::{audio, battery, brightness, network, screenFilter, screenTemp, sound};
+pub use hardware::{audio, battery, brightness, bt_audio, network, screenFilter, screenTemp, sound};
 pub use media_tools::{media, recorder, screenshot, snipping};
 pub use wallpaper::slideshow;
 pub use services::{
@@ -48,6 +48,8 @@ fn print_usage() {
   nexad weather info | refresh | set <location>
   nexad media matugen <art_source> | fetch <title> <artist> | status | info | watch | toggle | next | prev
   nexad palette media <art_source> | info <path>
+  nexad theme [apply|status|presets|preset <id>|style <style>|mode <mode>|folders [accent]]
+  nexad user [init|status]
   nexad state restore | save
   nexad display [info|daemon|auto|cycle|mode|enable|disable|toggle|scale|res|rotate|mirror|primary|save|profiles] ..."
     );
@@ -230,6 +232,11 @@ fn main() {
                     println!("{}", effect.args.join(" "));
                 }
                 "refresh" => wallpaper::refresh(),
+                "next" => {
+                    if let Err(e) = slideshow::next() {
+                        eprintln!("{e}");
+                    }
+                }
                 "slideshow" => {
                     if args.len() < 4 {
                         slideshow::print_status();
@@ -324,7 +331,23 @@ fn main() {
                         eprintln!("{e}");
                     }
                 }
+                "folders" | "icons" => {
+                    let accent = args.get(3).map(String::as_str);
+                    palette::theme::sync_folder_icons(accent);
+                }
                 _ => eprintln!("Unknown theme command: {}", args[2]),
+            }
+        }
+
+        "user" => {
+            if args.len() < 3 {
+                palette::theme::print_user_override_status();
+                return;
+            }
+            match args[2].as_str() {
+                "init" => palette::theme::init_user_override_dir(),
+                "status" => palette::theme::print_user_override_status(),
+                _ => eprintln!("Unknown user command: {}", args[2]),
             }
         }
 
@@ -615,6 +638,57 @@ fn main() {
                     }
                     _ => print_usage(),
                 },
+                "dns" => {
+                    let script = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
+                        .join(".config").join("nexa").join("scripts").join("nexa-dns");
+                    let mut cmd = std::process::Command::new(script);
+                    if args.len() > 3 {
+                        cmd.args(&args[3..]);
+                    }
+                    if let Ok(output) = cmd.output() {
+                        print!("{}", String::from_utf8_lossy(&output.stdout));
+                    }
+                }
+                "speedtest" => {
+                    let script = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
+                        .join(".config").join("nexa").join("scripts").join("nexa-speedtest");
+                    let mut cmd = std::process::Command::new(script);
+                    if args.len() > 3 {
+                        cmd.args(&args[3..]);
+                    }
+                    if let Ok(output) = cmd.output() {
+                        print!("{}", String::from_utf8_lossy(&output.stdout));
+                    }
+                }
+                "isolate" => {
+                    let sub = args.get(3).map(|s| s.as_str()).unwrap_or("status");
+                    match sub {
+                        "on" => {
+                            let _ = std::process::Command::new("nmcli").args(["networking", "off"]).status();
+                            println!("on");
+                        }
+                        "off" => {
+                            let _ = std::process::Command::new("nmcli").args(["networking", "on"]).status();
+                            println!("off");
+                        }
+                        "status" => {
+                            let out = std::process::Command::new("nmcli").args(["networking"]).output();
+                            if let Ok(o) = out {
+                                let st = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                                if st == "enabled" {
+                                    println!("off");
+                                } else {
+                                    println!("on");
+                                }
+                            } else {
+                                println!("unknown");
+                            }
+                        }
+                        _ => {
+                            eprintln!("Usage: nexad network isolate <status|on|off>");
+                        }
+                    }
+                }
                 _ => print_usage(),
             }
         }
@@ -928,6 +1002,12 @@ fn main() {
 
         "battery" => {
             if let Err(error) = battery::handle(&args[2..]) {
+                eprintln!("{error}");
+            }
+        }
+
+        "bt-audio" | "bluetooth-audio" | "btaudio" => {
+            if let Err(error) = bt_audio::handle(&args[2..]) {
                 eprintln!("{error}");
             }
         }

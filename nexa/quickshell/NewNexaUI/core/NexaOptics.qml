@@ -17,6 +17,11 @@ QtObject {
     property bool contactShadow: true
     property real shadowBlurFactor: 0.75
 
+    // Dynamic Power-Saver suppression state
+    property bool powerSaverActive: false
+    property bool dynamicOpticsReduction: true
+    readonly property bool powerSavingSuppressed: root.powerSaverActive && root.dynamicOpticsReduction
+
     property string activeShader: "none"
     property real shaderSpeed: 1.0
     property real shaderIntensity: 1.0
@@ -26,6 +31,7 @@ QtObject {
     property real globalShaderTime: 0.0
 
     readonly property string activeShaderFile: {
+        if (root.powerSavingSuppressed) return "";
         if (!root.activeShader || root.activeShader === "off" || root.activeShader === "none") return "";
         if (root.shaderPresets && root.shaderPresets[root.activeShader] && root.shaderPresets[root.activeShader].file) {
             return root.shaderPresets[root.activeShader].file;
@@ -39,7 +45,7 @@ QtObject {
     }
 
     property var _shaderClock: FrameAnimation {
-        running: root.activeShader !== "off" && root.activeShader !== "none"
+        running: !root.powerSavingSuppressed && root.activeShader !== "off" && root.activeShader !== "none"
         onTriggered: {
             root.globalShaderTime += frameTime * 1000.0;
         }
@@ -101,10 +107,26 @@ QtObject {
 
     property bool shaderPauseWhenHidden: false
 
+    property FileView _powerWatcher: FileView {
+        path: Quickshell.env("HOME") + "/.config/nexa/config/settings-state.json"
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const data = JSON.parse(text())
+                if (data) {
+                    if (data.power_saver_active !== undefined) root.powerSaverActive = data.power_saver_active
+                    if (data.dynamic_optics_reduction !== undefined) root.dynamicOpticsReduction = data.dynamic_optics_reduction
+                }
+            } catch (e) {}
+        }
+    }
+
     Component.onCompleted: {
         _glassWatcher.reload();
         _opticsWatcher.reload();
         _shadersWatcher.reload();
+        _powerWatcher.reload();
     }
 
     function setGlassMode(enabled) {

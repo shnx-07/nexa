@@ -90,6 +90,26 @@ pub fn build_layout_plan(
         }
     }
 
+    // Failsafe black-screen guard: Ensure at least one physically connected display is enabled.
+    // If all target configs are disabled (e.g. lid closed with no external, or bad config),
+    // force enable the internal panel or first connected display at preferred/1x.
+    if plan.enable_configs.is_empty() {
+        if let Some(fallback_mon) = snapshot.internal_monitor().or_else(|| snapshot.monitors.iter().find(|m| m.connected_in_drm)) {
+            eprintln!("[NexaDisplay] SAFETY GUARD: Plan had 0 enabled monitors. Forcing fallback on {}", fallback_mon.name);
+            plan.disable_configs.retain(|d| d.name != fallback_mon.name);
+            plan.enable_configs.push(TargetMonitorConfig {
+                name: fallback_mon.name.clone(),
+                enabled: true,
+                mode_spec: fallback_mon.preferred_mode.map(|m| m.to_hyprland_mode()).unwrap_or_else(|| "preferred".to_string()),
+                position: Position::ORIGIN,
+                scale: 1.0,
+                transform: Transform::Normal,
+                mirror_source: None,
+            });
+            plan.primary_monitor = fallback_mon.name.clone();
+        }
+    }
+
     Ok(plan)
 }
 
@@ -98,26 +118,38 @@ fn resolve_monitor_params(
     monitor: &Monitor,
     config: &DisplayConfigStore,
 ) -> (String, f32, Transform) {
+    let (raw_w, raw_h) = monitor
+        .preferred_mode
+        .or(monitor.current_mode)
+        .map(|m| (m.width, m.height))
+        .unwrap_or((1920, 1080));
+
     if let Some(pref) = config.preference_for_monitor(monitor) {
         let mode_spec = pref
             .preferred_mode_spec
             .clone()
             .or_else(|| monitor.preferred_mode.map(|m| m.to_hyprland_mode()))
             .unwrap_or_else(|| "preferred".to_string());
-        let scale = if pref.scale <= 0.0 { 1.0 } else { pref.scale };
-        return (mode_spec, scale, pref.transform);
+        let raw_scale = if pref.scale <= 0.0 { 1.0 } else { pref.scale };
+        let snapped_scale = crate::display::math::snap_scale(raw_w, raw_h, raw_scale);
+        return (mode_spec, snapped_scale, pref.transform);
     }
 
     let mode_spec = monitor
         .preferred_mode
         .map(|m| m.to_hyprland_mode())
         .unwrap_or_else(|| "preferred".to_string());
-    let scale = if monitor.scale <= 0.0 {
-        1.0
-    } else {
-        monitor.scale
-    };
-    (mode_spec, scale, monitor.transform)
+
+    let is_vm = crate::display::dpi::is_vm_guest();
+    let auto_scale = crate::display::dpi::autoscale_for_monitor(
+        &monitor.name,
+        raw_w,
+        raw_h,
+        monitor.physical_width,
+        is_vm,
+    );
+
+    (mode_spec, auto_scale, monitor.transform)
 }
 
 /// Calculates logical dimensions (width, height) of a monitor for a planned scale and transform.

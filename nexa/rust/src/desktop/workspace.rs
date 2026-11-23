@@ -500,14 +500,45 @@ pub fn info() -> Result<WorkspaceState, String> {
     let hypr_monitors: Vec<HyprMonitor> = hypr_json("monitors")?;
 
     // ========================================================
-    // REGULAR WORKSPACES 1 - 10
+    // REGULAR WORKSPACES (Ryoku Multi-Desktop Pattern)
     //
-    // Always return all 10 so the grid never shifts.
+    // Dynamic workspace discovery: baseline 1..=10 plus any
+    // workspaces reported by Hyprland, clients, or active.
     // ========================================================
 
-    let mut workspaces = Vec::with_capacity(10);
-
+    let mut id_set = std::collections::BTreeSet::new();
     for id in 1..=10 {
+        id_set.insert(id);
+    }
+    for ws in &hypr_workspaces {
+        if let Some(id) = ws.id {
+            if id > 0 {
+                id_set.insert(id);
+            }
+        } else if let Ok(num) = ws.name.parse::<i32>() {
+            if num > 0 {
+                id_set.insert(num);
+            }
+        }
+    }
+    for client in &clients {
+        if let Some(id) = client.workspace.id {
+            if id > 0 {
+                id_set.insert(id);
+            }
+        } else if let Ok(num) = client.workspace.name.parse::<i32>() {
+            if num > 0 {
+                id_set.insert(num);
+            }
+        }
+    }
+    if active_workspace.id > 0 {
+        id_set.insert(active_workspace.id);
+    }
+
+    let mut workspaces = Vec::with_capacity(id_set.len());
+
+    for id in id_set {
         let ws_str = id.to_string();
         let workspace = hypr_workspaces
             .iter()
@@ -703,8 +734,8 @@ pub fn info() -> Result<WorkspaceState, String> {
 // ============================================================
 
 pub fn switch_workspace(id: i32) -> Result<(), String> {
-    if !(1..=10).contains(&id) {
-        return Err("workspace must be between 1 and 10".to_string());
+    if id <= 0 {
+        return Err("workspace must be positive".to_string());
     }
 
     let expression = format!("hl.dsp.focus({{ workspace = {} }})", id);
@@ -726,8 +757,8 @@ pub fn focus_window(address: &str) -> Result<(), String> {
 // ============================================================
 
 pub fn move_window(address: &str, workspace_id: i32, follow: bool) -> Result<(), String> {
-    if !(1..=10).contains(&workspace_id) {
-        return Err("workspace must be between 1 and 10".to_string());
+    if workspace_id <= 0 {
+        return Err("workspace must be positive".to_string());
     }
 
     let selector = lua_escape(&window_selector(address)?);

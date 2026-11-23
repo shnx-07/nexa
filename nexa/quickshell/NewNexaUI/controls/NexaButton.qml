@@ -45,6 +45,7 @@ Rectangle {
     readonly property int effectiveHeight: customHeight > 0 ? customHeight : (isIconOnly ? Core.NexaTokens.controlHeightMd : (variant === "pill" ? 36 : 36))
     readonly property int effectiveRadius: {
         if (customRadius >= 0) return customRadius;
+        if (Core.NexaTokens.buttonRadius >= 0) return Core.NexaTokens.buttonRadius;
         if (isIconOnly) return Math.min(height / 2, Core.NexaTokens.radiusPill);
         if (variant === "pill") return Math.round(implicitHeight / 2);
         return Core.NexaTokens.radiusSm;
@@ -105,19 +106,22 @@ Rectangle {
 
     // Border styling
     border.width: {
-        if (variant === "outline") return Core.NexaTokens.borderThin;
-        if (variant === "pill") return isActive ? Core.NexaTokens.borderThin : 0;
-        if (variant === "icon") return (isActive || isHovered) ? Core.NexaTokens.borderThin : 0;
+        var bw = (Core.NexaTokens && Core.NexaTokens.buttonBorderWidth !== undefined) ? Core.NexaTokens.buttonBorderWidth : Core.NexaTokens.borderThin;
+        if (bw <= 0) return 0;
+        if (variant === "outline") return bw;
+        if (variant === "pill") return isActive ? bw : 0;
+        if (variant === "icon") return (isActive || isHovered) ? bw : 0;
+        if (variant === "filled" || variant === "tonal") return (isActive || isHovered) ? bw : 0;
         return 0;
     }
     border.color: {
         if (variant === "outline") {
             if (isActive) return Core.NexaColors.primary;
-            if (isHovered) return Core.NexaColors.outline;
-            return Core.NexaColors.outlineVariant;
+            if (isHovered) return Core.NexaColors.borderStrong;
+            return Core.NexaColors.border;
         }
         if (variant === "pill") {
-            if (isActive) return Core.NexaColors.alpha(Core.NexaColors.primary, 0.50);
+            if (isActive) return Core.NexaColors.primary;
             if (isHovered) return Core.NexaColors.borderStrong;
             return "transparent";
         }
@@ -125,6 +129,11 @@ Rectangle {
             if (isActive) return Core.NexaColors.primary;
             if (isHovered) return Core.NexaColors.border;
             return "transparent";
+        }
+        if (variant === "filled" || variant === "tonal") {
+            if (isActive) return Core.NexaColors.primary;
+            if (isHovered) return Core.NexaColors.borderStrong;
+            return Core.NexaColors.border;
         }
         return "transparent";
     }

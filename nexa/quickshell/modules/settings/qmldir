@@ -3,10 +3,14 @@ SettingsPanel 1.0 SettingsPanel.qml
 LockSettingsPanel 1.0 SettingsPanel.qml
 LockScreenSettings 1.0 LockScreenSettings.qml
 SystemThemeSettings 1.0 SystemThemeSettings.qml
+WindowManagerSettings 1.0 WindowManagerSettings.qml
 BarsSettings 1.0 BarsSettings.qml
 MotionSettings 1.0 MotionSettings.qml
 PerformanceSettings 1.0 PerformanceSettings.qml
 DecorationsSettings 1.0 DecorationsSettings.qml
 SddmThemesTab 1.0 SddmThemesTab.qml
+ConnectionsSettings 1.0 ConnectionsSettings.qml
+ShellThemeSettings 1.0 ShellThemeSettings.qml
+
 
 

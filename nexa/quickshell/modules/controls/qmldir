@@ -1,0 +1,2 @@
+module ControlsModule
+ControlsWindow 1.0 ControlsWindow.qml

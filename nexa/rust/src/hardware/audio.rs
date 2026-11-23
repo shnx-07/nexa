@@ -555,11 +555,38 @@ apps|app-set|app-mute|app-unmute|app-toggle-mute>"
             )
         }
 
+        "equalizer" | "eq" => {
+            let res = handle_equalizer(&args[1..])?;
+            println!("{res}");
+            Ok(())
+        }
 
         _ => {
             Err(
-                "usage: nexad audio <info|set|up|down|mute|unmute|toggle-mute|input-info|input-set|input-mute|input-unmute|input-toggle-mute|apps|app-set|app-mute|app-unmute|app-toggle-mute>".to_string()
+                "usage: nexad audio <info|set|up|down|mute|unmute|toggle-mute|input-info|input-set|input-mute|input-unmute|input-toggle-mute|apps|app-set|app-mute|app-unmute|app-toggle-mute|equalizer>".to_string()
             )
         }
     }
+}
+
+pub fn handle_equalizer(args: &[String]) -> Result<String, String> {
+    let script = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
+        .join(".config")
+        .join("nexa")
+        .join("scripts")
+        .join("nexa-eq");
+
+    let mut cmd = Command::new(&script);
+    cmd.args(args);
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to execute nexa-eq: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("nexa-eq error: {}", stderr.trim()));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }

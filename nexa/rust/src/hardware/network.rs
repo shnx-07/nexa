@@ -929,6 +929,9 @@ impl NetworkService {
 
         move_existing_audio_streams(&sink.name);
 
+        // 6. Reconcile high-res audio codec preference
+        let _ = crate::hardware::bt_audio::apply_device_codec(address);
+
         Ok(())
     }
 
@@ -1040,6 +1043,8 @@ pub fn run_watch() -> Result<(), String> {
             for dev in &b.devices {
                 if dev.connected && !prev_bt_connected_addrs.contains(&dev.address) {
                     let _ = crate::desktop::island::trigger_bluetooth_osd(&dev.name, &dev.device_type);
+                    // Re-assert remembered high-res A2DP codec upon reconnection
+                    let _ = crate::hardware::bt_audio::apply_device_codec(&dev.address);
                 }
             }
 

@@ -229,6 +229,30 @@ impl DisplayManager {
         self.execute_plan(plan, &snapshot, mode, resolved_direction, false)
     }
 
+    /// Redoes physical DPI autoscale across all displays.
+    /// If `force_dpi` is true, clears any previous manual scale override for currently connected displays.
+    pub fn autoscale(&self, force_dpi: bool) -> Result<(), DisplayError> {
+        let snapshot = backend::capture_snapshot(false)?;
+        if force_dpi {
+            let mut store = self.store.lock().unwrap();
+            for m in &snapshot.monitors {
+                let id = m.identity.mon_id(&m.name);
+                store.monitor_preferences.remove(&id);
+                if !m.identity.edid_hash.is_empty() {
+                    store.monitor_preferences.remove(&m.identity.edid_hash);
+                }
+            }
+            let _ = store.save_to_path(&self.config_path);
+        }
+
+        let (mode, dir) = {
+            let store = self.store.lock().unwrap();
+            store.resolve_desired_mode(&snapshot)
+        };
+
+        self.apply_mode(mode, Some(dir))
+    }
+
     /// Core execution pipeline: validate → acquire op-lock → apply → verify → persist.
     fn execute_plan(
         &self,

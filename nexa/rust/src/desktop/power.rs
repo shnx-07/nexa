@@ -77,13 +77,24 @@ fn shutdown() -> Result<(), String> {
 // PROFILE
 // ============================================================
 
-fn set_profile(profile: &str) -> Result<(), String> {
-    if run_command("powerprofilesctl", &["set", profile]).is_ok() {
+pub fn set_profile(profile: &str) -> Result<(), String> {
+    let normalized = match profile.to_lowercase().as_str() {
+        "power-saver" | "powersave" | "saver" => "power-saver",
+        "performance" | "perf" => "performance",
+        _ => "balanced",
+    };
+
+    let _ = crate::state::update_state(|s| {
+        s.power_profile = normalized.to_string();
+        crate::core::state::recompute_power_saver(s);
+    });
+
+    if run_command("powerprofilesctl", &["set", normalized]).is_ok() {
         return Ok(());
     }
 
-    let gov = match profile {
-        "power-saver" | "powersave" | "saver" => "powersave",
+    let gov = match normalized {
+        "power-saver" => "powersave",
         "performance" => "performance",
         _ => "schedutil",
     };
@@ -114,13 +125,85 @@ pub fn handle(args: &[String]) -> Result<(), String> {
     }
 
     match args[0].as_str() {
-        "status" | "info" => crate::hardware::battery::handle(&["status".to_string()]),
+        "status" | "info" => {
+            let state = crate::state::load_state();
+            let bat = crate::hardware::battery::status().ok();
+            let json = serde_json::json!({
+                "power_saver_mode": state.power_saver_mode,
+                "power_saver_active": state.power_saver_active,
+                "power_profile": state.power_profile,
+                "dynamic_optics_reduction": state.dynamic_optics_reduction,
+                "on_battery": state.on_battery,
+                "battery_percentage": state.battery_percentage,
+                "battery_charging": state.battery_charging,
+                "battery": bat,
+            });
+            println!("{}", json);
+            Ok(())
+        }
+
+        "saver" | "powersaver" => {
+            if args.len() < 2 || args[1] == "get" || args[1] == "status" {
+                let s = crate::state::load_state();
+                let json = serde_json::json!({
+                    "mode": s.power_saver_mode,
+                    "active": s.power_saver_active,
+                    "optics_reduction": s.dynamic_optics_reduction
+                });
+                println!("{}", json);
+                return Ok(());
+            }
+
+            let arg_lower = args[1].to_lowercase();
+            let mode = match arg_lower.as_str() {
+                "auto" => "auto".to_string(),
+                "on" | "enabled" | "always" | "true" => "enabled".to_string(),
+                "off" | "disabled" | "never" | "false" => "disabled".to_string(),
+                "toggle" => {
+                    let cur = crate::state::load_state().power_saver_mode;
+                    if cur == "enabled" { "disabled".to_string() } else if cur == "disabled" { "auto".to_string() } else { "enabled".to_string() }
+                }
+                m => m.to_string(),
+            };
+
+            let updated = crate::state::update_state(|s| {
+                s.power_saver_mode = mode;
+                crate::core::state::recompute_power_saver(s);
+            })?;
+
+            println!(
+                r#"{{"mode":"{}","active":{}}}"#,
+                updated.power_saver_mode, updated.power_saver_active
+            );
+            Ok(())
+        }
+
+        "optics" => {
+            if args.len() < 2 || args[1] == "get" || args[1] == "status" {
+                let s = crate::state::load_state();
+                println!(r#"{{"dynamic_optics_reduction":{}}}"#, s.dynamic_optics_reduction);
+                return Ok(());
+            }
+
+            let updated = crate::state::update_state(|s| {
+                match args[1].to_lowercase().as_str() {
+                    "toggle" => s.dynamic_optics_reduction = !s.dynamic_optics_reduction,
+                    "on" | "true" | "1" | "enable" => s.dynamic_optics_reduction = true,
+                    "off" | "false" | "0" | "disable" => s.dynamic_optics_reduction = false,
+                    _ => {}
+                }
+            })?;
+            println!(r#"{{"dynamic_optics_reduction":{}}}"#, updated.dynamic_optics_reduction);
+            Ok(())
+        }
 
         "watch" | "daemon" => crate::hardware::battery::handle(&["watch".to_string()]),
 
         "profile" => {
-            if args.len() < 2 {
-                return Err("Missing profile name".to_string());
+            if args.len() < 2 || args[1] == "get" || args[1] == "status" {
+                let s = crate::state::load_state();
+                println!("{}", s.power_profile);
+                return Ok(());
             }
             set_profile(&args[1])
         }

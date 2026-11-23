@@ -47,6 +47,12 @@ struct HyprMonitorRaw {
     pub scale: f32,
     #[serde(default)]
     pub transform: u8,
+    #[serde(rename = "physicalWidth", default)]
+    pub physical_width: u32,
+    #[serde(rename = "physicalHeight", default)]
+    pub physical_height: u32,
+    #[serde(default)]
+    pub vrr: bool,
     #[serde(default)]
     pub disabled: bool,
     #[serde(rename = "activeWorkspace")]
@@ -108,6 +114,11 @@ pub fn build_snapshot(
     let mut seen_names = HashMap::new();
 
     for raw in raw_monitors {
+        // FALLBACK is a dummy placeholder created when no real output is active
+        if raw.name == "FALLBACK" {
+            continue;
+        }
+
         seen_names.insert(raw.name.clone(), true);
         let connector_type = ConnectorType::from_name(&raw.name);
 
@@ -138,6 +149,13 @@ pub fn build_snapshot(
             Some(raw.mirror_of.clone())
         };
 
+        // Battle-tested Hyprland disabled check (robust across hyprland git versions):
+        // An output is disabled if it has 0x0 geometry or is marked disabled with no workspace and no mirror.
+        let is_disabled = (raw.width == 0 && raw.height == 0)
+            || (raw.disabled
+                && raw.active_workspace.as_ref().map(|w| w.id <= 0 && w.name.is_empty()).unwrap_or(true)
+                && mirror_of.is_none());
+
         let identity = MonitorIdentity::new(&raw.make, &raw.model, &raw.serial, &edid_hash);
 
         monitors.push(Monitor {
@@ -145,7 +163,7 @@ pub fn build_snapshot(
             connector_type,
             identity,
             connected_in_drm,
-            enabled_in_compositor: !raw.disabled,
+            enabled_in_compositor: !is_disabled,
             is_ghost,
             current_mode,
             preferred_mode,
@@ -153,6 +171,9 @@ pub fn build_snapshot(
             position: Position::new(raw.x, raw.y),
             scale: if raw.scale <= 0.0 { 1.0 } else { raw.scale },
             transform: Transform::from_u8(raw.transform),
+            physical_width: raw.physical_width,
+            physical_height: raw.physical_height,
+            vrr: raw.vrr,
             active_workspace_id: raw.active_workspace.map(|w| w.id),
             mirror_of,
         });
@@ -175,6 +196,9 @@ pub fn build_snapshot(
                 position: Position::ORIGIN,
                 scale: 1.0,
                 transform: Transform::Normal,
+                physical_width: 0,
+                physical_height: 0,
+                vrr: false,
                 active_workspace_id: None,
                 mirror_of: None,
             });

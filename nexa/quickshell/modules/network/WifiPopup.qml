@@ -1,1127 +1,822 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import Quickshell.Networking
-
 import "../../NewNexaUI" as NexaUI
 
-
-PopupWindow {
+PanelWindow {
     id: root
 
-    property Item anchorItem
+    property Item anchorItem: null
+    property real targetX: 0
 
-    // ============================================================
-    // CONNECTION STATE
-    // ============================================================
+    function updatePosition() {
+        if (anchorItem) {
+            try {
+                let mapped = anchorItem.mapToItem(null, anchorItem.width / 2, 0)
+                if (mapped && isFinite(mapped.x) && mapped.x > 0) {
+                    root.targetX = mapped.x
+                }
+            } catch(e) {}
+        }
+    }
 
-    property var selectedNetwork: null
-    property var connectingNetwork: null
+    onVisibleChanged: {
+        if (visible) {
+            updatePosition()
+            wifiInfoProc.running = true
+            if (dnsSection) dnsSection.refresh()
+        } else {
+            root.selectedNetwork = null
+            root.passwordText = ""
+        }
+    }
 
-    property string password: ""
-    property string connectError: ""
-    property string actionError: ""
-    property string pendingAction: ""
+    visible: false
 
-    property bool showPassword: false
-    property bool connecting: false
+    anchors {
+        top: true
+        bottom: true
+        left: true
+        right: true
+    }
+    color: "transparent"
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.namespace: "nexa-network"
 
-    readonly property string nexad:
-        Quickshell.env("HOME")
-        + "/.config/nexa/rust/target/release/nexad"
+    // ────────────────────────────────────────────────────────────
+    // THEME COLORS & FONTS (Matching Ryoku qsbar 1:1)
+    // ────────────────────────────────────────────────────────────
+    readonly property color bg: NexaUI.NexaColors.surfaceContainerLow
+    readonly property color cardBorder: NexaUI.NexaColors.border
+    readonly property color ink: NexaUI.NexaColors.text
+    readonly property color sumi: NexaUI.NexaColors.mutedText
+    readonly property color sumiHi: NexaUI.NexaColors.text
+    readonly property color sep: NexaUI.NexaColors.borderSubtle
+    readonly property color fillIdle: NexaUI.NexaColors.surfaceContainerHigh
+    readonly property color fillHover: NexaUI.NexaColors.surfaceContainerHighest
+    readonly property color fillActive: NexaUI.NexaColors.primaryContainer
+    readonly property color seal: NexaUI.NexaColors.primary
+    readonly property string mono: NexaUI.NexaTypography.familyMono
 
-    // ============================================================
-    // QUICKSHELL NETWORK STATE
-    // ============================================================
+    readonly property string nexad: Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
 
+    // ────────────────────────────────────────────────────────────
+    // STATE & NETWORKING
+    // ────────────────────────────────────────────────────────────
     readonly property var device: {
         for (let d of Networking.devices.values) {
-            if (d.type === DeviceType.Wifi)
-                return d
+            if (d.type === DeviceType.Wifi) return d
         }
         return null
     }
 
     readonly property var connectedNetwork: {
-        if (!root.device)
-            return null
-
+        if (!root.device) return null
         for (let n of root.device.networks.values) {
-            if (n.connected)
-                return n
+            if (n.connected) return n
         }
         return null
     }
 
-    readonly property bool wifiEnabled:
-        Networking.wifiEnabled
-        && Networking.wifiHardwareEnabled
+    readonly property bool wifiEnabled: Networking.wifiEnabled && Networking.wifiHardwareEnabled
+    readonly property bool isScanning: (root.device && root.device.scannerEnabled) || wifiInfoProc.running
 
-    readonly property bool isScanning:
-        (root.device && root.device.scannerEnabled)
-        || networkProcess.running
+    property string wifiInterface: "wlan0"
+    property string wifiIp: "192.168.1.1"
+    property string wifiFreq: "5785.0 MHz"
+    property string wifiLinkSpeed: "130.0 MBit/s"
+    readonly property int wifiSignal: connectedNetwork ? Math.round(connectedNetwork.signalStrength * 100) : 0
 
-    // ============================================================
-    // DEDUPLICATED AVAILABLE NETWORKS
-    // ============================================================
+    property bool savedOnly: false
+    property var selectedNetwork: null
+    property string passwordText: ""
+    property bool passwordError: false
 
     readonly property var availableList: {
-        if (!root.device || !root.wifiEnabled)
-            return []
-
-        const connectedName = root.connectedNetwork ? root.connectedNetwork.name : ""
+        if (!root.device || !root.wifiEnabled) return []
         const map = new Map()
-
         for (let net of root.device.networks.values) {
-            if (!net.name || net.name === "" || net.connected || net.name === connectedName)
-                continue
-
+            if (!net.name || net.name === "") continue
             const existing = map.get(net.name)
             if (!existing || net.signalStrength > existing.signalStrength) {
                 map.set(net.name, net)
             }
         }
-
-        return Array.from(map.values()).sort(
-            (a, b) => b.signalStrength - a.signalStrength
-        )
+        const arr = Array.from(map.values())
+        if (root.savedOnly) {
+            return arr.filter(n => n.known)
+        }
+        return arr.sort((a, b) => {
+            if (a.connected) return -1
+            if (b.connected) return 1
+            if (a.known && !b.known) return -1
+            if (!a.known && b.known) return 1
+            return b.signalStrength - a.signalStrength
+        })
     }
 
-    // ============================================================
-    // WINDOW CONFIGURATION
-    // ============================================================
-
-    implicitWidth: 452
-    implicitHeight: Math.min(572, Math.max(332, contentColumn.implicitHeight + NexaUI.NexaTokens.spacingMd * 2 + 32))
-
-    color: "transparent"
-    grabFocus: true
-
-    anchor {
-        item: root.anchorItem
-
-        rect.x:
-            root.anchorItem
-            ? root.anchorItem.width + 16
-            : 0
-
-        rect.y:
-            root.anchorItem
-            ? root.anchorItem.height + NexaUI.NexaTokens.spacingSm - 16
-            : 0
-
-        rect.width: 1
-        rect.height: 1
-
-        edges:
-            Edges.Top | Edges.Left
-
-        gravity:
-            Edges.Bottom | Edges.Left
+    readonly property int savedCount: {
+        if (!root.device) return 0
+        let count = 0
+        const seen = new Set()
+        for (let net of root.device.networks.values) {
+            if (net.known && !seen.has(net.name)) {
+                seen.add(net.name)
+                count++
+            }
+        }
+        return count
     }
-
-    // ============================================================
-    // RUST PROCESS (Toggle & Refresh)
-    // ============================================================
 
     Process {
-        id: networkProcess
-
-        onStarted: {
-            root.actionError = ""
-        }
-
-        onExited: function(exitCode, exitStatus) {
-            if (exitCode !== 0) {
-                root.actionError = "Network action failed"
-            } else {
-                root.actionError = ""
-            }
-            root.pendingAction = ""
-        }
-    }
-
-    Timer {
-        id: passwordFocusTimer
-        interval: 100
-        repeat: false
-        onTriggered: {
-            if (root.selectedNetwork && passwordInputField) {
-                passwordInputField.forceActiveFocus()
+        id: wifiInfoProc
+        command: [root.nexad, "network", "wifi", "info"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const raw = this.text.trim()
+                if (!raw) return
+                try {
+                    const p = JSON.parse(raw)
+                    if (p.interface) root.wifiInterface = p.interface
+                    if (p.ipv4) root.wifiIp = p.ipv4
+                    if (p.frequency_mhz) root.wifiFreq = p.frequency_mhz + ".0 MHz"
+                    if (p.band) root.wifiLinkSpeed = p.band
+                } catch(e) {}
             }
         }
     }
 
-    function runNetwork(args, action) {
-        if (networkProcess.running)
-            return
-
-        root.pendingAction = action || ""
-        networkProcess.exec([root.nexad, "network"].concat(args))
-    }
-
-    // ============================================================
-    // HELPERS
-    // ============================================================
-
-    function signalPercent(network) {
-        return network ? Math.round(network.signalStrength * 100) : 0
-    }
-
-    function signalIcon(network) {
-        const strength = signalPercent(network)
-        if (strength >= 75) return "󰤨"
-        if (strength >= 50) return "󰤥"
-        if (strength >= 25) return "󰤢"
-        return "󰤟"
-    }
-
-    function isOpen(network) {
-        return network && (
-            network.security === WifiSecurityType.Open
-            || network.security === WifiSecurityType.Owe
-        )
-    }
-
-    function isSecured(network) {
-        return network && !isOpen(network)
-    }
-
-    function connectionErrorText(reason) {
-        if (reason === ConnectionFailReason.NoSecrets)
-            return "Password required"
-        if (reason === ConnectionFailReason.WifiAuthTimeout)
-            return "Incorrect password or authentication timed out"
-        if (reason === ConnectionFailReason.WifiClientFailed)
-            return "Incorrect password or authentication failed"
-        if (reason === ConnectionFailReason.WifiNetworkLost)
-            return "Network is no longer available"
-        if (reason === ConnectionFailReason.WifiClientDisconnected)
-            return "Connection rejected or disconnected"
-
-        return "Unable to connect to network"
-    }
-
-    function isAuthenticationFailure(reason) {
-        return (
-            reason === ConnectionFailReason.NoSecrets
-            || reason === ConnectionFailReason.WifiAuthTimeout
-            || reason === ConnectionFailReason.WifiClientFailed
-            || reason === ConnectionFailReason.WifiClientDisconnected
-        )
-    }
-
-    // ============================================================
-    // CONNECTION ACTIONS
-    // ============================================================
-
-    function chooseNetwork(network) {
-        if (!network || root.connecting)
-            return
-
-        root.connectError = ""
-
-        if (network.connected)
-            return
-
-        if (network.known || root.isOpen(network)) {
-            root.connecting = true
-            root.connectingNetwork = network
-            network.connect()
-            return
-        }
-
-        root.selectedNetwork = network
-        root.password = ""
-        root.showPassword = false
-        passwordFocusTimer.restart()
-    }
-
-    function connectSelected() {
-        if (!root.selectedNetwork || root.password.length === 0 || root.connecting)
-            return
-
-        root.connectError = ""
-        root.connectingNetwork = root.selectedNetwork
-        root.connecting = true
-
-        root.selectedNetwork.connectWithPsk(root.password)
-    }
-
-    function connectionSucceeded() {
-        root.connecting = false
-        root.connectingNetwork = null
-        root.selectedNetwork = null
-        root.password = ""
-        root.connectError = ""
-        root.showPassword = false
-    }
-
-    function connectionFailed(network, reason) {
-        if (!network)
-            return
-
-        root.connecting = false
-        root.connectError = root.connectionErrorText(reason)
-
-        if (root.isAuthenticationFailure(reason) && network.known) {
-            network.forget()
-        }
-
-        if (root.isSecured(network)) {
-            root.selectedNetwork = network
-            root.password = ""
-            root.showPassword = false
-            passwordFocusTimer.restart()
-        } else {
-            root.selectedNetwork = null
-        }
-
-        root.connectingNetwork = null
-    }
-
-    function cancelConnect() {
-        root.selectedNetwork = null
-        root.connectingNetwork = null
-        root.password = ""
-        root.connectError = ""
-        root.showPassword = false
-        root.connecting = false
-    }
-
-    function disconnectCurrent() {
-        if (root.connectedNetwork)
-            root.connectedNetwork.disconnect()
-    }
-
-    function forgetNetwork(network) {
-        if (!network)
-            return
-
-        if (network.connected)
-            network.disconnect()
-
-        network.forget()
-
-        if (root.selectedNetwork && root.selectedNetwork.name === network.name)
-            root.cancelConnect()
-    }
-
-    function refreshNetworks() {
-        runNetwork(["wifi", "refresh"], "refresh")
+    CloudflareSpeedTest {
+        id: speedTester
     }
 
     function toggleWifi() {
-        runNetwork(["wifi", Networking.wifiEnabled ? "off" : "on"], "toggle")
+        Quickshell.execDetached([root.nexad, "network", "wifi", root.wifiEnabled ? "off" : "on"])
+        Networking.wifiEnabled = !Networking.wifiEnabled
     }
 
-    // ============================================================
-    // WATCH CURRENT CONNECTION ATTEMPT
-    // ============================================================
-
-    Connections {
-        target: root.connectingNetwork
-        ignoreUnknownSignals: true
-
-        function onConnectionFailed(reason) {
-            root.connectionFailed(root.connectingNetwork, reason)
-        }
-
-        function onConnectedChanged() {
-            if (root.connectingNetwork && root.connectingNetwork.connected) {
-                root.connectionSucceeded()
-            }
-        }
-    }
-
-    // ============================================================
-    // POPUP LIFECYCLE
-    // ============================================================
-
-    onVisibleChanged: {
-        if (root.device)
-            root.device.scannerEnabled = visible
-
-        if (!visible)
-            root.cancelConnect()
-    }
-
-    onDeviceChanged: {
-        if (root.device && root.visible)
+    function scan() {
+        if (root.device) {
             root.device.scannerEnabled = true
+        }
+        Quickshell.execDetached(["nmcli", "device", "wifi", "rescan"])
+        wifiInfoProc.running = true
     }
 
-    // ============================================================
-    // POPUP MAIN PANEL
-    // ============================================================
-
-    // GPU-Accelerated Nexa Drop Shadow for WiFi Popup
-    NexaUI.NexaShadow {
-        id: panelShadow
-        targetItem: panelBackground
-        elevation: 1
-        spread: 0.08
+    function connectNetwork(net, psk) {
+        if (!net) return
+        root.passwordError = false
+        if (psk && psk.length > 0) {
+            Quickshell.execDetached([root.nexad, "network", "wifi", "connect", net.name, psk])
+        } else {
+            Quickshell.execDetached([root.nexad, "network", "wifi", "connect", net.name])
+        }
+        root.selectedNetwork = null
+        root.passwordText = ""
     }
 
-    Rectangle {
-        id: panelBackground
+    function openNetworkSettings() {
+        root.visible = false
+        Quickshell.execDetached([
+            "qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell",
+            "ipc", "call", "settings", "openTab", "connections"
+        ])
+    }
+
+    // Dismiss on outside click
+    MouseArea {
         anchors.fill: parent
-        anchors.margins: 16
+        onClicked: root.visible = false
+    }
 
-        radius: NexaUI.NexaTokens.radiusLg
-        color: NexaUI.NexaColors.surfaceContainer
-        border.width: NexaUI.NexaTokens.borderThin
-        border.color: NexaUI.NexaColors.borderStrong
+    // ────────────────────────────────────────────────────────────
+    // POPUP CARD
+    // ────────────────────────────────────────────────────────────
+    Item {
+        id: cardContainer
+        width: 310
+        height: cardColumn.implicitHeight + 24
 
-        NexaUI.NexaShaderSubstrate {
-            anchors.fill: parent
-            radius: parent.radius
+        readonly property real screenW: (root.screen && root.screen.width > 0) ? root.screen.width : (root.width > 100 ? root.width : 1920)
+
+        x: {
+            let tx = root.targetX > 0 ? root.targetX : (screenW - width - 12)
+            return Math.round(Math.max(8, Math.min(tx - width / 2, screenW - width - 8)))
         }
-
-        // Apple / Tactile 4-stop Depth Micro-Gradient
-        Rectangle {
-            anchors.fill: parent
-            radius: panelBackground.radius
-            antialiasing: panelBackground.radius > 0
-            visible: NexaUI.NexaOptics.surface3DGradient && NexaUI.NexaOptics.gradientIntensity > 0.01
-            opacity: NexaUI.NexaOptics.gradientIntensity
-            gradient: Gradient {
-                GradientStop { position: 0.00; color: Qt.rgba(1, 1, 1, 0.055) }
-                GradientStop { position: 0.40; color: Qt.rgba(1, 1, 1, 0.012) }
-                GradientStop { position: 0.70; color: Qt.rgba(0, 0, 0, 0.000) }
-                GradientStop { position: 1.00; color: Qt.rgba(0, 0, 0, 0.140) }
-            }
-        }
-
-        // Top Chamfer Specular Highlight
-        Rectangle {
-            anchors.top: parent.top
-            anchors.topMargin: 1
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: panelBackground.radius > 0 ? Math.max(0, parent.width - panelBackground.radius * 1.6) : parent.width
-            height: 1
-            visible: NexaUI.NexaOptics.specularHighlight && NexaUI.NexaOptics.specularIntensity > 0.01
-            opacity: Math.min(1.0, NexaUI.NexaOptics.specularIntensity / 0.28)
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.32) }
-                GradientStop { position: 1.0; color: "transparent" }
-            }
-        }
-
+        y: root.visible ? 38 : 30
         opacity: root.visible ? 1.0 : 0.0
-        scale: root.visible ? 1.0 : 0.96
-        transformOrigin: Item.TopRight
 
+        Behavior on y {
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        }
         Behavior on opacity {
-            NumberAnimation {
-                duration: NexaUI.NexaMotion.durationNormal
-                easing.type: NexaUI.NexaMotion.easingStandard
-            }
+            NumberAnimation { duration: 140 }
         }
 
-        Behavior on scale {
-            enabled: NexaUI.NexaMotion.enabled
-            SpringAnimation {
-                spring: NexaUI.NexaMotion.useSpring("popups") ? NexaUI.NexaMotion.springStiffness : 8.0
-                damping: NexaUI.NexaMotion.useSpring("popups") ? NexaUI.NexaMotion.springDamping : 1.0
-                mass: NexaUI.NexaMotion.springMass
-                epsilon: 0.002
+        // Top pointer caret (pointing UP to anchor icon)
+        Rectangle {
+            id: caret
+            width: 12
+            height: 12
+            x: {
+                let tx = root.targetX > 0 ? root.targetX : (cardContainer.x + cardContainer.width - 40)
+                return Math.round(Math.max(16, Math.min(cardContainer.width - 28, tx - cardContainer.x - 6)))
             }
+            y: 2
+            rotation: 45
+            color: root.bg
+            border.color: root.cardBorder
+            border.width: 1
+            z: 2
         }
 
-        ColumnLayout {
-            id: contentColumn
+        Rectangle {
+            x: caret.x - 2
+            y: 6
+            width: 16
+            height: 6
+            color: root.bg
+            z: 3
+        }
+
+        // Card Body
+        Rectangle {
+            id: cardSurface
             anchors.fill: parent
-            anchors.margins: NexaUI.NexaTokens.spacingMd
-            spacing: NexaUI.NexaTokens.spacingSm
+            anchors.topMargin: 6
+            radius: 10
+            color: root.bg
+            border.color: root.cardBorder
+            border.width: 1
+            clip: true
 
-            // ====================================================
-            // HEADER BAR
-            // ====================================================
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: NexaUI.NexaTokens.spacingSm
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {} // Catch clicks inside card
+            }
 
-                // Status Icon & Titles
-                RowLayout {
-                    spacing: NexaUI.NexaTokens.spacingSm
+            Column {
+                id: cardColumn
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    top: parent.top
+                    margins: 12
+                }
+                spacing: 8
+
+                // ── 1. Header Row ────────────────────────────────────
+                Item {
+                    width: parent.width
+                    height: 20
 
                     Text {
-                        text: "󰤨"
-                        color: root.wifiEnabled ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                        font.family: NexaUI.NexaTypography.familyIcon
-                        font.pixelSize: NexaUI.NexaTypography.sizeMd
-
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: NexaUI.NexaMotion.durationFast
-                            }
-                        }
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Network"
+                        color: root.ink
+                        font.family: root.mono
+                        font.pixelSize: 12
+                        font.letterSpacing: 1.5
+                        font.weight: Font.Medium
                     }
 
-                    ColumnLayout {
-                        spacing: 1
-
-                        Text {
-                            text: "Wi-Fi"
-                            color: NexaUI.NexaColors.text
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: NexaUI.NexaTypography.sizeSm
-                            font.weight: NexaUI.NexaTypography.weightSemiBold
-                        }
-
-                        Text {
-                            text: {
-                                if (!root.wifiEnabled) return "Disabled"
-                                if (root.connectedNetwork) return "Connected to " + root.connectedNetwork.name
-                                if (root.isScanning) return "Scanning nearby…"
-                                return root.availableList.length + " networks found"
-                            }
-                            color: NexaUI.NexaColors.mutedText
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: NexaUI.NexaTypography.size2Xs
-                            elide: Text.ElideRight
-                            Layout.maximumWidth: 220
-                        }
-                    }
-                }
-
-                Item { Layout.fillWidth: true }
-
-                // Rescan Button
-                NexaUI.NexaButton {
-                    variant: "icon"
-                    icon: "󰑐"
-                    iconSize: NexaUI.NexaTypography.sizeSm
-                    implicitWidth: NexaUI.NexaTokens.controlHeightMd
-                    implicitHeight: NexaUI.NexaTokens.controlHeightMd
-                    interactive: root.wifiEnabled && !networkProcess.running
-                    onClicked: root.refreshNetworks()
-                }
-
-                // Wi-Fi Master Toggle
-                NexaUI.NexaToggle {
-                    checked: Networking.wifiEnabled
-                    interactive: !networkProcess.running
-                    onToggled: root.toggleWifi()
-                }
-            }
-
-            // Backend Action Error (if any)
-            Text {
-                visible: root.actionError !== ""
-                Layout.fillWidth: true
-                text: root.actionError
-                color: NexaUI.NexaColors.error
-                font.family: NexaUI.NexaTypography.familyBody
-                font.pixelSize: NexaUI.NexaTypography.size2Xs
-                font.weight: NexaUI.NexaTypography.weightMedium
-            }
-
-            // ====================================================
-            // ACTIVE CONNECTION CARD (Single Unified Card)
-            // ====================================================
-            NexaUI.NexaCard {
-                id: activeNetworkCard
-                visible: root.connectedNetwork !== null && root.wifiEnabled
-                Layout.fillWidth: true
-                padding: NexaUI.NexaTokens.spacingSm
-                implicitHeight: Math.max(52, activeRow.implicitHeight + padding * 2)
-                selected: true
-
-                RowLayout {
-                    id: activeRow
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: activeNetworkCard.padding
-                    anchors.rightMargin: activeNetworkCard.padding
-                    spacing: NexaUI.NexaTokens.spacingSm
-
-                    // Prominent Signal Glyph
                     Text {
-                        text: root.connectedNetwork ? root.signalIcon(root.connectedNetwork) : "󰤭"
-                        color: NexaUI.NexaColors.primary
-                        font.family: NexaUI.NexaTypography.familyIcon
-                        font.pixelSize: NexaUI.NexaTypography.sizeLg
-                        Layout.alignment: Qt.AlignVCenter
-                    }
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "✕"
+                        color: closeMouse.containsMouse ? root.seal : root.sumi
+                        font.pixelSize: 12
 
-                    // SSID & Details
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignVCenter
-                        spacing: 2
-
-                        Text {
-                            text: root.connectedNetwork ? root.connectedNetwork.name : ""
-                            color: NexaUI.NexaColors.text
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: NexaUI.NexaTypography.sizeSm
-                            font.weight: NexaUI.NexaTypography.weightSemiBold
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-
-                        RowLayout {
-                            spacing: NexaUI.NexaTokens.spacingXs
-                            Layout.alignment: Qt.AlignVCenter
-
-                            Rectangle {
-                                implicitWidth: NexaUI.NexaTokens.indicatorWidth
-                                implicitHeight: NexaUI.NexaTokens.indicatorHeight
-                                radius: NexaUI.NexaTokens.radiusPill
-                                color: NexaUI.NexaColors.primary
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-
-                            Text {
-                                text: "Connected · " + root.signalPercent(root.connectedNetwork) + "%"
-                                color: NexaUI.NexaColors.mutedText
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.sizeXs
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-                        }
-                    }
-
-                    // Forget Active Network Button
-                    NexaUI.NexaButton {
-                        variant: "icon"
-                        icon: "󰆴"
-                        iconSize: NexaUI.NexaTypography.sizeSm
-                        implicitWidth: NexaUI.NexaTokens.controlHeightSm
-                        implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                        Layout.alignment: Qt.AlignVCenter
-                        onClicked: root.forgetNetwork(root.connectedNetwork)
-                    }
-
-                    // Disconnect Active Network Button
-                    NexaUI.NexaButton {
-                        variant: "tonal"
-                        text: "Disconnect"
-                        implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                        Layout.alignment: Qt.AlignVCenter
-                        onClicked: root.disconnectCurrent()
-                    }
-                }
-            }
-
-            // ====================================================
-            // INLINE PASSWORD EXPANDER CARD
-            // ====================================================
-            NexaUI.NexaCard {
-                id: passwordCard
-                visible: root.selectedNetwork !== null && root.wifiEnabled
-                Layout.fillWidth: true
-                padding: NexaUI.NexaTokens.spacingMd
-                selected: true
-                implicitHeight: passwordColumn.implicitHeight + padding * 2
-
-                ColumnLayout {
-                    id: passwordColumn
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    spacing: NexaUI.NexaTokens.spacingSm
-
-                    // Title & Security Info
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: NexaUI.NexaTokens.spacingXs
-
-                        Text {
-                            text: root.selectedNetwork ? "Connect to " + root.selectedNetwork.name : ""
-                            color: NexaUI.NexaColors.text
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: NexaUI.NexaTypography.sizeSm
-                            font.weight: NexaUI.NexaTypography.weightSemiBold
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-
-                        Text {
-                            text: "󰌾 Secured"
-                            color: NexaUI.NexaColors.primary
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: NexaUI.NexaTypography.size2Xs
-                            font.weight: NexaUI.NexaTypography.weightMedium
-                        }
-                    }
-
-                    // Password Input Container
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: NexaUI.NexaTokens.controlHeightMd
-                        radius: NexaUI.NexaTokens.radiusSm
-                        color: NexaUI.NexaColors.surfaceContainerHigh
-                        border.width: NexaUI.NexaTokens.borderThin
-                        border.color: root.connectError !== "" ? NexaUI.NexaColors.error
-                                    : passwordInputField.activeFocus ? NexaUI.NexaColors.primary
-                                    : NexaUI.NexaColors.border
-
-                        Behavior on border.color {
-                            ColorAnimation { duration: NexaUI.NexaMotion.durationFast }
-                        }
-
-                        RowLayout {
+                        MouseArea {
+                            id: closeMouse
                             anchors.fill: parent
-                            anchors.leftMargin: NexaUI.NexaTokens.spacingSm
-                            anchors.rightMargin: NexaUI.NexaTokens.spacingXs
-                            spacing: NexaUI.NexaTokens.spacingXs
-
-                            Item {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-
-                                TextInput {
-                                    id: passwordInputField
-                                    anchors.fill: parent
-                                    verticalAlignment: TextInput.AlignVCenter
-                                    text: root.password
-                                    color: NexaUI.NexaColors.text
-                                    echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
-                                    enabled: !root.connecting
-                                    selectByMouse: true
-                                    focus: true
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: NexaUI.NexaTypography.sizeXs
-
-                                    onTextChanged: {
-                                        root.password = text
-                                        if (text.length > 0 && root.connectError !== "")
-                                            root.connectError = ""
-                                    }
-
-                                    Keys.onReturnPressed: {
-                                        if (root.password.length > 0 && !root.connecting)
-                                            root.connectSelected()
-                                    }
-
-                                    Keys.onEscapePressed: {
-                                        root.cancelConnect()
-                                    }
-                                }
-
-                                Text {
-                                    visible: passwordInputField.text.length === 0 && !passwordInputField.activeFocus
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    enabled: false
-                                    text: "Enter password"
-                                    color: NexaUI.NexaColors.mutedText
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: NexaUI.NexaTypography.sizeXs
-                                }
-                            }
-
-                            // Show / Hide Password Icon
-                            NexaUI.NexaButton {
-                                variant: "icon"
-                                icon: root.showPassword ? "󰛐" : "󰈈"
-                                iconSize: NexaUI.NexaTypography.sizeSm
-                                implicitWidth: NexaUI.NexaTokens.controlHeightSm
-                                implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                                Layout.alignment: Qt.AlignVCenter
-                                onClicked: root.showPassword = !root.showPassword
-                            }
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.visible = false
                         }
-                    }
-
-                    // Action Buttons Row
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: NexaUI.NexaTokens.spacingSm
-
-                        Item { Layout.fillWidth: true }
-
-                        NexaUI.NexaButton {
-                            variant: "tonal"
-                            text: "Cancel"
-                            implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                            interactive: !root.connecting
-                            onClicked: root.cancelConnect()
-                        }
-
-                        NexaUI.NexaButton {
-                            variant: "filled"
-                            text: root.connecting ? "Connecting…" : "Connect"
-                            implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                            interactive: root.password.length > 0 && !root.connecting
-                            onClicked: root.connectSelected()
-                        }
-                    }
-
-                    // Error Message
-                    Text {
-                        visible: root.connectError !== ""
-                        Layout.fillWidth: true
-                        text: root.connectError
-                        color: NexaUI.NexaColors.error
-                        font.family: NexaUI.NexaTypography.familyBody
-                        font.pixelSize: NexaUI.NexaTypography.size2Xs
-                        font.weight: NexaUI.NexaTypography.weightMedium
-                        wrapMode: Text.WordWrap
                     }
                 }
-            }
 
-            // ====================================================
-            // AVAILABLE NETWORKS LIST SECTION
-            // ====================================================
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                implicitHeight: Math.min(320, Math.max(100, listInnerColumn.implicitHeight + NexaUI.NexaTokens.spacingSm * 2))
-                radius: NexaUI.NexaTokens.radiusMd
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
+                Rectangle { width: parent.width; height: 1; color: root.sep }
 
-                ColumnLayout {
-                    id: listInnerColumn
-                    anchors.fill: parent
-                    anchors.margins: NexaUI.NexaTokens.spacingSm
-                    spacing: NexaUI.NexaTokens.spacingSm
+                // ── 2. Telemetry Section ─────────────────────────────
+                Item {
+                    width: parent.width
+                    height: 28
+                    visible: root.connectedNetwork !== null
 
-                    // Section Title Row
-                    RowLayout {
-                        visible: root.wifiEnabled && root.availableList.length > 0
-                        Layout.fillWidth: true
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.top
+                        text: root.wifiSignal + "%"
+                        color: root.seal
+                        font.family: root.mono
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
 
-                        Text {
-                            text: "Available Networks"
-                            color: NexaUI.NexaColors.mutedText
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: NexaUI.NexaTypography.size2Xs
-                            font.weight: NexaUI.NexaTypography.weightSemiBold
-                        }
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        height: 6
+                        radius: 3
+                        color: root.fillActive
 
-                        Item { Layout.fillWidth: true }
-
-                        // Network Count Badge
                         Rectangle {
-                            implicitWidth: countText.implicitWidth + NexaUI.NexaTokens.spacingSm
-                            implicitHeight: 18
-                            radius: NexaUI.NexaTokens.radiusPill
-                            color: NexaUI.NexaColors.surfaceContainerHighest
+                            width: Math.max(0, Math.min(parent.width, parent.width * (root.wifiSignal / 100.0)))
+                            height: parent.height
+                            radius: 3
+                            color: root.seal
+                            Behavior on width { NumberAnimation { duration: 250 } }
+                        }
+                    }
+                }
+
+                // Telemetry Details Grid
+                Column {
+                    width: parent.width
+                    spacing: 3
+                    visible: root.connectedNetwork !== null
+
+                    Repeater {
+                        model: [
+                            { label: "SSID", val: root.connectedNetwork ? root.connectedNetwork.name : "None" },
+                            { label: "Type", val: "Wi-Fi" },
+                            { label: "Interface", val: root.wifiInterface },
+                            { label: "IP", val: root.wifiIp },
+                            { label: "Frequency", val: root.wifiFreq },
+                            { label: "Link speed", val: root.wifiLinkSpeed }
+                        ]
+
+                        delegate: Row {
+                            id: rowDel
+                            required property var modelData
+                            width: parent.width
 
                             Text {
-                                id: countText
-                                anchors.centerIn: parent
-                                text: root.availableList.length.toString()
-                                color: NexaUI.NexaColors.mutedText
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.size2Xs
-                                font.weight: NexaUI.NexaTypography.weightMedium
+                                width: 90
+                                text: rowDel.modelData.label
+                                color: root.sumi
+                                font.family: root.mono
+                                font.pixelSize: 10
+                            }
+
+                            Text {
+                                text: rowDel.modelData.val
+                                color: root.ink
+                                font.family: root.mono
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
                             }
                         }
                     }
+                }
 
-                    // Scrollable List
-                    ListView {
-                        id: networkListView
-                        visible: root.wifiEnabled && root.availableList.length > 0
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        implicitHeight: Math.min(260, Math.max(50, contentHeight))
-                        clip: true
-                        spacing: NexaUI.NexaTokens.spacingXs
-                        model: root.availableList
+                Rectangle { width: parent.width; height: 1; color: root.sep }
 
-                        flickDeceleration: 1750
-                        maximumFlickVelocity: 2500
-                        pixelAligned: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        reuseItems: true
+                // ── 3. Speed Test Row ────────────────────────────────
+                Item {
+                    width: parent.width
+                    height: 24
 
-                        NexaUI.NexaSmoothScroll {}
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "SPEED TEST"
+                        color: root.ink
+                        font.family: root.mono
+                        font.pixelSize: 10
+                        font.letterSpacing: 1
+                        font.weight: Font.Medium
+                    }
 
-                        // Sleek discreet floating scrollbar
-                        ScrollBar.vertical: ScrollBar {
-                            id: wifiScrollBar
-                            policy: ScrollBar.AsNeeded
-                            width: 4
-                            anchors.right: parent.right
-                            anchors.rightMargin: 1
-                            visible: size < 1.0
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
 
-                            contentItem: Rectangle {
-                                implicitWidth: 3
-                                radius: 1.5
-                                color: wifiScrollBar.hovered ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                                opacity: (wifiScrollBar.active || wifiScrollBar.hovered) ? 0.6 : 0.0
-
-                                Behavior on opacity {
-                                    NumberAnimation { duration: NexaUI.NexaMotion.durationNormal }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: speedTester.running || speedTester.phase === "success"
+                            text: {
+                                if (speedTester.running) {
+                                    return speedTester.phase + "…"
                                 }
-                                Behavior on color {
-                                    ColorAnimation { duration: NexaUI.NexaMotion.durationFast }
+                                if (speedTester.phase === "success") {
+                                    return Math.round(speedTester.downloadMbps) + "M ↓  " + Math.round(speedTester.uploadMbps) + "M ↑"
                                 }
+                                return ""
                             }
-
-                            background: null
+                            color: root.seal
+                            font.family: root.mono
+                            font.pixelSize: 9
                         }
 
-                        delegate: Rectangle {
-                            id: networkItem
-                            required property var modelData
+                        Rectangle {
+                            height: 22
+                            width: stText.implicitWidth + 14
+                            radius: 4
+                            color: stMouse.containsMouse ? root.fillHover : root.fillIdle
+                            border.color: root.sep
+                            border.width: 1
 
-                            width: networkListView.width - (networkListView.contentHeight > networkListView.height ? (NexaUI.NexaTokens.spacingSm + 4) : 0)
-                            height: 48
-                            radius: NexaUI.NexaTokens.radiusSm
-
-                            Behavior on width {
-                                NumberAnimation { duration: NexaUI.NexaMotion.durationFast }
+                            Text {
+                                id: stText
+                                anchors.centerIn: parent
+                                text: speedTester.running ? "stop" : (speedTester.phase === "success" ? "again" : "start")
+                                color: root.ink
+                                font.family: root.mono
+                                font.pixelSize: 9
                             }
 
-                            readonly property bool isConnectingThis:
-                                root.connectingNetwork === networkItem.modelData
-
-                            color: itemMouse.pressed ? NexaUI.NexaColors.surfaceContainerHighest
-                                 : itemMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh
-                                 : NexaUI.NexaColors.surfaceContainerLow
-
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: isConnectingThis ? NexaUI.NexaColors.primary
-                                        : itemMouse.containsMouse ? NexaUI.NexaColors.borderStrong
-                                        : NexaUI.NexaColors.border
-
-                            scale: itemMouse.pressed ? 0.985 : 1.0
-
-                            Behavior on color {
-                                ColorAnimation { duration: 120 }
-                            }
-
-                            Behavior on border.color {
-                                ColorAnimation { duration: 120 }
-                            }
-
-                            Behavior on scale {
-                                NumberAnimation { duration: 120 }
-                            }
-
-                            // Card Click Handler
                             MouseArea {
-                                id: itemMouse
+                                id: stMouse
                                 anchors.fill: parent
-                                z: 0
-                                enabled: !root.connecting
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.chooseNetwork(networkItem.modelData)
-                            }
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: NexaUI.NexaTokens.spacingSm
-                                anchors.rightMargin: NexaUI.NexaTokens.spacingSm
-                                z: 1
-                                spacing: NexaUI.NexaTokens.spacingSm
-
-                                // Signal Strength Icon
-                                Text {
-                                    text: root.signalIcon(networkItem.modelData)
-                                    color: networkItem.isConnectingThis ? NexaUI.NexaColors.primary
-                                         : root.signalPercent(networkItem.modelData) >= 50 ? NexaUI.NexaColors.primary
-                                         : root.signalPercent(networkItem.modelData) >= 25 ? NexaUI.NexaColors.text
-                                         : NexaUI.NexaColors.mutedText
-                                    font.family: NexaUI.NexaTypography.familyIcon
-                                    font.pixelSize: NexaUI.NexaTypography.sizeMd
-                                }
-
-                                // Network SSID
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: networkItem.modelData.name
-                                    elide: Text.ElideRight
-                                    color: NexaUI.NexaColors.text
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: NexaUI.NexaTypography.sizeXs
-                                    font.weight: NexaUI.NexaTypography.weightMedium
-                                }
-
-                                // Connecting Spinner
-                                Text {
-                                    visible: networkItem.isConnectingThis
-                                    text: "󰑐"
-                                    color: NexaUI.NexaColors.primary
-                                    font.family: NexaUI.NexaTypography.familyIcon
-                                    font.pixelSize: NexaUI.NexaTypography.sizeSm
-
-                                    RotationAnimator on rotation {
-                                        running: root.visible && networkItem.isConnectingThis
-                                        from: 0
-                                        to: 360
-                                        duration: 900
-                                        loops: Animation.Infinite
-                                    }
-                                }
-
-                                // "Saved" Known Badge
-                                Rectangle {
-                                    visible: networkItem.modelData.known && !networkItem.isConnectingThis
-                                    implicitWidth: savedBadgeText.implicitWidth + 8
-                                    implicitHeight: 18
-                                    radius: NexaUI.NexaTokens.radiusPill
-                                    color: NexaUI.NexaColors.surfaceContainerHighest
-
-                                    Text {
-                                        id: savedBadgeText
-                                        anchors.centerIn: parent
-                                        text: "Saved"
-                                        color: NexaUI.NexaColors.mutedText
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: NexaUI.NexaTypography.size2Xs
-                                    }
-                                }
-
-                                // Security Lock Icon
-                                Text {
-                                    visible: root.isSecured(networkItem.modelData)
-                                    text: "󰌾"
-                                    color: NexaUI.NexaColors.mutedText
-                                    font.family: NexaUI.NexaTypography.familyIcon
-                                    font.pixelSize: NexaUI.NexaTypography.sizeSm
-                                }
-
-                                // Signal Percentage
-                                Text {
-                                    text: root.signalPercent(networkItem.modelData) + "%"
-                                    color: NexaUI.NexaColors.mutedText
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: NexaUI.NexaTypography.sizeXs
-                                }
-
-                                // Forget Saved Network Icon Button
-                                NexaUI.NexaButton {
-                                    variant: "icon"
-                                    visible: networkItem.modelData.known
-                                    icon: "󰆴"
-                                    iconSize: NexaUI.NexaTypography.sizeSm
-                                    implicitWidth: NexaUI.NexaTokens.controlHeightSm
-                                    implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                                    Layout.alignment: Qt.AlignVCenter
-                                    onClicked: root.forgetNetwork(networkItem.modelData)
+                                onClicked: {
+                                    if (speedTester.running) speedTester.cancel()
+                                    else speedTester.start()
                                 }
                             }
                         }
                     }
+                }
 
-                    // ============================================
-                    // EMPTY / DISABLED STATES
-                    // ============================================
+                Rectangle { width: parent.width; height: 1; color: root.sep }
 
-                    // State 1: Wi-Fi Disabled
-                    ColumnLayout {
-                        visible: !root.wifiEnabled
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.alignment: Qt.AlignCenter
-                        spacing: NexaUI.NexaTokens.spacingMd
+                // ── 4. DNS Provider Section ──────────────────────────
+                DnsProviderSection {
+                    id: dnsSection
+                    width: parent.width
+                    buttonRadius: 5
+                }
 
-                        Item { Layout.fillHeight: true }
+                Rectangle { width: parent.width; height: 1; color: root.sep }
+
+                // ── 5. Wi-Fi Switch Row ──────────────────────────────
+                Item {
+                    width: parent.width
+                    height: 26
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Wi-Fi"
+                        color: root.ink
+                        font.family: root.mono
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 44
+                        height: 22
+                        radius: 11
+                        color: root.wifiEnabled ? root.fillActive : root.fillIdle
+                        border.color: root.wifiEnabled ? root.seal : root.sep
+                        border.width: 1
 
                         Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "󰤭"
-                            color: NexaUI.NexaColors.mutedText
-                            font.family: NexaUI.NexaTypography.familyIcon
-                            font.pixelSize: 48
+                            anchors.centerIn: parent
+                            text: root.wifiEnabled ? "ON" : "OFF"
+                            color: root.wifiEnabled ? root.seal : root.sumi
+                            font.family: root.mono
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
                         }
 
-                        ColumnLayout {
-                            Layout.alignment: Qt.AlignHCenter
-                            spacing: 4
-
-                            Text {
-                                Layout.alignment: Qt.AlignHCenter
-                                text: "Wi-Fi is turned off"
-                                color: NexaUI.NexaColors.text
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.sizeSm
-                                font.weight: NexaUI.NexaTypography.weightSemiBold
-                            }
-
-                            Text {
-                                Layout.alignment: Qt.AlignHCenter
-                                text: "Turn on Wi-Fi to find and connect to networks"
-                                color: NexaUI.NexaColors.mutedText
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.sizeXs
-                            }
-                        }
-
-                        NexaUI.NexaButton {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "Turn On Wi-Fi"
-                            icon: "󰤨"
-                            variant: "filled"
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: root.toggleWifi()
                         }
+                    }
+                }
 
-                        Item { Layout.fillHeight: true }
+                // ── 6. Subtabs (Available vs Saved) ──────────────────
+                Row {
+                    width: parent.width
+                    height: 26
+                    spacing: 6
+                    visible: root.wifiEnabled
+
+                    Rectangle {
+                        width: Math.floor((parent.width - 6) / 2)
+                        height: parent.height
+                        radius: 5
+                        color: !root.savedOnly ? root.fillActive : root.fillIdle
+                        border.color: !root.savedOnly ? root.seal : root.sep
+                        border.width: 1
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Available"
+                            color: !root.savedOnly ? root.seal : root.ink
+                            font.family: root.mono
+                            font.pixelSize: 10
+                            font.weight: !root.savedOnly ? Font.Bold : Font.Normal
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.savedOnly = false
+                        }
                     }
 
-                    // State 2: Wi-Fi Enabled, Scanning or 0 Networks Found
-                    ColumnLayout {
-                        visible: root.wifiEnabled && root.availableList.length === 0
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.alignment: Qt.AlignCenter
-                        spacing: NexaUI.NexaTokens.spacingSm
-
-                        Item { Layout.fillHeight: true }
+                    Rectangle {
+                        width: Math.floor((parent.width - 6) / 2)
+                        height: parent.height
+                        radius: 5
+                        color: root.savedOnly ? root.fillActive : root.fillIdle
+                        border.color: root.savedOnly ? root.seal : root.sep
+                        border.width: 1
 
                         Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: root.isScanning ? "󰑐" : "󰤭"
-                            color: root.isScanning ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                            font.family: NexaUI.NexaTypography.familyIcon
-                            font.pixelSize: 32
+                            anchors.centerIn: parent
+                            text: "Saved (" + root.savedCount + ")"
+                            color: root.savedOnly ? root.seal : root.ink
+                            font.family: root.mono
+                            font.pixelSize: 10
+                            font.weight: root.savedOnly ? Font.Bold : Font.Normal
+                        }
 
-                            RotationAnimator on rotation {
-                                running: root.isScanning && root.visible
-                                from: 0
-                                to: 360
-                                duration: 1200
-                                loops: Animation.Infinite
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.savedOnly = true
+                        }
+                    }
+                }
+
+                // ── 7. Available Networks Header ─────────────────────
+                Item {
+                    width: parent.width
+                    height: 20
+                    visible: root.wifiEnabled
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.savedOnly ? "SAVED NETWORKS" : "AVAILABLE NETWORKS"
+                        color: root.sumi
+                        font.family: root.mono
+                        font.pixelSize: 9
+                        font.letterSpacing: 1
+                    }
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.isScanning ? "scanning…" : "rescan"
+                        color: rescanMouse.containsMouse ? root.seal : root.sumi
+                        font.family: root.mono
+                        font.pixelSize: 9
+
+                        MouseArea {
+                            id: rescanMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.scan()
+                        }
+                    }
+                }
+
+                // ── 8. SCROLLABLE NETWORK LIST (ONLY THIS SCROLLS!) ──
+                Flickable {
+                    id: networkFlick
+                    width: parent.width
+                    height: Math.min(netListCol.implicitHeight, 180)
+                    contentHeight: netListCol.implicitHeight
+                    clip: true
+                    visible: root.wifiEnabled
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Column {
+                        id: netListCol
+                        width: networkFlick.width
+                        spacing: 4
+
+                        Repeater {
+                            model: root.availableList
+
+                            delegate: Rectangle {
+                                id: netItem
+                                required property var modelData
+
+                                readonly property bool isCurrent: modelData.connected
+                                readonly property bool isSelected: root.selectedNetwork && root.selectedNetwork.name === modelData.name
+
+                                width: netListCol.width
+                                height: isSelected ? 80 : 34
+                                radius: 6
+                                color: isCurrent ? root.fillActive : (itemHover.containsMouse ? root.fillHover : root.fillIdle)
+                                border.color: isCurrent ? root.seal : root.sep
+                                border.width: 1
+
+                                Behavior on height {
+                                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                }
+
+                                Column {
+                                    anchors.fill: parent
+                                    anchors.margins: 6
+                                    spacing: 6
+
+                                    // Main row
+                                    RowLayout {
+                                        width: parent.width
+                                        height: 22
+                                        spacing: 6
+
+                                        // Lock icon
+                                        Text {
+                                            text: "🔒"
+                                            font.pixelSize: 9
+                                            color: isCurrent ? root.seal : root.sumi
+                                        }
+
+                                        // SSID Name
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: netItem.modelData.name || "Hidden"
+                                            color: isCurrent ? root.seal : root.ink
+                                            font.family: root.mono
+                                            font.pixelSize: 10
+                                            font.weight: isCurrent ? Font.Bold : Font.Normal
+                                            elide: Text.ElideRight
+                                        }
+
+                                        // Status badge
+                                        Text {
+                                            visible: isCurrent || netItem.modelData.known
+                                            text: isCurrent ? "· Connected" : "saved"
+                                            color: isCurrent ? root.seal : root.sumi
+                                            font.family: root.mono
+                                            font.pixelSize: 9
+                                        }
+
+                                        // Signal Bars Icon
+                                        Row {
+                                            spacing: 1
+                                            Layout.alignment: Qt.AlignVCenter
+                                            Repeater {
+                                                model: 4
+                                                delegate: Rectangle {
+                                                    required property int index
+                                                    width: 2
+                                                    height: 3 + index * 2
+                                                    anchors.bottom: parent.bottom
+                                                    radius: 1
+                                                    color: (index / 4.0 <= netItem.modelData.signalStrength)
+                                                        ? (netItem.isCurrent ? root.seal : root.ink)
+                                                        : root.sep
+                                                }
+                                            }
+                                        }
+
+                                        // Expand chevron / button
+                                        Text {
+                                            text: ">"
+                                            font.family: root.mono
+                                            font.pixelSize: 11
+                                            color: netItem.isCurrent ? root.seal : root.sumi
+                                        }
+                                    }
+
+                                    // Password expansion drawer
+                                    RowLayout {
+                                        width: parent.width
+                                        height: 26
+                                        visible: netItem.isSelected && !netItem.isCurrent
+                                        spacing: 4
+
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            height: 24
+                                            radius: 4
+                                            color: root.bg
+                                            border.color: root.sep
+                                            border.width: 1
+
+                                            TextInput {
+                                                id: pwdInput
+                                                anchors.fill: parent
+                                                anchors.margins: 4
+                                                verticalAlignment: TextInput.AlignVCenter
+                                                echoMode: TextInput.Password
+                                                color: root.ink
+                                                font.family: root.mono
+                                                font.pixelSize: 9
+                                                onTextEdited: root.passwordText = text
+                                                onAccepted: root.connectNetwork(netItem.modelData, root.passwordText)
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            width: 50
+                                            height: 24
+                                            radius: 4
+                                            color: root.seal
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "Join"
+                                                color: NexaUI.NexaColors.onPrimary
+                                                font.family: root.mono
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: root.connectNetwork(netItem.modelData, root.passwordText)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: itemHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (netItem.isCurrent) return
+                                        if (netItem.modelData.known) {
+                                            root.connectNetwork(netItem.modelData, "")
+                                        } else {
+                                            if (root.selectedNetwork && root.selectedNetwork.name === netItem.modelData.name) {
+                                                root.selectedNetwork = null
+                                            } else {
+                                                root.selectedNetwork = netItem.modelData
+                                                root.passwordText = ""
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
+                    }
+                }
 
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: root.isScanning ? "Searching for networks…"
-                                : (root.connectedNetwork ? "No other networks found" : "No networks found")
-                            color: NexaUI.NexaColors.text
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: NexaUI.NexaTypography.sizeSm
-                            font.weight: NexaUI.NexaTypography.weightMedium
+                // ── 9. Connect to hidden network link ────────────────
+                Item {
+                    width: parent.width
+                    height: 20
+                    visible: root.wifiEnabled
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Connect to a hidden network"
+                        color: hiddenMouse.containsMouse ? root.seal : root.sumi
+                        font.family: root.mono
+                        font.pixelSize: 10
+
+                        MouseArea {
+                            id: hiddenMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.openNetworkSettings()
                         }
+                    }
+                }
 
-                        Text {
-                            visible: !root.isScanning
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "Click refresh to scan for nearby Wi-Fi"
-                            color: NexaUI.NexaColors.mutedText
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: NexaUI.NexaTypography.sizeXs
-                        }
+                // ── 10. Bottom Action Button ─────────────────────────
+                Rectangle {
+                    width: parent.width
+                    height: 30
+                    radius: 6
+                    color: netSetMouse.containsMouse ? root.fillHover : root.seal
 
-                        NexaUI.NexaButton {
-                            visible: !root.isScanning
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "Rescan"
-                            icon: "󰑐"
-                            variant: "filled"
-                            onClicked: root.refreshNetworks()
-                        }
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Network settings"
+                        color: NexaUI.NexaColors.onPrimary
+                        font.family: root.mono
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                    }
 
-                        Item { Layout.fillHeight: true }
+                    MouseArea {
+                        id: netSetMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.openNetworkSettings()
                     }
                 }
             }

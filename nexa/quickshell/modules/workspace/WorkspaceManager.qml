@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-
 import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
@@ -8,200 +7,47 @@ import Quickshell.Wayland
 
 import "../../NewNexaUI" as NexaUI
 import "../../services" as Services
-
+import "../appLauncher" as AppLauncher
 
 PanelWindow {
-    id: manager
-
-
-    // ============================================================
-    // NEXA WORKSPACE MANAGER
-    //
-    // Architecture:
-    //
-    //  workspace cards
-    //       ↓
-    //  shared windowSpace
-    //       ↓
-    //  WorkspaceWindow
-    //       ↓
-    //  MouseArea.drag.target = WorkspaceWindow
-    //
-    // Windows DO NOT belong to workspace cards.
-    // ============================================================
-
+    id: overviewRoot
 
     // ============================================================
-    // CONFIG
+    // CONFIG & PATHS
     // ============================================================
-
-    readonly property string nexad:
-        Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+    readonly property string homeDir: Quickshell.env("HOME") || "/home/shnx"
+    readonly property string nexad: homeDir + "/.config/nexa/rust/target/release/nexad"
 
     function getWorkspaceLabel(wsId) {
-        const style = Services.BarConfig.workspaceStyle || "dots";
+        const style = Services.BarConfig.workspaceStyle || "dots"
         switch (style) {
             case "devanagari":
-                const dev = ["०", "१", "२", "३", "४", "५", "६", "७", "८", "९"];
-                return String(wsId).split("").map(c => dev[parseInt(c)] || c).join("");
+                const dev = ["०", "१", "२", "३", "४", "५", "६", "७", "८", "९"]
+                return String(wsId).split("").map(c => dev[parseInt(c)] || c).join("")
             case "roman":
-                const rom = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
-                return rom[wsId] || String(wsId);
+                const rom = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+                return rom[wsId] || String(wsId)
             case "kanji":
-                const cjk = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
-                return cjk[wsId] || String(wsId);
+                const cjk = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"]
+                return cjk[wsId] || String(wsId)
             case "numbers":
             case "dots":
             default:
-                return String(wsId);
+                return (wsId < 10 ? "0" : "") + wsId
         }
     }
 
-    
-
-    readonly property real outerMargin: 52
-
-    readonly property real specialHeight: 150
-
-
     // ============================================================
-    // OVERVIEW SIZE
+    // FULLSCREEN OVERVIEW LAYER (Ryoku Pattern)
     // ============================================================
+    visible: managerVisible
+    color: "transparent"
+    aboveWindows: true
+    focusable: true
 
-    property real overviewScale: 0.18
-
-    property real workspaceGap:
-        NexaUI.NexaTokens.spacingMd
-
-    property int workspaceColumns: 5
-    property int workspaceRows: 2
-
-    property real workspacePreviewWidth: {
-
-        const monitor =
-            manager.monitors.length > 0
-            ? manager.monitors[0]
-            : null
-
-        if (!monitor)
-            return 300
-
-        return Math.round(
-            Number(monitor.width || 1920)
-            * overviewScale
-        )
-    }
-
-
-    property real workspacePreviewHeight: {
-
-        const monitor =
-            manager.monitors.length > 0
-            ? manager.monitors[0]
-            : null
-
-        if (!monitor)
-            return 170
-
-        return Math.round(
-            Number(monitor.height || 1080)
-            * overviewScale
-        )
-    }
-
-
-    readonly property real regularContentWidth:
-        workspaceColumns
-        * workspacePreviewWidth
-        + (workspaceColumns - 1)
-        * workspaceGap
-
-
-    readonly property real regularContentHeight:
-        workspaceRows
-        * workspacePreviewHeight
-        + (workspaceRows - 1)
-        * workspaceGap
-
-
-
-    // ============================================================
-    // STATE
-    // ============================================================
-
-    property bool managerVisible: false
-
-    property var workspaceState: null
-
-
-    function defaultWorkspaces() {
-        const list = []
-        const focusedId = (typeof Hyprland !== "undefined" && Hyprland.focusedWorkspace) ? Hyprland.focusedWorkspace.id : 1
-        for (let i = 1; i <= 10; ++i) {
-            list.push({
-                id: i,
-                name: i.toString(),
-                active: (i === focusedId),
-                monitor: "",
-                windowCount: 0,
-                hasWindows: false
-            })
-        }
-        return list
-    }
-
-    readonly property var workspaces: {
-        if (workspaceState && workspaceState.workspaces && workspaceState.workspaces.length > 0)
-            return workspaceState.workspaces
-        return defaultWorkspaces()
-    }
-
-    readonly property var specialWorkspaces:
-        workspaceState
-        && workspaceState.specialWorkspaces
-        ? workspaceState.specialWorkspaces
-        : []
-
-    readonly property var monitors: {
-        if (workspaceState && workspaceState.monitors && workspaceState.monitors.length > 0)
-            return workspaceState.monitors
-        return [{ id: 0, name: "default", width: 1920, height: 1080 }]
-    }
-
-
-    // ============================================================
-    // DRAG STATE
-    // ============================================================
-
-    property bool dragActive: false
-
-    property string draggingAddress: ""
-
-    property int draggingFromWorkspace: -1
-
-    property string draggingFromSpecialWorkspace: ""
-
-    property int draggingTargetWorkspace: -1
-
-    property string draggingTargetSpecialWorkspace: ""
-
-
-    // ============================================================
-    // WINDOW
-    // ============================================================
-
-    visible:
-        managerVisible
-
-    color:
-        "transparent"
-
-    aboveWindows:
-        true
-
-    focusable:
-        true
-
+    WlrLayershell.namespace: "overview"
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.keyboardFocus: managerVisible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     anchors {
         left: true
@@ -210,2102 +56,1171 @@ PanelWindow {
         bottom: true
     }
 
-
     // ============================================================
-    // HELPERS
+    // ROOT ITEM CONTAINER (For QQuickItem coordinate mapping)
     // ============================================================
-
-    function cleanSpecialName(name) {
-
-        let value =
-            String(name || "").trim()
-
-        if (value.startsWith("special:"))
-            value = value.slice(8)
-
-        return value
+    Item {
+        id: rootContainer
+        anchors.fill: parent
     }
 
+    readonly property alias rootContainer: rootContainer
+    property bool managerVisible: false
+    property var workspaceState: null
+    property string wallpaperSource: ""
 
-    function clearDragState() {
-
-        dragActive =
-            false
-
-        draggingAddress =
-            ""
-
-        draggingFromWorkspace =
-            -1
-
-        draggingFromSpecialWorkspace =
-            ""
-
-        draggingTargetWorkspace =
-            -1
-
-        draggingTargetSpecialWorkspace =
-            ""
+    // Desktop block configuration (10 workspaces per desktop block)
+    readonly property int perDesktop: 10
+    function deskOf(wsId) {
+        return wsId > 0 ? Math.floor((wsId - 1) / perDesktop) : 0
     }
 
+    // Viewed desktop in the overview (0 = Desktop 1 [ws 1-10], 1 = Desktop 2 [ws 11-20], etc.)
+    property int viewedDesktop: 0
 
+    // Drag and Drop State
+    property bool dragActive: false
+    property string dragAddress: ""
+    property string dragClass: ""
+    property string dragTitle: ""
+    property var dragToplevel: null
+    property int dragSourceWs: -1
+    property string dragSourceSpecial: ""
+    property real dragX: 0
+    property real dragY: 0
+    property int dropTargetWs: -1
+    property string dropTargetSpecial: ""
+    property int dropTargetDesk: -1
+
+    // Selection index for keyboard navigation
+    property int selectedSlotIndex: 0
+
+    // Read active wallpaper from wallpaper.conf
+    FileView {
+        id: wallpaperConfView
+        path: overviewRoot.homeDir + "/.config/nexa/config/wallpaper.conf"
+        watchChanges: true
+        onFileChanged: wallpaperConfView.reload()
+        onLoaded: {
+            const m = text().match(/WALLPAPER=(.+)/)
+            if (m && m[1]) {
+                const p = m[1].replace(/^["']|["']$/g, "").trim()
+                overviewRoot.wallpaperSource = p.length > 0 ? ("file://" + encodeURI(p)) : ""
+            }
+        }
+    }
+
+    // Active workspace ID from compositor
+    readonly property int activeWorkspaceId: {
+        if (workspaceState && workspaceState.activeWorkspace)
+            return Number(workspaceState.activeWorkspace)
+        if (typeof Hyprland !== "undefined" && Hyprland.focusedWorkspace)
+            return Hyprland.focusedWorkspace.id
+        return 1
+    }
+
+    readonly property int activeDesktop: deskOf(activeWorkspaceId)
+
+    // All regular workspaces
+    readonly property var workspaces: {
+        if (workspaceState && workspaceState.workspaces && workspaceState.workspaces.length > 0)
+            return workspaceState.workspaces
+        return []
+    }
+
+    // Special / Scratchpad workspaces
+    readonly property var specialWorkspaces: {
+        if (workspaceState && workspaceState.specialWorkspaces && workspaceState.specialWorkspaces.length > 0)
+            return workspaceState.specialWorkspaces
+        return [
+            { id: -97, name: "special:terminal", displayName: "terminal", icon: "󰆍", windowCount: 0, windows: [] },
+            { id: -98, name: "special:files", displayName: "files", icon: "󰉋", windowCount: 0, windows: [] },
+            { id: -96, name: "special:music", displayName: "music", icon: "󰝚", windowCount: 0, windows: [] },
+            { id: -99, name: "special:magic", displayName: "magic", icon: "󰏤", windowCount: 0, windows: [] }
+        ]
+    }
+
+    // All occupied workspace IDs
+    readonly property var occupiedWsIds: {
+        const out = []
+        for (let i = 0; i < workspaces.length; ++i) {
+            const ws = workspaces[i]
+            if (ws && ws.id > 0 && ws.windows && ws.windows.length > 0) {
+                out.push(Number(ws.id))
+            }
+        }
+        return out
+    }
+
+    // Highest occupied or active desktop index
+    readonly property int maxOccDesk: {
+        let m = activeDesktop
+        for (let i = 0; i < occupiedWsIds.length; ++i) {
+            m = Math.max(m, deskOf(occupiedWsIds[i]))
+        }
+        return m
+    }
+
+    // Index of the trailing "NEW +" desktop card
+    readonly property int newDesktopIdx: maxOccDesk + 1
+
+    // List of desktops to display in the top strip (e.g. [0, 1, ..., newDesktopIdx])
+    readonly property var deskList: {
+        const out = []
+        const seen = {}
+        for (let i = 0; i < occupiedWsIds.length; ++i) {
+            seen[deskOf(occupiedWsIds[i])] = true
+        }
+        seen[activeDesktop] = true
+        for (let d = 0; d <= maxOccDesk; ++d) {
+            if (seen[d]) out.push(d)
+        }
+        out.push(newDesktopIdx)
+        return out
+    }
+
+    // Dots for a desktop in the top strip
+    function deskDots(d) {
+        const out = []
+        const lo = d * perDesktop + 1
+        const hi = d * perDesktop + perDesktop
+        for (let id = lo; id <= hi; ++id) {
+            const hasWin = occupiedWsIds.indexOf(id) !== -1
+            if (hasWin || id === activeWorkspaceId) {
+                out.push(hasWin)
+            }
+        }
+        return out.length > 0 ? out : [false]
+    }
+
+    // First free workspace in the currently viewed desktop block
+    readonly property int newWsIdInViewedDesk: {
+        const lo = viewedDesktop * perDesktop + 1
+        const hi = viewedDesktop * perDesktop + perDesktop
+        for (let id = lo; id <= hi; ++id) {
+            if (occupiedWsIds.indexOf(id) === -1 && id !== activeWorkspaceId) {
+                return id
+            }
+        }
+        return hi + 1
+    }
+
+    // Dynamic slot model for the currently viewed desktop (Ryoku Pattern)
+    readonly property var slotModel: {
+        const slots = []
+        const wsMap = {}
+        for (let i = 0; i < workspaces.length; ++i) {
+            const ws = workspaces[i]
+            if (ws && ws.id > 0) wsMap[ws.id] = ws
+        }
+
+        const lo = viewedDesktop * perDesktop + 1
+        const hi = viewedDesktop * perDesktop + perDesktop
+
+        // Collect all occupied or active workspaces in this desktop block
+        for (let id = lo; id <= hi; ++id) {
+            const ws = wsMap[id]
+            const hasWin = ws && ws.windows && ws.windows.length > 0
+            const isActive = (id === activeWorkspaceId)
+            if (hasWin || isActive) {
+                slots.push({
+                    wsId: id,
+                    isAdd: false,
+                    active: isActive,
+                    hasWindows: hasWin,
+                    windows: ws ? (ws.windows || []) : []
+                })
+            }
+        }
+
+        // If no workspaces found in this desktop block yet, show the first workspace of the block
+        if (slots.length === 0) {
+            const ws = wsMap[lo]
+            slots.push({
+                wsId: lo,
+                isAdd: false,
+                active: (lo === activeWorkspaceId),
+                hasWindows: ws && ws.windows && ws.windows.length > 0,
+                windows: ws ? (ws.windows || []) : []
+            })
+        }
+
+        // Trailing '+' add workspace card
+        slots.push({
+            wsId: newWsIdInViewedDesk,
+            isAdd: true,
+            active: false,
+            hasWindows: false,
+            windows: []
+        })
+
+        return slots
+    }
+
+    // ============================================================
+    // CONTROLS & IPC ACTIONS
+    // ============================================================
     function openManager() {
-
-        managerVisible =
-            true
-
+        managerVisible = true
+        viewedDesktop = activeDesktop
+        selectedSlotIndex = 0
         reload()
     }
 
-
     function closeManager() {
-
-        clearDragState()
-
-        managerVisible =
-            false
+        endDrag()
+        managerVisible = false
     }
-
 
     function toggleManager() {
-
-        if (managerVisible)
-            closeManager()
-        else
-            openManager()
+        if (managerVisible) closeManager()
+        else openManager()
     }
 
+    function reload() {
+        if (!infoProcess.running) infoProcess.running = true
+    }
 
-    // ============================================================
-    // IPC
-    // ============================================================
+    function runAction(args) {
+        actionProcess.pendingCommand = [overviewRoot.nexad].concat(args)
+        if (!actionProcess.running) actionProcess.running = true
+    }
 
-    // IpcHandler moved to shell.qml to allow on-demand lazy loading
+    function switchWorkspace(wsId) {
+        if (!wsId || wsId <= 0) return
+        Quickshell.execDetached([
+            overviewRoot.nexad, "workspace", "switch", String(wsId)
+        ])
+        closeManager()
+    }
 
+    function createDesktop() {
+        const firstWsOfNewDesk = newDesktopIdx * perDesktop + 1
+        switchWorkspace(firstWsOfNewDesk)
+    }
 
-    // ============================================================
-    // RUST WINDOW LOOKUP
-    // ============================================================
+    function focusWindow(address) {
+        if (!address || address === "") return
+        Quickshell.execDetached([
+            overviewRoot.nexad, "workspace", "focus", String(address)
+        ])
+        closeManager()
+    }
 
-    function rustWindowForAddress(address) {
+    function closeWindow(address) {
+        if (!address || address === "") return
+        Quickshell.execDetached([
+            overviewRoot.nexad, "workspace", "close", String(address)
+        ])
+        reloadTimer.restart()
+    }
 
-        const wanted =
-        manager.normalizeAddress(
-            address
-        )
+    function moveToRegular(address, targetWs) {
+        if (!address || targetWs <= 0) return
+        Quickshell.execDetached([
+            overviewRoot.nexad, "workspace", "move", String(address), String(targetWs)
+        ])
+        reloadTimer.restart()
+    }
 
+    function moveToSpecial(address, specialName) {
+        if (!address || !specialName) return
+        let clean = specialName.replace(/^special:/, "")
+        Quickshell.execDetached([
+            overviewRoot.nexad, "workspace", "move-special", String(address), String(clean)
+        ])
+        reloadTimer.restart()
+    }
 
-        if (wanted === "")
-            return null
+    function toggleSpecial(name) {
+        if (!name || name === "") return
+        let clean = name.replace(/^special:/, "")
+        if (clean === "terminal" || clean === "files" || clean === "music") {
+            runAction(["hypr", "scratchpad", String(clean)])
+        } else {
+            runAction(["workspace", "special", String(clean)])
+        }
+        closeManager()
+    }
 
+    // Robust Wayland Toplevel matching for live Screencopy
+    readonly property var toplevelsList: (typeof ToplevelManager !== "undefined" && ToplevelManager.toplevels) ? ToplevelManager.toplevels.values : []
 
-        // --------------------------------------------------------
-        // Regular
-        // --------------------------------------------------------
+    function toplevelForWindow(win) {
+        if (!win) return null
+        const tls = overviewRoot.toplevelsList || []
+        if (tls.length === 0) return null
 
-        for (
-            let i = 0;
-            i < workspaces.length;
-            ++i
-        ) {
+        const wCls = String(win.class || win.initialClass || "").toLowerCase().trim()
+        const wTitle = String(win.title || win.initialTitle || "").toLowerCase().trim()
 
-            const ws =
-                workspaces[i]
-
-            const list =
-                ws.windows || []
-
-
-            for (
-                let j = 0;
-                j < list.length;
-                ++j
-            ) {
-
-                const win =
-                    list[j]
-
-
-                if (
-                    (win.normAddress && win.normAddress === wanted)
-                    || manager.normalizeAddress(win.address) === wanted
-                ) {
-
-                    return {
-                        windowData:
-                            win,
-
-                        workspaceData:
-                            ws,
-
-                        workspaceId:
-                            Number(ws.id),
-
-                        specialName:
-                            ""
-                    }
-                }
-            }
+        // 1. Exact match on class and title
+        for (let i = 0; i < tls.length; ++i) {
+            const tl = tls[i]
+            if (!tl) continue
+            const tlApp = String(tl.appId || "").toLowerCase().trim()
+            const tlTitle = String(tl.title || "").toLowerCase().trim()
+            if ((tlApp === wCls || wCls.endsWith("." + tlApp) || tlApp.endsWith("." + wCls)) && tlTitle === wTitle) return tl
         }
 
-
-        // --------------------------------------------------------
-        // Special
-        // --------------------------------------------------------
-
-        for (
-            let i = 0;
-            i < specialWorkspaces.length;
-            ++i
-        ) {
-
-            const ws =
-                specialWorkspaces[i]
-
-            const list =
-                ws.windows || []
-
-
-            for (
-                let j = 0;
-                j < list.length;
-                ++j
-            ) {
-
-                const win =
-                    list[j]
-
-
-                if (
-                    (win.normAddress && win.normAddress === wanted)
-                    || manager.normalizeAddress(win.address) === wanted
-                ) {
-
-                    return {
-                        windowData:
-                            win,
-
-                        workspaceData:
-                            ws,
-
-                        workspaceId:
-                            -1,
-
-                        specialName:
-                            manager.cleanSpecialName(
-                                ws.displayName
-                                || ws.name
-                                || ""
-                            )
-                    }
-                }
-            }
+        // 2. Class match and title substring
+        for (let i = 0; i < tls.length; ++i) {
+            const tl = tls[i]
+            if (!tl) continue
+            const tlApp = String(tl.appId || "").toLowerCase().trim()
+            const tlTitle = String(tl.title || "").toLowerCase().trim()
+            if ((tlApp === wCls || wCls.endsWith("." + tlApp) || tlApp.endsWith("." + wCls)) &&
+                (tlTitle.includes(wTitle) || wTitle.includes(tlTitle))) return tl
         }
 
+        // 3. Exact class match
+        for (let i = 0; i < tls.length; ++i) {
+            const tl = tls[i]
+            if (!tl) continue
+            const tlApp = String(tl.appId || "").toLowerCase().trim()
+            if (tlApp === wCls || wCls.endsWith("." + tlApp) || tlApp.endsWith("." + wCls)) return tl
+        }
+
+        // 4. Substring class match
+        for (let i = 0; i < tls.length; ++i) {
+            const tl = tls[i]
+            if (!tl) continue
+            const tlApp = String(tl.appId || "").toLowerCase().trim()
+            if (tlApp.length >= 3 && (wCls.includes(tlApp) || tlApp.includes(wCls))) return tl
+        }
+
+        // 5. Title match if title length >= 3
+        if (wTitle.length >= 3) {
+            for (let i = 0; i < tls.length; ++i) {
+                const tl = tls[i]
+                if (!tl) continue
+                const tlTitle = String(tl.title || "").toLowerCase().trim()
+                if (tlTitle === wTitle || tlTitle.includes(wTitle) || wTitle.includes(tlTitle)) return tl
+            }
+        }
 
         return null
     }
 
-
-
-
-    // ============================================================
-    // TOPLEVEL ADDRESS
-    // ============================================================
-
-    function addressForToplevel(toplevel) {
-
-        if (!toplevel)
-            return ""
-
-        const address =
-            toplevel.HyprlandToplevel.address
-
-        if (!address)
-            return ""
-
-        return String(address)
+    function appIconsForWorkspace(windows) {
+        if (!windows || windows.length === 0) return []
+        const seen = {}
+        const out = []
+        for (let i = 0; i < windows.length; ++i) {
+            const c = String(windows[i].class || windows[i].initialClass || "").trim()
+            if (c.length > 0 && !seen[c]) {
+                seen[c] = true
+                out.push(c)
+                if (out.length >= 6) break
+            }
+        }
+        return out
     }
 
-
     // ============================================================
-    // MONITOR LOOKUP
+    // DRAG ENGINE (Ryoku Pattern: Precise Hit-Testing)
     // ============================================================
+    function startDrag(addr, cls, title, tl, srcWs, srcSp) {
+        dragActive = true
+        dragAddress = addr
+        dragClass = cls
+        dragTitle = title
+        dragToplevel = tl
+        dragSourceWs = srcWs
+        dragSourceSpecial = srcSp
+    }
 
-    function monitorForName(name) {
+    function updateDrag(rx, ry) {
+        dragX = rx
+        dragY = ry
 
-        const wanted =
-            String(name || "")
+        let hitWs = -1
+        let hitSp = ""
+        let hitDesk = -1
 
-
-        if (wanted !== "") {
-
-            for (
-                let i = 0;
-                i < monitors.length;
-                ++i
-            ) {
-
-                if (
-                    String(
-                        monitors[i].name || ""
-                    )
-                    === wanted
-                ) {
-                    return monitors[i]
+        // 1. Check Desktop Strip Cards (Ryoku Pattern: Drag onto a Desktop Block)
+        if (typeof deskRepeater !== "undefined" && deskRepeater) {
+            for (let d = 0; d < deskRepeater.count; ++d) {
+                const dc = deskRepeater.itemAt(d)
+                if (dc && dc.cardFace) {
+                    const p = dc.cardFace.mapFromItem(rootContainer, rx, ry)
+                    if (p.x >= 0 && p.x <= dc.cardFace.width && p.y >= 0 && p.y <= dc.cardFace.height) {
+                        hitDesk = dc.deskIdx
+                        break
+                    }
                 }
             }
         }
 
-
-        // Focused monitor fallback.
-
-        for (
-            let i = 0;
-            i < monitors.length;
-            ++i
-        ) {
-
-            if (monitors[i].focused)
-                return monitors[i]
+        // 2. Check Scratchpad Cards in the Top Strip
+        if (hitDesk === -1 && typeof spRepeater !== "undefined" && spRepeater) {
+            for (let j = 0; j < spRepeater.count; ++j) {
+                const sp = spRepeater.itemAt(j)
+                if (sp && sp.spFace) {
+                    const spp = sp.spFace.mapFromItem(rootContainer, rx, ry)
+                    if (spp.x >= 0 && spp.x <= sp.spFace.width && spp.y >= 0 && spp.y <= sp.spFace.height) {
+                        hitSp = sp.spName
+                        break
+                    }
+                }
+            }
         }
 
-
-        return monitors.length > 0
-            ? monitors[0]
-            : null
-    }
-
-
-    // ============================================================
-    // WORKSPACE INDEX / GEOMETRY
-    // ============================================================
-
-    function workspaceIndex(workspaceId) {
-
-        const id =
-            Number(workspaceId)
-
-
-        if (
-            !Number.isFinite(id)
-            || id < 1
-            || id > 10
-        ) {
-            return -1
+        // 3. Check Workspace Grid Preview Cells (including '+' add cell)
+        if (hitDesk === -1 && hitSp === "" && typeof gridRepeater !== "undefined" && gridRepeater) {
+            for (let i = 0; i < gridRepeater.count; ++i) {
+                const it = gridRepeater.itemAt(i)
+                if (it && it.cellCard) {
+                    const p = it.cellCard.mapFromItem(rootContainer, rx, ry)
+                    if (p.x >= 0 && p.x <= it.cellCard.width && p.y >= 0 && p.y <= it.cellCard.height) {
+                        hitWs = it.isAdd ? overviewRoot.newWsIdInViewedDesk : it.wsId
+                        break
+                    }
+                }
+            }
         }
 
-
-        return id - 1
+        dropTargetDesk = hitDesk
+        dropTargetSpecial = hitSp
+        dropTargetWs = hitWs
     }
 
-
-    function workspaceColumn(workspaceId) {
-
-        const index =
-            workspaceIndex(
-                workspaceId
-            )
-
-        if (index < 0)
-            return 0
-
-
-        return index
-            % workspaceColumns
-    }
-
-
-    function workspaceRow(workspaceId) {
-
-        const index =
-            workspaceIndex(
-                workspaceId
-            )
-
-        if (index < 0)
-            return 0
-
-
-        return Math.floor(
-            index
-            / workspaceColumns
-        )
-    }
-
-
-    function workspaceX(workspaceId) {
-
-        const index =
-            Number(workspaceId) - 1
-
-        return (
-            index % workspaceColumns
-        )
-        * (
-            workspacePreviewWidth
-            + workspaceGap
-        )
-    }
-
-
-    function workspaceY(workspaceId) {
-
-        const index =
-            Number(workspaceId) - 1
-
-        return Math.floor(
-            index / workspaceColumns
-        )
-        * (
-            workspacePreviewHeight
-            + workspaceGap
-        )
-    }
-
-
-    function specialWorkspaceIndex(name) {
-
-        const wanted =
-            manager.cleanSpecialName(name)
-
-        for (
-            let i = 0;
-            i < specialWorkspaces.length;
-            ++i
-        ) {
-
-            const current =
-                manager.cleanSpecialName(
-                    specialWorkspaces[i].displayName
-                    || specialWorkspaces[i].name
-                    || ""
-                )
-
-            if (current === wanted)
-                return i
+    function landingWsForDesk(d) {
+        if (d === newDesktopIdx) {
+            return newDesktopIdx * perDesktop + 1
         }
-
-        return -1
-    }
-
-
-    function specialTileWidth() {
-
-        return manager.workspacePreviewWidth
-    }
-
-
-
-    function specialWorkspaceX(name) {
-
-        const index =
-            manager.specialWorkspaceIndex(name)
-
-        if (index < 0)
-            return 0
-
-        return (
-            specialSection.x
-            + NexaUI.NexaTokens.spacingMd
-            + index
-              * (
-                  manager.specialTileWidth()
-                  + NexaUI.NexaTokens.spacingMd
-              )
-            - regularGrid.x
-        )
-    }
-
-
-    function specialWorkspaceY(name) {
-
-        return (
-            specialSection.y
-            + specialTitle.y
-            + specialTitle.height
-            + NexaUI.NexaTokens.spacingSm
-            - regularGrid.y
-        )
-    }
-
-
-    function specialWorkspaceWidth(name) {
-
-        return manager.specialTileWidth()
-    }
-
-
-    function specialWorkspaceHeight(name) {
-
-        return Math.max(
-            1,
-            specialSection.height
-            - specialTitle.height
-            - NexaUI.NexaTokens.spacingMd
-            - NexaUI.NexaTokens.spacingSm * 2
-        )
-    }
-
-
-    function normalizeAddress(address) {
-
-        let value =
-            String(address || "")
-            .trim()
-            .toLowerCase()
-
-        if (
-            value.startsWith("0x")
-        ) {
-            value =
-                value.slice(2)
+        const lo = d * perDesktop + 1
+        const hi = d * perDesktop + perDesktop
+        for (let i = 0; i < occupiedWsIds.length; ++i) {
+            const id = occupiedWsIds[i]
+            if (id >= lo && id <= hi) return id
         }
-
-        return value
+        return lo
     }
 
-  function specialExists(name) {
+    function commitDrop() {
+        if (dropTargetDesk !== -1 && dropTargetDesk !== deskOf(dragSourceWs)) {
+            const targetWs = landingWsForDesk(dropTargetDesk)
+            moveToRegular(dragAddress, targetWs)
+        } else if (dropTargetSpecial !== "" && dropTargetSpecial !== dragSourceSpecial) {
+            moveToSpecial(dragAddress, dropTargetSpecial)
+        } else if (dropTargetWs > 0 && dropTargetWs !== dragSourceWs) {
+            moveToRegular(dragAddress, dropTargetWs)
+        }
+    }
 
-      const wanted =
-          manager.cleanSpecialName(name)
-
-      for (
-          let i = 0;
-          i < manager.specialWorkspaces.length;
-          ++i
-      ) {
-
-          const current =
-              manager.cleanSpecialName(
-                  manager.specialWorkspaces[i].displayName
-                  || manager.specialWorkspaces[i].name
-                  || ""
-              )
-
-          if (current === wanted)
-              return true
-      }
-
-      return false
-  }
-
+    function endDrag() {
+        dragActive = false
+        dragAddress = ""
+        dragClass = ""
+        dragTitle = ""
+        dragToplevel = null
+        dragSourceWs = -1
+        dragSourceSpecial = ""
+        dropTargetWs = -1
+        dropTargetSpecial = ""
+        dropTargetDesk = -1
+    }
 
     // ============================================================
-    // BACKEND
+    // PROCESSES
     // ============================================================
-
-    function reload() {
-
-        if (!infoProcess.running)
-            infoProcess.running = true
-    }
-
-
     Timer {
         id: reloadTimer
-
-        interval: 80
-
+        interval: 120
         repeat: false
-
-        onTriggered:
-            manager.reload()
+        onTriggered: overviewRoot.reload()
     }
-
 
     Process {
         id: streamProcess
-
-        running: manager.visible && !manager.dragActive
-
-        command: [
-            manager.nexad,
-            "workspace",
-            "stream"
-        ]
-
+        running: overviewRoot.managerVisible && !overviewRoot.dragActive
+        command: [overviewRoot.nexad, "workspace", "stream"]
         stdout: SplitParser {
             splitMarker: "\n"
             onRead: data => {
                 const value = data.trim()
-                if (value === "")
-                    return
+                if (value === "") return
                 try {
-                    manager.workspaceState = JSON.parse(value)
-                } catch (error) {
-                    // Ignore partial reads
-                }
+                    overviewRoot.workspaceState = JSON.parse(value)
+                } catch (e) {}
             }
         }
     }
-
 
     Process {
         id: infoProcess
-
-        command: [
-            manager.nexad,
-            "workspace",
-            "info"
-        ]
-
-
-        stdout:
-            StdioCollector {
-
-                onStreamFinished: {
-
-                    const value =
-                        this.text.trim()
-
-
-                    if (value === "")
-                        return
-
-
-                    try {
-
-                        manager.workspaceState =
-                            JSON.parse(value)
-
-                    } catch (error) {
-
-                        console.warn(
-                            "WorkspaceManager:",
-                            "invalid workspace JSON",
-                            error
-                        )
-                    }
-                }
+        command: [overviewRoot.nexad, "workspace", "info"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const value = this.text.trim()
+                if (value === "") return
+                try {
+                    overviewRoot.workspaceState = JSON.parse(value)
+                } catch (e) {}
             }
-
-
-        stderr:
-            StdioCollector {
-
-                onStreamFinished: {
-
-                    if (
-                        this.text
-                        && this.text.trim() !== ""
-                    ) {
-
-                        console.warn(
-                            "WorkspaceManager backend:",
-                            this.text.trim()
-                        )
-                    }
-                }
-            }
+        }
     }
-
 
     Process {
         id: actionProcess
-
         property var pendingCommand: []
-
-
-        command:
-            pendingCommand
-
-
-        stdout:
-            StdioCollector {
-
-                onStreamFinished: {
-
-                    if (
-                        this.text
-                        && this.text.trim() !== ""
-                    ) {
-
-                        console.log(
-                            "WorkspaceManager:",
-                            this.text.trim()
-                        )
-                    }
-                }
-            }
-
-
-        stderr:
-            StdioCollector {
-
-                onStreamFinished: {
-
-                    if (
-                        this.text
-                        && this.text.trim() !== ""
-                    ) {
-
-                        console.warn(
-                            "WorkspaceManager action:",
-                            this.text.trim()
-                        )
-                    }
-                }
-            }
-
-
-        onExited: {
-
-            reloadTimer.restart()
-        }
+        command: pendingCommand
     }
-
 
     // ============================================================
-    // RUN ACTION
+    // KEYBOARD SHORTCUTS
     // ============================================================
-
-    function runAction(args) {
-
-        if (actionProcess.running)
-            return false
-
-
-        actionProcess.pendingCommand =
-            [ manager.nexad ].concat(args)
-
-
-        actionProcess.running =
-            true
-
-
-        return true
+    Shortcut {
+        sequence: "Escape"
+        enabled: overviewRoot.managerVisible
+        onActivated: overviewRoot.closeManager()
     }
-
-
-    // ============================================================
-    // WORKSPACE ACTIONS
-    // ============================================================
-
-    function closeWindow(address) {
-
-        if (
-            !address
-            || address === ""
-        ) {
-            return
-        }
-
-        runAction([
-            "workspace",
-            "close",
-            String(address)
-        ])
-    }
-
-
-    function switchWorkspace(id) {
-
-        if (
-            runAction([
-                "workspace",
-                "switch",
-                String(id)
-            ])
-        ) {
-            closeManager()
-        }
-    }
-
-
-    function focusWindow(address) {
-
-        if (
-            !address
-            || address === ""
-        ) {
-            return
-        }
-
-
-        if (
-            runAction([
-                "workspace",
-                "focus",
-                String(address)
-            ])
-        ) {
-            closeManager()
-        }
-    }
-
-
-    function moveToRegular(
-        address,
-        workspaceId
-    ) {
-
-        runAction([
-            "workspace",
-            "move",
-            String(address),
-            String(workspaceId)
-        ])
-    }
-
-
-    function moveToSpecial(
-        address,
-        specialName
-    ) {
-
-        if (
-            !specialName
-            || specialName === ""
-        ) {
-            return
-        }
-
-
-        runAction([
-            "workspace",
-            "move-special",
-            String(address),
-            String(specialName)
-        ])
-    }
-
-
-    function toggleSpecial(name) {
-        if (!name || name === "") {
-            return
-        }
-
-        const clean = cleanSpecialName(name)
-
-        if (clean === "terminal" || clean === "files" || clean === "music") {
-            runAction([
-                "hypr",
-                "scratchpad",
-                String(clean)
-            ])
-            return
-        }
-
-        runAction([
-            "workspace",
-            "special",
-            String(clean)
-        ])
-    }
-
-
-    // ============================================================
-    // DROP DECISION
-    //
-    // Like the working repo:
-    //
-    // DropArea ONLY tells us which target is under the cursor.
-    //
-    // Mouse release decides what command to execute.
-    // ============================================================
-
-    function finishWindowDrag(
-        windowItem
-    ) {
-
-        const address =
-            draggingAddress
-
-
-        const regularTarget =
-            draggingTargetWorkspace
-
-
-        const specialTarget =
-            draggingTargetSpecialWorkspace
-
-
-        const sourceWorkspace =
-            draggingFromWorkspace
-
-
-        const sourceSpecial =
-            draggingFromSpecialWorkspace
-
-
-        // --------------------------------------------------------
-        // Regular target
-        // --------------------------------------------------------
-
-        if (
-            regularTarget > 0
-            && regularTarget !== sourceWorkspace
-        ) {
-
-            if (windowItem) {
-                windowItem.workspaceX = manager.workspaceX(regularTarget)
-                windowItem.workspaceY = manager.workspaceY(regularTarget)
-                windowItem.dragInProgress = false
-                windowItem.x = windowItem.initX
-                windowItem.y = windowItem.initY
-            }
-
-            moveToRegular(
-                address,
-                regularTarget
-            )
-
-            clearDragState()
-
-            return
-        }
-
-
-        // --------------------------------------------------------
-        // Special target
-        // --------------------------------------------------------
-
-        if (
-            specialTarget !== ""
-            && specialTarget !== sourceSpecial
-        ) {
-
-            if (windowItem) {
-                windowItem.workspaceX = manager.specialWorkspaceX(specialTarget)
-                windowItem.workspaceY = manager.specialWorkspaceY(specialTarget)
-                windowItem.dragInProgress = false
-                windowItem.x = windowItem.initX
-                windowItem.y = windowItem.initY
-            }
-
-            moveToSpecial(
-                address,
-                specialTarget
-            )
-
-            clearDragState()
-
-            return
-        }
-
-
-        // --------------------------------------------------------
-        // No valid target.
-        //
-        // Put preview back at calculated workspace position.
-        // --------------------------------------------------------
-
-        clearDragState()
-
-
-        if (windowItem) {
-
-            windowItem.dragInProgress =
-                false
-
-            windowItem.x =
-                windowItem.initX
-
-            windowItem.y =
-                windowItem.initY
-        }
-    }
-
-
-    // ============================================================
-    // INITIAL / POLLING
-    // ============================================================
-
-    Component.onCompleted:
-        reload()
-
-
-    Timer {
-        interval:
-            4000
-
-        repeat:
-            true
-
-        running:
-            manager.visible
-            && !manager.dragActive
-
-
-        onTriggered:
-            manager.reload()
-    }
-
 
     Shortcut {
-        sequence:
-            "Escape"
-
-        enabled:
-            manager.visible
-
-
-        onActivated:
-            manager.closeManager()
-    }
-
-    Repeater {
-        model: 10
-        Item {
-            Shortcut {
-                sequence: (index + 1) % 10 === 0 ? "0" : String(index + 1)
-                enabled: manager.visible && !manager.dragActive
-                onActivated: {
-                    manager.switchWorkspace(index + 1)
-                }
+        sequence: "Return"
+        enabled: overviewRoot.managerVisible && !overviewRoot.dragActive
+        onActivated: {
+            if (overviewRoot.selectedSlotIndex >= 0 && overviewRoot.selectedSlotIndex < overviewRoot.slotModel.length) {
+                const sl = overviewRoot.slotModel[overviewRoot.selectedSlotIndex]
+                if (sl.isAdd) overviewRoot.switchWorkspace(overviewRoot.newWsIdInViewedDesk)
+                else overviewRoot.switchWorkspace(sl.wsId)
             }
         }
     }
 
+    Shortcut {
+        sequence: "Tab"
+        enabled: overviewRoot.managerVisible && !overviewRoot.dragActive
+        onActivated: {
+            if (overviewRoot.slotModel.length > 0)
+                overviewRoot.selectedSlotIndex = (overviewRoot.selectedSlotIndex + 1) % overviewRoot.slotModel.length
+        }
+    }
+
+    Shortcut {
+        sequence: "Backtab"
+        enabled: overviewRoot.managerVisible && !overviewRoot.dragActive
+        onActivated: {
+            if (overviewRoot.slotModel.length > 0)
+                overviewRoot.selectedSlotIndex = (overviewRoot.selectedSlotIndex - 1 + overviewRoot.slotModel.length) % overviewRoot.slotModel.length
+        }
+    }
 
     // ============================================================
-    // SCRIM
+    // FULLSCREEN SCRIM (Compositor Backdrop)
     // ============================================================
-
     Rectangle {
-        anchors.fill:
-            parent
-
-        color:
-            NexaUI.NexaColors.scrim
-
+        anchors.fill: parent
+        color: Qt.rgba(0, 0, 0, 0.45)
+        opacity: overviewRoot.managerVisible ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 180 } }
 
         MouseArea {
-            anchors.fill:
-                parent
-
-            enabled:
-                !manager.dragActive
-
-
-            onClicked:
-                manager.closeManager()
+            anchors.fill: parent
+            enabled: !overviewRoot.dragActive
+            onClicked: overviewRoot.closeManager()
         }
     }
 
+    // ============================================================
+    // TOP-LEFT POSTER BRAND MARK
+    // ============================================================
+    Row {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.leftMargin: 48
+        anchors.topMargin: 36
+        spacing: 12
+        visible: overviewRoot.managerVisible
+
+        Column {
+            spacing: 2
+            Text {
+                text: "OVERVIEW"
+                color: NexaUI.NexaColors.text
+                font.family: NexaUI.NexaTypography.familyMono
+                font.pixelSize: 12
+                font.letterSpacing: 3
+                font.weight: Font.DemiBold
+            }
+            Text {
+                text: "DESKTOP " + ("0" + (overviewRoot.viewedDesktop + 1)).slice(-2)
+                color: NexaUI.NexaColors.mutedText
+                font.family: NexaUI.NexaTypography.familyMono
+                font.pixelSize: 9
+                font.letterSpacing: 2
+            }
+        }
+    }
 
     // ============================================================
-    // MAIN BOARD
+    // TOP-CENTER CONTROL STRIP (Desktop Cards + Smart Scratchpads)
     // ============================================================
-
-    Rectangle {
-        id: board
-
-        width:
-            regularContentWidth
-            + NexaUI.NexaTokens.spacingLg * 2
-
-        height:
-          titleArea.height
-          + regularContentHeight
-          + specialSection.height
-          + NexaUI.NexaTokens.spacingLg * 4
-
-        anchors {
-            horizontalCenter:
-                parent.horizontalCenter
-
-            top:
-                parent.top
-
-            topMargin:
-                90
-        }
-
-
-        radius:
-            NexaUI.NexaTokens.radiusXl
-
-        color:
-            NexaUI.NexaColors.surface
-
-        border.width:
-            NexaUI.NexaTokens.borderThin
-
-        border.color:
-            NexaUI.NexaColors.border
-
-        opacity:
-            manager.managerVisible
-            ? 1
-            : 0
-
-        scale:
-            manager.managerVisible
-            ? 1
-            : 0.97
-
-
-        Behavior on opacity {
-            NumberAnimation {
-                duration:
-                    NexaUI.NexaMotion.durationNormal
-            }
-        }
-
-
-        Behavior on scale {
-            enabled: NexaUI.NexaMotion.enabled
-            SpringAnimation {
-                spring: NexaUI.NexaMotion.springStiffness
-                damping: NexaUI.NexaMotion.springDamping
-                epsilon: 0.002
-            }
-        }
-
-        NexaUI.NexaShaderSubstrate {
-            anchors.fill: parent
-            radius: board.radius
-        }
-
-        // ========================================================
-        // TITLE
-        // ========================================================
-
-        Item {
-            id: titleArea
-
-            anchors {
-                top:
-                    parent.top
-
-                left:
-                    parent.left
-
-                right:
-                    parent.right
-            }
-
-            height:
-                54
-
-
-            Text {
-                anchors {
-                    left:
-                        parent.left
-
-                    verticalCenter:
-                        parent.verticalCenter
-
-                    leftMargin:
-                        NexaUI.NexaTokens.spacingLg
-                }
-
-                text:
-                    "Workspaces"
-
-                color:
-                    NexaUI.NexaColors.text
-
-                font {
-                    family:
-                        NexaUI.NexaTypography.familyBody
-
-                    pixelSize:
-                        NexaUI.NexaTypography.sizeXl
-
-                    bold:
-                        true
-                }
-            }
-
-            Text {
-                anchors {
-                    right:
-                        parent.right
-
-                    verticalCenter:
-                        parent.verticalCenter
-
-                    rightMargin:
-                        NexaUI.NexaTokens.spacingLg
-                }
-
-                text:
-                    manager.dragActive
-                    ? "Move window"
-                    : "Drag a window to move it"
-
-                color:
-                    manager.dragActive
-                    ? NexaUI.NexaColors.primary
-                    : NexaUI.NexaColors.mutedText
-
-                font {
-                    family:
-                        NexaUI.NexaTypography.familyBody
-
-                    pixelSize:
-                        NexaUI.NexaTypography.sizeSm
-                }
-            }
-        }
-
-
-        // ========================================================
-        // REGULAR WORKSPACE GRID
-        //
-        // These are BACKGROUND/DROP TARGETS only.
-        // They do NOT contain live windows.
-        // ========================================================
-
-        Item {
-          id: regularGrid
-
-          width:
-              manager.regularContentWidth
-
-          height:
-              manager.regularContentHeight
-
-          anchors {
-              top:
-                  titleArea.bottom
-
-              horizontalCenter:
-                  parent.horizontalCenter
-
-              topMargin:
-                  NexaUI.NexaTokens.spacingMd
-          }
-
-
-          readonly property real workspaceWidth:
-              manager.workspacePreviewWidth
-
-          readonly property real workspaceHeight:
-              manager.workspacePreviewHeight
-
-
-          Repeater {
-              model:
-                  manager.workspaces
-
-
-              delegate:
-                  NexaUI.NexaCard {
-                      id: workspaceTile
-
-                      required property var modelData
-                      required property int index
-
-                      readonly property int workspaceId:
-                          Number(modelData.id)
-
-
-                      x:
-                          (
-                              index
-                              % manager.workspaceColumns
-                          )
-                          * (
-                              manager.workspacePreviewWidth
-                              + manager.workspaceGap
-                          )
-
-
-                      y:
-                          Math.floor(
-                              index
-                              / manager.workspaceColumns
-                          )
-                          * (
-                              manager.workspacePreviewHeight
-                              + manager.workspaceGap
-                          )
-
-
-                      implicitWidth: manager.workspacePreviewWidth
-                      implicitHeight: manager.workspacePreviewHeight
-                      padding: 0
-                      selected: modelData.active
-
-                      scale:
-                          workspaceDrop.containsDrag
-                          ? 1.015
-                          : 1.0
-
-
-                      Behavior on scale {
-                          NumberAnimation {
-                              duration:
-                                  NexaUI.NexaMotion.durationFast
-                          }
-                      }
-
-
-                      border.width:
-                          workspaceDrop.containsDrag
-                          ? 2
-                          : modelData.active
-                            ? 2
-                            : 1
-
-
-                      border.color:
-                          workspaceDrop.containsDrag
-                          ? NexaUI.NexaColors.primary
-                          : modelData.active
-                            ? NexaUI.NexaColors.primary
-                            : NexaUI.NexaColors.border
-
-
-                      Text {
-                          anchors {
-                              left:
-                                  parent.left
-
-                              top:
-                                  parent.top
-
-                              margins:
-                                  NexaUI.NexaTokens.spacingSm
-                          }
-
-                          text:
-                              manager.getWorkspaceLabel(workspaceTile.workspaceId)
-
-                          color:
-                              modelData.active
-                              ? NexaUI.NexaColors.primary
-                              : NexaUI.NexaColors.mutedText
-
-                          font {
-                              family:
-                                  NexaUI.NexaTypography.familyBody
-
-                              pixelSize:
-                                  NexaUI.NexaTypography.sizeMd
-
-                              bold:
-                                  true
-                          }
-                      }
-
-
-                      Text {
-                          anchors.centerIn:
-                              parent
-
-                          visible:
-                              !modelData.windows
-                              || modelData.windows.length === 0
-
-                          text:
-                              manager.getWorkspaceLabel(workspaceTile.workspaceId)
-
-                          color:
-                              NexaUI.NexaColors.text
-
-                          opacity:
-                              0.08
-
-                          font {
-                              family:
-                                  NexaUI.NexaTypography.familyBody
-
-                              pixelSize:
-                                  48
-
-                              bold:
-                                  true
-                          }
-                      }
-
-
-                      MouseArea {
-                          anchors.fill:
-                              parent
-
-                          enabled:
-                              !manager.dragActive
-
-                          onClicked:
-                              manager.switchWorkspace(
-                                  workspaceTile.workspaceId
-                              )
-                      }
-
-
-                      DropArea {
-                          id: workspaceDrop
-
-                          anchors.fill:
-                              parent
-
-                          keys: [
-                              "nexa-workspace-window"
-                          ]
-
-
-                          onEntered: drag => {
-
-                              if (!manager.dragActive) {
-                                  drag.accepted = false
-                                  return
-                              }
-
-                              drag.accepted = true
-
-                              manager.draggingTargetWorkspace =
-                                  workspaceTile.workspaceId
-
-                              manager.draggingTargetSpecialWorkspace =
-                                  ""
-                          }
-
-
-                          onExited: {
-
-                              if (
-                                  manager.draggingTargetWorkspace
-                                  === workspaceTile.workspaceId
-                              ) {
-                                  manager.draggingTargetWorkspace =
-                                      -1
-                              }
-                          }
-                      }
-                  }
-          }
-      }
-
-
-        // ========================================================
-        // SPECIAL WORKSPACES
-        // ========================================================
-
-        Rectangle {
-            id: specialSection
-
-
-            anchors {
-                top: regularGrid.bottom
-                left: parent.left
-                right: parent.right
-
-                topMargin: NexaUI.NexaTokens.spacingLg
-                leftMargin: NexaUI.NexaTokens.spacingLg
-                rightMargin: NexaUI.NexaTokens.spacingLg
-            }
-
-
-            height:
-              specialTitle.implicitHeight
-              + manager.workspacePreviewHeight
-              + NexaUI.NexaTokens.spacingSm
-              + NexaUI.NexaTokens.spacingMd * 2
-
-            visible:
-                true
-
-            radius:
-                NexaUI.NexaTokens.radiusLg
-
-
-            color:
-                NexaUI.NexaColors.surfaceContainerLow
-
-
-            border.width:
-                NexaUI.NexaTokens.borderThin
-
-            border.color:
-                NexaUI.NexaColors.border
-
-
-            Text {
-                id: specialTitle
-
-
-                anchors {
-                    left:
-                        parent.left
-
-                    top:
-                        parent.top
-
-                    margins:
-                        NexaUI.NexaTokens.spacingMd
-                }
-
-
-                text:
-                    "Scratchpads & Special Workspaces"
-
-
-                color:
-                    NexaUI.NexaColors.mutedText
-
-
-                font {
-                    family:
-                        NexaUI.NexaTypography.familyBody
-
-                    pixelSize:
-                        NexaUI.NexaTypography.sizeSm
-
-                    bold:
-                        true
-                }
-            }
-
-
-            Row {
-                anchors {
-                    left:
-                        parent.left
-
-                    right:
-                        parent.right
-
-                    top:
-                        specialTitle.bottom
-
-                    bottom:
-                        parent.bottom
-
-                    leftMargin:
-                        NexaUI.NexaTokens.spacingMd
-
-                    rightMargin:
-                        NexaUI.NexaTokens.spacingMd
-
-                    topMargin:
-                        NexaUI.NexaTokens.spacingSm
-
-                    bottomMargin:
-                        NexaUI.NexaTokens.spacingMd
-                }
-
-
-                spacing:
-                    NexaUI.NexaTokens.spacingMd
-
-                Repeater {
-                    model:
-                        manager.specialWorkspaces
-
-
-                    delegate:
-                        NexaUI.NexaCard {
-                            id: specialTile
-
-
-                            required property var modelData
-                            required property int index
-
-
-                            readonly property string specialName:
-                                manager.cleanSpecialName(
-                                    modelData.displayName
-                                    || modelData.name
-                                    || ""
-                                )
-
-                            readonly property string friendlyTitle: {
-                                if (specialName === "terminal") return "Terminal"
-                                if (specialName === "files") return "Files"
-                                if (specialName === "magic") return "Quick Scratchpad"
-                                return specialName.charAt(0).toUpperCase() + specialName.slice(1)
-                            }
-
-                            readonly property string scratchIcon: {
-                                if (specialName === "terminal") return "󰆍"
-                                if (specialName === "files") return "󰉋"
-                                if (specialName === "music") return "󰝚"
-                                if (specialName === "magic") return "󰏤"
-                                return "󰍹"
-                            }
-
-                            readonly property int windowCount:
-                                modelData.windows ? modelData.windows.length : 0
-
-
-                            implicitWidth: manager.workspacePreviewWidth
-                            implicitHeight: manager.workspacePreviewHeight
-                            padding: 0
-                            selected: modelData.active
-
-                            border.width:
-                                specialDrop.containsDrag
-                                ? NexaUI.NexaTokens.borderThick
-                                : modelData.active
-                                  ? 2
-                                  : NexaUI.NexaTokens.borderThin
-
-
-                            border.color:
-                                specialDrop.containsDrag
-                                ? NexaUI.NexaColors.primary
-                                : modelData.active
-                                  ? NexaUI.NexaColors.primary
-                                  : NexaUI.NexaColors.border
-
-
-                            // Header with Icon, Title, and Window Count Badge
-                            RowLayout {
-                                anchors {
-                                    left: parent.left
-                                    top: parent.top
-                                    right: parent.right
-                                    margins: NexaUI.NexaTokens.spacingSm
-                                }
-                                spacing: NexaUI.NexaTokens.spacingXs
-
-                                Text {
-                                    text: specialTile.scratchIcon
-                                    color: modelData.active ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
-                                    font.pixelSize: NexaUI.NexaTypography.sizeSm
-                                }
-
-                                Text {
-                                    text: specialTile.friendlyTitle
-                                    color: NexaUI.NexaColors.text
-                                    font {
-                                        family: NexaUI.NexaTypography.familyBody
-                                        pixelSize: NexaUI.NexaTypography.sizeSm
-                                        bold: true
-                                    }
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                }
-
-                                Rectangle {
-                                    visible: specialTile.windowCount > 0
-                                    implicitWidth: countText.implicitWidth + 8
-                                    implicitHeight: 16
-                                    radius: 8
-                                    color: modelData.active ? NexaUI.NexaColors.primary : Qt.rgba(255, 255, 255, 0.12)
-
-                                    Text {
-                                        id: countText
-                                        anchors.centerIn: parent
-                                        text: String(specialTile.windowCount)
-                                        color: modelData.active ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.text
-                                        font {
-                                            pixelSize: 10
-                                            bold: true
-                                        }
-                                    }
-                                }
-                            }
-
-
-                            // Empty State Graphic
-                            Column {
-                                anchors.centerIn: parent
-                                visible: specialTile.windowCount === 0
-                                spacing: 4
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: specialTile.scratchIcon
-                                    color: NexaUI.NexaColors.mutedText
-                                    font.pixelSize: 22
-                                    opacity: 0.35
-                                }
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: "Click to launch"
-                                    color: NexaUI.NexaColors.mutedText
-                                    font {
-                                        family: NexaUI.NexaTypography.familyBody
-                                        pixelSize: NexaUI.NexaTypography.sizeXs
-                                    }
-                                    opacity: 0.55
-                                }
-                            }
-
-
-                            MouseArea {
-                                anchors.fill:
-                                    parent
-
-                                enabled:
-                                    !manager.dragActive
-
-                                cursorShape:
-                                    Qt.PointingHandCursor
-
-                                onClicked: {
-                                    manager.closeManager()
-                                    manager.toggleSpecial(
-                                        specialTile.specialName
-                                    )
-                                }
-                            }
-
-
-                            DropArea {
-                                id: specialDrop
-
-                                anchors.fill:
-                                    parent
-
-                                keys: [
-                                    "nexa-workspace-window"
-                                ]
-
-                                onEntered: drag => {
-                                    if (
-                                        !manager.dragActive
-                                        || manager.draggingAddress === ""
-                                    ) {
-                                        drag.accepted =
-                                            false
-                                        return
-                                    }
-
-                                    drag.accepted =
-                                        true
-
-                                    manager.draggingTargetSpecialWorkspace =
-                                        specialTile.specialName
-
-                                    manager.draggingTargetWorkspace =
-                                        -1
-                                }
-
-                                onExited: {
-                                    if (
-                                        manager.draggingTargetSpecialWorkspace
-                                        === specialTile.specialName
-                                    ) {
-                                        manager.draggingTargetSpecialWorkspace =
-                                            ""
-                                    }
-                                }
-                            }
-                        }
-                }
-            }
-        }
-
-
-        // ========================================================
-        // SHARED LIVE WINDOW SPACE
-        //
-        // THIS IS THE IMPORTANT PART.
-        //
-        // One Repeater for ALL compositor toplevels.
-        //
-        // WorkspaceWindow items are siblings here.
-        // They are NOT children of workspace cards.
-        // ========================================================
-
-        Item {
-            id: windowSpace
-
-
-            anchors {
-                fill:
-                    regularGrid
-            }
-
-
-            z:
-                100
-
-
-            clip:
-                false
-
+    Row {
+        id: topStrip
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 32
+        spacing: 14
+        visible: overviewRoot.managerVisible
+
+        // Desktop Strip (Ryoku Pattern: [ 01 ••• ] [ 02 • ] [ NEW + ])
+        Row {
+            spacing: 10
+            anchors.verticalCenter: parent.verticalCenter
 
             Repeater {
-                model:
-                    ToplevelManager.toplevels.values
+                id: deskRepeater
+                model: overviewRoot.deskList
 
+                delegate: Item {
+                    id: dcard
+                    required property var modelData
+                    required property int index
 
-                delegate:
-                    WorkspaceWindow {
-                        id: overviewWindow
+                    readonly property int deskIdx: Number(modelData)
+                    readonly property bool isNew: (deskIdx === overviewRoot.newDesktopIdx)
+                    readonly property bool isViewed: (overviewRoot.viewedDesktop === deskIdx)
+                    readonly property bool isActiveD: (overviewRoot.activeDesktop === deskIdx)
+                    readonly property bool dropHot: overviewRoot.dragActive && (overviewRoot.dropTargetDesk === deskIdx)
+                    readonly property var dots: overviewRoot.deskDots(deskIdx)
+                    readonly property alias cardFace: dcardFace
 
+                    width: 105
+                    height: 52
 
-                        required property var modelData
-                        required property int index
+                    // Brutalist Offset Shadow
+                    Rectangle {
+                        x: 4; y: 4
+                        width: dcardFace.width
+                        height: dcardFace.height
+                        radius: 6
+                        color: Qt.rgba(0, 0, 0, 0.70)
+                    }
 
+                    Rectangle {
+                        id: dcardFace
+                        anchors.fill: parent
+                        radius: 6
+                        color: (dcard.isViewed || dcard.isActiveD || dcard.dropHot)
+                            ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.12)
+                            : (dcardMa.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : NexaUI.NexaColors.surfaceContainerLow)
 
-                        // ========================================
-                        // LOOKUP
-                        // ========================================
+                        border.width: (dcard.isViewed || dcard.isActiveD || dcard.dropHot) ? 2 : 1
+                        border.color: (dcard.dropHot || dcard.isViewed || dcard.isActiveD)
+                            ? NexaUI.NexaColors.primary
+                            : (dcardMa.containsMouse ? NexaUI.NexaColors.borderStrong : NexaUI.NexaColors.border)
 
-                        readonly property string compositorAddress:
-                            manager.addressForToplevel(
-                                modelData
-                            )
+                        Behavior on color { ColorAnimation { duration: NexaUI.NexaMotion.durationFast } }
+                        Behavior on border.color { ColorAnimation { duration: NexaUI.NexaMotion.durationFast } }
 
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 4
 
-                        readonly property var lookup:
-                            manager.rustWindowForAddress(
-                                compositorAddress
-                            )
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: dcard.isNew ? "NEW" : ("0" + (dcard.deskIdx + 1)).slice(-2)
+                                color: (dcard.isActiveD || dcard.isViewed)
+                                    ? NexaUI.NexaColors.primary
+                                    : (dcard.isNew ? NexaUI.NexaColors.mutedText : NexaUI.NexaColors.text)
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 13
+                                font.letterSpacing: 2
+                                font.weight: Font.Bold
+                            }
 
+                            // Desktop Dots or '+' Mark
+                            Row {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                spacing: 4
+                                visible: !dcard.isNew
 
-                        readonly property bool isRegular:
-                            lookup
-                            && lookup.workspaceId > 0
+                                Repeater {
+                                    model: dcard.dots
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        width: 5; height: 5; radius: 2.5
+                                        color: modelData
+                                            ? (dcard.isActiveD ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text)
+                                            : NexaUI.NexaColors.mutedText
+                                    }
+                                }
+                            }
 
-
-                        readonly property bool isSpecial:
-                            lookup
-                            && lookup.specialName !== ""
-
-
-                        visible:
-                            lookup !== null
-                            && (
-                                isRegular
-                                || isSpecial
-                            )
-
-
-                        // ========================================
-                        // DATA
-                        // ========================================
-
-                        windowData:
-                            lookup
-                            ? lookup.windowData
-                            : null
-
-
-                        toplevel:
-                            modelData
-
-                        livePreview:
-                            manager.visible && overviewWindow.visible
-
-
-                        monitorData:
-                            lookup
-                            ? manager.monitorForName(
-                                lookup.workspaceData.monitor
-                            )
-                            : null
-
-
-                        // ========================================
-                        // REGULAR POSITION
-                        //
-                        // Special windows are temporarily placed
-                        // over their special card further below.
-                        // ========================================
-
-                        workspaceX: {
-
-                            if (!lookup)
-                                return 0
-
-                            if (isRegular)
-                                return manager.workspaceX(
-                                    lookup.workspaceId
-                                )
-
-                            if (isSpecial)
-                                return manager.specialWorkspaceX(
-                                    lookup.specialName
-                                )
-
-                            return 0
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                visible: dcard.isNew
+                                text: "+"
+                                font.pixelSize: 12
+                                font.weight: Font.Bold
+                                color: dcardMa.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                            }
                         }
-
-
-                        workspaceY: {
-
-                            if (!lookup)
-                                return 0
-
-                            if (isRegular)
-                                return manager.workspaceY(
-                                    lookup.workspaceId
-                                )
-
-                            if (isSpecial)
-                                return manager.specialWorkspaceY(
-                                    lookup.specialName
-                                )
-
-                            return 0
-                        }
-
-
-                        workspaceWidth: {
-
-                            if (isRegular)
-                                return regularGrid.workspaceWidth
-
-                            if (isSpecial)
-                                return manager.specialWorkspaceWidth(
-                                    lookup.specialName
-                                )
-
-                            return 1
-                        }
-
-
-                        workspaceHeight: {
-
-                            if (isRegular)
-                                return regularGrid.workspaceHeight
-
-                            if (isSpecial)
-                                return manager.specialWorkspaceHeight(
-                                    lookup.specialName
-                                )
-
-                            return 1
-                        }
-
-
-                        // ========================================
-                        // SCALE
-                        // ========================================
-
-                        previewScaleX: {
-
-                            if (!monitorData)
-                                return 0.1
-
-                            return workspaceWidth
-                                / Math.max(
-                                    1,
-                                    Number(
-                                        monitorData.width
-                                    )
-                                )
-                        }
-
-
-                        previewScaleY: {
-
-                            if (!monitorData)
-                                return 0.1
-
-                            return workspaceHeight
-                                / Math.max(
-                                    1,
-                                    Number(
-                                        monitorData.height
-                                    )
-                                )
-                        }
-
-
-                        // ========================================
-                        // QT DRAG SOURCE
-                        // ========================================
-
-                        Drag.active:
-                            windowMouse.drag.active
-
-
-                        Drag.source:
-                            overviewWindow
-
-
-                        Drag.keys: [
-                            "nexa-workspace-window"
-                        ]
-
-
-                        Drag.hotSpot.x:
-                            windowMouse.mouseX
-
-
-                        Drag.hotSpot.y:
-                            windowMouse.mouseY
-
-
-                        // ========================================
-                        // MOUSE / DRAG
-                        // ========================================
 
                         MouseArea {
-                            id: windowMouse
-
-
-                            anchors.fill:
-                                parent
-
-
-                            hoverEnabled:
-                                true
-
-
-                            acceptedButtons:
-                                Qt.LeftButton | Qt.MiddleButton
-
-
-                            cursorShape:
-                                pressed
-                                ? Qt.ClosedHandCursor
-                                : Qt.OpenHandCursor
-
-
-                            drag.target:
-                                parent
-
-
-                            drag.axis:
-                                Drag.XAndYAxis
-
-
-                            onEntered:
-                                overviewWindow.hovered =
-                                    true
-
-
-                            onExited:
-                                overviewWindow.hovered =
-                                    false
-
-
-                            onClicked: mouse => {
-
-                                if (!overviewWindow.lookup)
-                                    return
-
-                                if (mouse.button === Qt.MiddleButton) {
-
-                                    manager.closeWindow(
-                                        overviewWindow.compositorAddress
-                                    )
-
-                                    return
-                                }
-
-
-                                if (mouse.button === Qt.LeftButton) {
-
-                                    manager.focusWindow(
-                                        overviewWindow.compositorAddress
-                                    )
-                                }
-                            }
-
-
-                            onPressed: mouse => {
-
-                                if (!overviewWindow.lookup) {
-
-                                    mouse.accepted =
-                                        false
-
-                                    return
-                                }
-
-
-                                overviewWindow.pressed =
-                                    true
-
-
-                                overviewWindow.dragInProgress =
-                                    true
-
-
-                                manager.dragActive =
-                                    true
-
-
-                                manager.draggingAddress =
-                                    overviewWindow.compositorAddress
-
-
-                                if (
-                                    overviewWindow.isRegular
-                                ) {
-
-                                    manager.draggingFromWorkspace =
-                                        overviewWindow.lookup.workspaceId
-
-
-                                    manager.draggingFromSpecialWorkspace =
-                                        ""
-
+                            id: dcardMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (dcard.isNew) {
+                                    overviewRoot.createDesktop()
                                 } else {
-
-                                    manager.draggingFromWorkspace =
-                                        -1
-
-
-                                    manager.draggingFromSpecialWorkspace =
-                                        overviewWindow.lookup.specialName
+                                    overviewRoot.viewedDesktop = dcard.deskIdx
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
+        // Elegant Divider
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 1
+            height: 32
+            color: NexaUI.NexaColors.border
+        }
 
-                                manager.draggingTargetWorkspace =
-                                    -1
+        // SMART SCRATCHPAD SHELF (In the Top Strip alongside Desktops!)
+        Row {
+            spacing: 8
+            anchors.verticalCenter: parent.verticalCenter
 
+            Repeater {
+                id: spRepeater
+                model: overviewRoot.specialWorkspaces
 
-                                manager.draggingTargetSpecialWorkspace =
-                                    ""
+                delegate: Item {
+                    id: spItem
+                    required property var modelData
+                    required property int index
+
+                    readonly property string spName: String(modelData.displayName || modelData.name || "").replace(/^special:/, "")
+                    readonly property int winCount: Number(modelData.windowCount || (modelData.windows ? modelData.windows.length : 0))
+                    readonly property bool isDropTarget: overviewRoot.dragActive && (overviewRoot.dropTargetSpecial === spName)
+                    readonly property alias spFace: spCardFace
+
+                    width: 115
+                    height: 52
+
+                    // Brutalist Offset Shadow
+                    Rectangle {
+                        x: 3; y: 3
+                        width: spCardFace.width
+                        height: spCardFace.height
+                        radius: 6
+                        color: Qt.rgba(0, 0, 0, 0.70)
+                    }
+
+                    Rectangle {
+                        id: spCardFace
+                        anchors.fill: parent
+                        radius: 6
+                        color: spItem.isDropTarget
+                            ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.18)
+                            : (spCardMa.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : NexaUI.NexaColors.surfaceContainerLow)
+
+                        border.width: spItem.isDropTarget ? 2 : 1
+                        border.color: spItem.isDropTarget
+                            ? NexaUI.NexaColors.primary
+                            : (spItem.winCount > 0 ? NexaUI.NexaColors.borderStrong : NexaUI.NexaColors.border)
+
+                        Behavior on color { ColorAnimation { duration: NexaUI.NexaMotion.durationFast } }
+                        Behavior on border.color { ColorAnimation { duration: NexaUI.NexaMotion.durationFast } }
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 8
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: modelData.icon || "󰏤"
+                                font.family: NexaUI.NexaTypography.familyIcon
+                                font.pixelSize: 16
+                                color: (spItem.winCount > 0 || spItem.isDropTarget)
+                                    ? NexaUI.NexaColors.primary
+                                    : NexaUI.NexaColors.mutedText
                             }
 
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 1
 
-                            onReleased: {
-
-                                overviewWindow.pressed =
-                                    false
-
-
-                                overviewWindow.dragInProgress =
-                                    false
-
-
-                                if (
-                                    manager.draggingTargetWorkspace < 1
-                                    && manager.draggingTargetSpecialWorkspace === ""
-                                ) {
-
-                                    manager.clearDragState()
-
-                                    overviewWindow.x =
-                                        overviewWindow.initX
-
-                                    overviewWindow.y =
-                                        overviewWindow.initY
-
-                                    return
+                                Text {
+                                    text: spItem.spName.charAt(0).toUpperCase() + spItem.spName.slice(1)
+                                    font.family: NexaUI.NexaTypography.familyBody
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                    color: NexaUI.NexaColors.text
                                 }
 
-
-                                manager.finishWindowDrag(
-                                    overviewWindow
-                                )
-                            }
-
-
-                            onCanceled: {
-
-                                overviewWindow.pressed =
-                                    false
-
-                                overviewWindow.dragInProgress =
-                                    false
-
-
-                                manager.clearDragState()
-
-
-                                overviewWindow.x =
-                                    overviewWindow.initX
-
-                                overviewWindow.y =
-                                    overviewWindow.initY
+                                Text {
+                                    text: spItem.winCount > 0 ? (spItem.winCount + " win") : "Empty"
+                                    font.family: NexaUI.NexaTypography.familyMono
+                                    font.pixelSize: 9
+                                    color: spItem.winCount > 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                }
                             }
                         }
 
-
-                        
-
-
+                        MouseArea {
+                            id: spCardMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: overviewRoot.toggleSpecial(spItem.spName)
+                        }
                     }
+                }
+            }
+        }
+    }
+
+    // ============================================================
+    // MAIN STAGE: THE WORKSPACE GRID (Large 480x270 16:9 Cells)
+    // ============================================================
+    Item {
+        id: stageContainer
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: topStrip.bottom
+        anchors.topMargin: 36
+        anchors.bottom: footerHint.top
+        anchors.bottomMargin: 24
+        width: Math.min(parent.width - 96, 1020)
+        visible: overviewRoot.managerVisible
+
+        Flow {
+            id: flowGrid
+            anchors.centerIn: parent
+            width: parent.width
+            spacing: 24
+
+            Repeater {
+                id: gridRepeater
+                model: overviewRoot.slotModel
+
+                delegate: Item {
+                    id: gridCellItem
+                    required property var modelData
+                    required property int index
+
+                    readonly property int wsId: modelData.wsId
+                    readonly property bool isAdd: modelData.isAdd
+                    readonly property bool active: modelData.active
+                    readonly property var windowsList: modelData.windows || []
+                    readonly property bool isDropTarget: overviewRoot.dragActive && (overviewRoot.dropTargetWs === wsId)
+                    readonly property bool isSelected: (overviewRoot.selectedSlotIndex === index)
+                    readonly property alias cellCard: cardRect
+
+                    width: 480
+                    height: 270
+
+                    // Staggered entry animation
+                    property bool appeared: false
+                    Timer {
+                        interval: 20 + index * 40
+                        running: overviewRoot.managerVisible && !appeared
+                        repeat: false
+                        onTriggered: gridCellItem.appeared = true
+                    }
+
+                    opacity: gridCellItem.appeared ? 1 : 0
+                    scale: gridCellItem.appeared ? (gridCellItem.isDropTarget ? 1.025 : 1.0) : 0.94
+
+                    Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                    Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+                    // Hard Brutalist Offset Shadow (Ryoku Signature)
+                    Rectangle {
+                        x: 8; y: 8
+                        width: cardRect.width
+                        height: cardRect.height
+                        radius: 6
+                        color: Qt.rgba(0, 0, 0, 0.85)
+                        z: 1
+                    }
+
+                    // Workspace Cell Card
+                    Rectangle {
+                        id: cardRect
+                        anchors.fill: parent
+                        radius: 6
+                        z: 2
+                        color: gridCellItem.active
+                            ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.08)
+                            : NexaUI.NexaColors.surfaceContainerLow
+                        clip: true
+
+                        border.width: (gridCellItem.active || gridCellItem.isDropTarget || gridCellItem.isSelected) ? 2 : 1
+                        border.color: gridCellItem.isDropTarget
+                            ? NexaUI.NexaColors.primary
+                            : (gridCellItem.active
+                                ? NexaUI.NexaColors.primary
+                                : (gridCellItem.isSelected
+                                    ? NexaUI.NexaColors.primary
+                                    : (cellHoverArea.containsMouse ? NexaUI.NexaColors.borderStrong : NexaUI.NexaColors.border)))
+
+                        Behavior on border.color { ColorAnimation { duration: NexaUI.NexaMotion.durationFast } }
+                        Behavior on color { ColorAnimation { duration: NexaUI.NexaMotion.durationFast } }
+
+                        // 1. Wallpaper Backdrop (dimmed desktop replica)
+                        Image {
+                            anchors.fill: parent
+                            visible: !gridCellItem.isAdd && overviewRoot.wallpaperSource !== ""
+                            source: overviewRoot.wallpaperSource
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            cache: true
+                            smooth: true
+                            sourceSize.width: Math.round(parent.width * 1.2)
+                            opacity: gridCellItem.active ? 0.65 : 0.40
+
+                            Rectangle {
+                                anchors.fill: parent
+                                color: Qt.rgba(0, 0, 0, 0.32)
+                            }
+                        }
+
+                        // 2. Monospace "EMPTY" watermark for windowless workspaces
+                        Text {
+                            anchors.centerIn: parent
+                            visible: !gridCellItem.isAdd && gridCellItem.windowsList.length === 0
+                            text: "EMPTY"
+                            color: NexaUI.NexaColors.mutedText
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 13
+                            font.letterSpacing: 3
+                            opacity: 0.4
+                        }
+
+                        // 3. Cell Background Click Area (Declared BEFORE windows so windows sit on top!)
+                        MouseArea {
+                            id: cellHoverArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+
+                            onClicked: (mouse) => {
+                                if (gridCellItem.isAdd) {
+                                    overviewRoot.switchWorkspace(overviewRoot.newWsIdInViewedDesk)
+                                } else {
+                                    overviewRoot.switchWorkspace(gridCellItem.wsId)
+                                }
+                            }
+                        }
+
+                        // 4. TOP-LEFT BOXED NUMERAL BADGE
+                        Rectangle {
+                            id: numBadge
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.margins: 10
+                            visible: !gridCellItem.isAdd
+                            width: Math.max(38, numText.implicitWidth + 16)
+                            height: 28
+                            radius: 4
+                            color: Qt.rgba(0, 0, 0, 0.65)
+                            border.width: 1
+                            border.color: gridCellItem.active ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
+                            z: 25
+
+                            Text {
+                                id: numText
+                                anchors.centerIn: parent
+                                text: overviewRoot.getWorkspaceLabel(gridCellItem.wsId)
+                                color: gridCellItem.active ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 14
+                                font.weight: Font.Bold
+                            }
+                        }
+
+                        // App Icon Roster (below the numeral badge)
+                        Row {
+                            anchors.top: numBadge.bottom
+                            anchors.left: numBadge.left
+                            anchors.topMargin: 6
+                            spacing: 5
+                            visible: !gridCellItem.isAdd && gridCellItem.windowsList.length > 0
+                            z: 25
+
+                            Repeater {
+                                model: overviewRoot.appIconsForWorkspace(gridCellItem.windowsList)
+                                delegate: Rectangle {
+                                    id: iconChip
+                                    required property var modelData
+                                    width: 24; height: 24; radius: 4
+                                    color: Qt.rgba(0, 0, 0, 0.65)
+                                    border.width: 1
+                                    border.color: NexaUI.NexaColors.border
+
+                                    Image {
+                                        anchors.centerIn: parent
+                                        width: 16; height: 16
+                                        source: AppLauncher.AppRegistry.resolveAppIcon(iconChip.modelData)
+                                        fillMode: Image.PreserveAspectFit
+                                        smooth: true
+                                    }
+                                }
+                            }
+                        }
+
+                        // 5. LIVE WINDOW MINIATURES (z: 20, sits ON TOP of cell background MouseArea!)
+                        Item {
+                            id: winArea
+                            anchors.fill: parent
+                            z: 20
+                            visible: !gridCellItem.isAdd
+
+                            Repeater {
+                                model: gridCellItem.windowsList
+
+                                delegate: WorkspaceWindow {
+                                    id: wWin
+                                    required property var modelData
+                                    overview: overviewRoot
+                                    windowData: modelData
+                                    workspaceId: gridCellItem.wsId
+                                    toplevel: overviewRoot.toplevelForWindow(modelData)
+                                }
+                            }
+                        }
+
+                        // 6. TRAILING '+' ADD WORKSPACE CARD
+                        Item {
+                            anchors.fill: parent
+                            visible: gridCellItem.isAdd
+
+                            Column {
+                                anchors.centerIn: parent
+                                spacing: 12
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: "+"
+                                    font.pixelSize: 36
+                                    font.weight: Font.Light
+                                    color: cellHoverArea.containsMouse
+                                        ? NexaUI.NexaColors.primary
+                                        : NexaUI.NexaColors.mutedText
+                                }
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: "New Workspace"
+                                    font.family: NexaUI.NexaTypography.familyMono
+                                    font.pixelSize: 12
+                                    font.letterSpacing: 2
+                                    color: cellHoverArea.containsMouse
+                                        ? NexaUI.NexaColors.text
+                                        : NexaUI.NexaColors.mutedText
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ============================================================
+    // FOOTER HINT (Ryoku Monospace Key Legend)
+    // ============================================================
+    Text {
+        id: footerHint
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 32
+        visible: overviewRoot.managerVisible
+
+        text: "SCROLL / TAB  CYCLE      ALT+TAB  DESKTOP      DRAG  MOVE      ✕  CLOSE      R-CLICK / ENTER  GO      ESC  DISMISS"
+        color: NexaUI.NexaColors.mutedText
+        font.family: NexaUI.NexaTypography.familyMono
+        font.pixelSize: 10
+        font.letterSpacing: 2
+        opacity: 0.75
+    }
+
+    WheelHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: (e) => {
+            if (e.angleDelta.y === 0 || overviewRoot.slotModel.length === 0) return
+            const d = e.angleDelta.y < 0 ? 1 : -1
+            overviewRoot.selectedSlotIndex = ((overviewRoot.selectedSlotIndex + d) % overviewRoot.slotModel.length + overviewRoot.slotModel.length) % overviewRoot.slotModel.length
+        }
+    }
+
+    // ============================================================
+    // FLOATING DRAG GHOST (Follows Cursor with Hard Brutalist Shadow)
+    // ============================================================
+    Item {
+        anchors.fill: parent
+        z: 9999
+        visible: overviewRoot.dragActive
+
+        // Brutalist Shadow
+        Rectangle {
+            x: dragGhost.x + 8
+            y: dragGhost.y + 8
+            width: dragGhost.width
+            height: dragGhost.height
+            radius: 6
+            color: Qt.rgba(0, 0, 0, 0.85)
+        }
+
+        // Ghost Card
+        Rectangle {
+            id: dragGhost
+            width: 160
+            height: 90
+            x: overviewRoot.dragX - width / 2
+            y: overviewRoot.dragY - height / 2
+            radius: 6
+            color: NexaUI.NexaColors.surfaceContainerHigh
+            border.width: 2
+            border.color: NexaUI.NexaColors.primary
+            scale: overviewRoot.dragActive ? 1.0 : 0.9
+            clip: true
+            Behavior on scale { NumberAnimation { duration: 120 } }
+
+            Column {
+                anchors.centerIn: parent
+                spacing: 4
+                visible: overviewRoot.dragToplevel === null
+
+                Image {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 32; height: 32
+                    source: AppLauncher.AppRegistry.resolveAppIcon(overviewRoot.dragClass)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: overviewRoot.dragClass || overviewRoot.dragTitle
+                    color: NexaUI.NexaColors.text
+                    font.family: NexaUI.NexaTypography.familyBody
+                    font.pixelSize: NexaUI.NexaTypography.size2Xs
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                    width: 140
+                }
+            }
+
+            ScreencopyView {
+                anchors.fill: parent
+                captureSource: overviewRoot.dragToplevel
+                live: false
+                paintCursor: false
+                visible: overviewRoot.dragToplevel !== null
             }
         }
     }
 }
-

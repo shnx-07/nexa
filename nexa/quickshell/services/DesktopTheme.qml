@@ -495,139 +495,88 @@ Singleton {
     readonly property color accent: accentOf(adapter.theme)
     readonly property color accent2: accent2Of(adapter.theme)
 
-    // Precalculated color memoization: eliminates heavy HSL / trig calculations
-    // on repeated evaluations across theme previews, frames, and wallpaper transitions.
-    property var _accentCache: ({})
-    property var _accent2Cache: ({})
-    property string _cachedColorKey: ""
-
-    function _checkColorInvalidation() {
-        const key = "" + NexaUI.NexaColors.primary + "|" + NexaUI.NexaColors.tertiary + "|" + _dark;
-        if (key !== _cachedColorKey) {
-            _cachedColorKey = key;
-            _accentCache = {};
-            _accent2Cache = {};
-        }
-    }
-
     function toneOf(id) {
         return has(id) ? (themeFor(id).tone ?? "") : "";
     }
 
     function accentOf(id) {
-        _checkColorInvalidation();
-        if (_accentCache[id] !== undefined)
-            return _accentCache[id];
-
-        let res;
         switch (toneOf(id)) {
         case "neon":
-            res = _neon(_hue(NexaUI.NexaColors.primary, 0.86));
-            break;
+            return _neon(_hue(NexaUI.NexaColors.primary, 0.86));
         case "muted":
-            res = _muted(NexaUI.NexaColors.primary);
-            break;
+            return _muted(NexaUI.NexaColors.primary);
         case "gilt":
-            res = Qt.tint(Qt.hsla(0.118, 0.62, _dark ? 0.62 : 0.4, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.primary, 0.08));
-            break;
+            return Qt.tint(Qt.hsla(0.118, 0.62, _dark ? 0.62 : 0.4, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.primary, 0.08));
         case "jewel":
-            res = _jewel(_hue(NexaUI.NexaColors.primary, 0.62));
-            break;
+            return _jewel(_hue(NexaUI.NexaColors.primary, 0.62));
         case "print":
-            res = Qt.hsla(_hue(NexaUI.NexaColors.primary, 0), 0.66, _dark ? 0.62 : 0.42, 1);
-            break;
+            return Qt.hsla(_hue(NexaUI.NexaColors.primary, 0), 0.66, _dark ? 0.62 : 0.42, 1);
         case "dusty":
-            res = _weathered(NexaUI.NexaColors.primary);
-            break;
+            return _weathered(NexaUI.NexaColors.primary);
         case "brass":
-            res = Qt.tint(Qt.hsla(0.108, 0.5, _dark ? 0.6 : 0.36, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.primary, 0.1));
-            break;
+            return Qt.tint(Qt.hsla(0.108, 0.5, _dark ? 0.6 : 0.36, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.primary, 0.1));
         case "lume":
-            res = _biolum(_toSea(_hue(NexaUI.NexaColors.primary, 0.52)));
-            break;
+            return _biolum(_toSea(_hue(NexaUI.NexaColors.primary, 0.52)));
         case "temple":
-            res = Qt.tint(Qt.hsla(0.1, 0.84, _dark ? 0.58 : 0.4, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.primary, 0.08));
-            break;
+            return Qt.tint(Qt.hsla(0.1, 0.84, _dark ? 0.58 : 0.4, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.primary, 0.08));
         case "heraldic": {
             const t = Heraldry.tincture;
-            res = Qt.hsla(t.h, t.sat, _dark ? 0.6 : 0.4, 1);
-            break;
+            return Qt.hsla(t.h, t.sat, _dark ? 0.6 : 0.4, 1);
         }
         default:
-            res = Qt.color(NexaUI.NexaColors.primary);
-            break;
+            return Qt.color(NexaUI.NexaColors.primary);
         }
-        _accentCache[id] = res;
-        return res;
     }
 
     function accent2Of(id) {
-        _checkColorInvalidation();
-        if (_accent2Cache[id] !== undefined)
-            return _accent2Cache[id];
-
-        let res;
         switch (toneOf(id)) {
         case "neon": {
             const a = _hue(NexaUI.NexaColors.primary, 0.86);
             const b = _hue(NexaUI.NexaColors.tertiary, 0.52);
-            res = _neon(_hueGap(a, b) < 0.2 ? (a + 0.42) % 1 : b);
-            break;
+            return _neon(_hueGap(a, b) < 0.2 ? (a + 0.42) % 1 : b);
         }
         case "muted":
-            res = _muted(NexaUI.NexaColors.tertiary);
-            break;
+            return _muted(NexaUI.NexaColors.tertiary);
         case "gilt": {
             // A jewel beside the gold: never gold itself.
             const golden = h => h > 0.06 && h < 0.18;
             const p = _hue(NexaUI.NexaColors.primary, -1);
             const t = _hue(NexaUI.NexaColors.tertiary, -1);
             const h = p >= 0 && !golden(p) ? p : t >= 0 && !golden(t) ? t : 0.47;
-            res = Qt.hsla(h, 0.58, _dark ? 0.5 : 0.34, 1);
-            break;
+            return Qt.hsla(h, 0.58, _dark ? 0.5 : 0.34, 1);
         }
         case "jewel": {
             const g = _hue(NexaUI.NexaColors.primary, 0.62);
             const b = _hue(NexaUI.NexaColors.tertiary, 0.95);
-            res = _jewel(_hueGap(g, b) < 0.12 ? (g + 0.36) % 1 : b);
-            break;
+            return _jewel(_hueGap(g, b) < 0.12 ? (g + 0.36) % 1 : b);
         }
         case "print":
-            res = _dark ? Qt.color("#ece6d6") : Qt.color("#1c1b19");
-            break;
+            return _dark ? Qt.color("#ece6d6") : Qt.color("#1c1b19");
         case "dusty":
-            res = Qt.tint(Qt.hsla(0.118, 0.82, _dark ? 0.56 : 0.42, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.tertiary, 0.1));
-            break;
+            return Qt.tint(Qt.hsla(0.118, 0.82, _dark ? 0.56 : 0.42, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.tertiary, 0.1));
         case "brass": {
             // The sky's enamel beside the brass: never golden itself.
             const golden = h => h > 0.05 && h < 0.2;
             const p = _hue(NexaUI.NexaColors.primary, -1);
             const t = _hue(NexaUI.NexaColors.tertiary, -1);
             const h = p >= 0 && !golden(p) ? p : t >= 0 && !golden(t) ? t : 0.62;
-            res = Qt.hsla(h, 0.46, _dark ? 0.58 : 0.34, 1);
-            break;
+            return Qt.hsla(h, 0.46, _dark ? 0.58 : 0.34, 1);
         }
         case "lume":
-            res = Qt.tint(Qt.hsla(0.46, 0.7, _dark ? 0.7 : 0.34, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.tertiary, 0.08));
-            break;
+            return Qt.tint(Qt.hsla(0.46, 0.7, _dark ? 0.7 : 0.34, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.tertiary, 0.08));
         case "temple": {
             // A pigment beside the gold: never golden itself.
             const golden = h => h > 0.05 && h < 0.17;
             const p = _hue(NexaUI.NexaColors.primary, -1);
             const t = _hue(NexaUI.NexaColors.tertiary, -1);
             const h = p >= 0 && !golden(p) ? p : t >= 0 && !golden(t) ? t : 0.015;
-            res = Qt.hsla(h, 0.66, _dark ? 0.56 : 0.4, 1);
-            break;
+            return Qt.hsla(h, 0.66, _dark ? 0.56 : 0.4, 1);
         }
         case "heraldic":
-            res = Qt.tint(Qt.hsla(0.6, 0.09, _dark ? 0.8 : 0.34, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.primary, 0.06));
-            break;
+            return Qt.tint(Qt.hsla(0.6, 0.09, _dark ? 0.8 : 0.34, 1), NexaUI.NexaColors.withAlpha(NexaUI.NexaColors.primary, 0.06));
         default:
-            res = Qt.color(NexaUI.NexaColors.tertiary);
-            break;
+            return Qt.color(NexaUI.NexaColors.tertiary);
         }
-        _accent2Cache[id] = res;
-        return res;
     }
 
     // A colour role: a Colors name, or a theme's toned "accent" / "accent2".

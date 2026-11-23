@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Tint Papirus folder icons to the active wallpaper/preset accent.
+# Builds a small icon theme (~300K) that inherits Papirus-Dark and overrides
+# only the folder icons with Papirus's matching colour set (root-free, safe).
+# Adapted from Ryoku's atomic folder-theming engine for NEXA.
+set -u
+
+pap=/usr/share/icons/Papirus
+src=$pap/64x64/places
+[ -d "$src" ] || exit 0
+
+# Serialise: a burst of palette changes runs one at a time, so the last wins
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/nexa-folders.lock" 2>/dev/null && flock 9 2>/dev/null
+
+accent=${1:-}
+if [ -z "$accent" ]; then
+  # Try NEXA palette file first
+  pal=${XDG_CACHE_HOME:-$HOME/.cache}/nexa/theme/palette
+  if [ -f "$pal" ]; then
+    accent=$(grep -E '^(PRIMARY|COLOR4)=' "$pal" 2>/dev/null | head -1 | cut -d= -f2 | tr -d '"' | tr -d "'")
+  fi
+  # Fallback to wallpaper-canonical.json
+  if [ -z "$accent" ]; then
+    canon=${XDG_CACHE_HOME:-$HOME/.cache}/nexa/theme/wallpaper-canonical.json
+    if [ -f "$canon" ]; then
+      accent=$(sed -n 's/.*"primary"[[:space:]]*:[[:space:]]*"\(#[0-9A-Fa-f]\{6\}\)".*/\1/p' "$canon" 2>/dev/null | head -1)
+    fi
+  fi
+fi
+
+color=blue
+if [ -n "$accent" ]; then
+  color=$(awk -v c="$accent" 'BEGIN{
+    r=strtonum("0x" substr(c,2,2))/255; g=strtonum("0x" substr(c,4,2))/255; b=strtonum("0x" substr(c,6,2))/255
+    mx=(r>g?(r>b?r:b):(g>b?g:b)); mn=(r<g?(r<b?r:b):(g<b?g:b)); d=mx-mn
+    if(d==0) h=0; else if(mx==r) h=(g-b)/d; else if(mx==g) h=(b-r)/d+2; else h=(r-g)/d+4
+    h*=60; if(h<0) h+=360; s=(mx==0?0:d/mx)
+    # near-greyscale accents (s < 0.10) stay grey; anything with perceptible hue tints
+    print (s<0.10)?"grey":(h<15||h>=345)?"red":(h<45)?"orange":(h<70)?"yellow":(h<165)?"green":(h<195)?"teal":(h<215)?"cyan":(h<255)?"blue":(h<290)?"violet":(h<330)?"magenta":"pink"
+  }')
+  [ -e "$src/folder-$color.svg" ] || color=blue
+fi
+
+base=${XDG_DATA_HOME:-$HOME/.local/share}/icons
+name=nexa-folders                  # fixed theme name consumers resolve to
+link=$base/$name                   # symlink -> the live generation
+gens=$base/.nexa-folders           # hidden container: generations + temp builds
+
+cur=""
+if command -v gsettings >/dev/null 2>&1; then
+  cur=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")
+fi
+if [ -z "$cur" ] && command -v dconf >/dev/null 2>&1; then
+  cur=$(dconf read /org/gnome/desktop/interface/icon-theme 2>/dev/null | tr -d "'")
+fi
+
+prev=""
+[ -L "$link" ] && prev=$(basename "$(readlink "$link")")
+
+# Build the new content in a temp dir, then rename it into an immutable generation
+gen=$(date +%s%N)
+tmp=$gens/build.$$
+rm -rf "$tmp"
+mkdir -p "$tmp/places"
+for f in "$src/folder-$color.svg" "$src"/folder-"$color"-*.svg "$src"/user-"$color"-*.svg; do
+  [ -e "$f" ] || continue
+  b=$(basename "$f"); d=${b/-$color-/-}; d=${d/-$color./.}
+  cp -L "$f" "$tmp/places/$d"
+done
+
+# Preserve every standard directory name Papirus maps to folder.svg
+for f in "$src"/*.svg; do
+  [ -L "$f" ] || continue
+  [ "$(readlink "$f")" = "folder.svg" ] || continue
+  ln -s folder.svg "$tmp/places/$(basename "$f")"
+done
+
+cat > "$tmp/index.theme" <<'EOF'
+[Icon Theme]
+Name=Nexa Folders
+Inherits=Papirus-Dark
+Directories=places
+
+[places]
+Size=64
+MinSize=8
+MaxSize=512
+Type=Scalable
+Context=Places
+EOF
+
+# Bake cache before publishing so GTK re-reads new colours
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -qf "$tmp" 2>/dev/null
+
+mkdir -p "$gens"
+mv -T "$tmp" "$gens/$gen"
+
+# Publish atomically
+stage=$base/.nexa-folders.link.$$
+ln -sfn ".nexa-folders/$gen" "$stage"
+[ -e "$link" ] && [ ! -L "$link" ] && rm -rf "$link"
+mv -T "$stage" "$link"
+
+# Point desktop at nexa-folders
+case $cur in
+  ""|"$name"|Papirus|Papirus-Dark|Papirus-Light|Adwaita|hicolor|nexa-folders-*|ryoku-folders-*)
+    if [ "$cur" != "$name" ]; then
+      if command -v gsettings >/dev/null 2>&1; then
+        gsettings set org.gnome.desktop.interface icon-theme "$name" >/dev/null 2>&1 || true
+      elif command -v dconf >/dev/null 2>&1; then
+        dconf write /org/gnome/desktop/interface/icon-theme "'$name'" 2>/dev/null || true
+      fi
+    fi
+    ;;
+esac
+
+# Cleanup older generations
+for d in "$gens"/*; do
+  [ -e "$d" ] || continue
+  b=$(basename "$d")
+  case $b in "$gen"|"$prev") continue ;; esac
+  rm -rf "$d"
+done
+
+exit 0

@@ -1176,7 +1176,7 @@ PanelWindow {
         }
 
 
-        border.width: NexaUI.NexaTokens.borderThin
+        border.width: NexaUI.NexaTokens.islandBorderWidth
 
         border.color: {
             if (root.specialModeActive || root.notificationActive || root.osdActive)

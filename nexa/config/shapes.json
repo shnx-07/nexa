@@ -1,6 +1,6 @@
 {
-  "rounding": 0,
-  "nexa_rounding": 0,
+  "rounding": 8,
+  "nexa_rounding": 8,
   "border_size": 1,
   "style": "standard",
   "shadow_enabled": false,

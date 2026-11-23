@@ -12,7 +12,7 @@ Item {
     readonly property bool parentVisible: (root.parent !== null && root.parent.visible !== undefined) ? root.parent.visible : true
     readonly property bool parentOpaque: (root.parent !== null && root.parent.opacity !== undefined) ? root.parent.opacity > 0.01 : true
 
-    visible: Core.NexaOptics.activeShader !== "off" && Core.NexaOptics.activeShader !== "none" && Core.NexaOptics.activeShaderFile !== "" && root.parentVisible && root.parentOpaque
+    visible: !Core.NexaOptics.powerSavingSuppressed && Core.NexaOptics.activeShader !== "off" && Core.NexaOptics.activeShader !== "none" && Core.NexaOptics.activeShaderFile !== "" && root.parentVisible && root.parentOpaque
 
     property int radius: parent.radius !== undefined ? parent.radius : 0
     property bool showSpecularLine: root.radius === 0

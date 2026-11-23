@@ -1,0 +1,17 @@
+{
+  "font_scale": 1.0,
+  "family_body": "Inter, sans-serif",
+  "family_display": "Outfit, Inter, sans-serif",
+  "family_mono": "JetBrains Mono, monospace",
+  "button_radius": -1,
+  "button_border_width": 1,
+  "shell_border_size": 1,
+  "island_compact_width": 170,
+  "island_compact_height": 28,
+  "island_expanded_width": 420,
+  "island_border_width": 1,
+  "shell_shadows_enabled": true,
+  "shell_shadow_range": 20,
+  "shell_shadow_opacity": 0.35,
+  "border_opacity": 0.50
+}

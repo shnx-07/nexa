@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# NEXA DNS Provider Switcher
+# ==============================================================================
+# Switches between DHCP, Cloudflare (1.1.1.1), Google (8.8.8.8) and Custom DNS
+# live via NetworkManager on the active connection.
+# ==============================================================================
+
+set -euo pipefail
+
+# Find default interface
+iface=$(ip route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i=="dev"){print $(i+1);exit}}' || true)
+if [[ -z $iface ]]; then
+  iface=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i=="dev"){print $(i+1);exit}}' || true)
+fi
+if [[ -z $iface ]]; then
+  iface=$(nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null | awk -F: '$3=="connected"{print $1;exit}' || true)
+fi
+if [[ -z $iface ]]; then
+  iface="wlan0"
+fi
+
+# Find active connection profile & UUID
+uuid=$(nmcli -t -f UUID,DEVICE connection show --active 2>/dev/null | awk -F: -v dev="$iface" '$2==dev{print $1;exit}' || true)
+if [[ -z $uuid ]]; then
+  uuid=$(nmcli -t -f UUID,TYPE connection show --active 2>/dev/null | awk -F: '$2~/wireless|wifi|ethernet/{print $1;exit}' || true)
+fi
+if [[ -z $uuid ]]; then
+  uuid=$(nmcli -t -f UUID connection show --active 2>/dev/null | head -n1 || true)
+fi
+
+profile=$(nmcli -e no -g GENERAL.CONNECTION device show "$iface" 2>/dev/null || true)
+if [[ -z $profile || $profile == -- ]]; then
+  profile=$(nmcli -t -f NAME,TYPE connection show --active 2>/dev/null | awk -F: '$2~/wireless|wifi|ethernet/{print $1;exit}' || true)
+fi
+if [[ -z $profile || $profile == -- ]]; then
+  profile=$(nmcli -t -f NAME connection show --active 2>/dev/null | head -n1 || true)
+fi
+
+target="${uuid:-$profile}"
+
+current=""
+if [[ -n $target && $target != -- ]]; then
+  current=$(nmcli -e no -g ipv4.dns connection show "$target" 2>/dev/null | tr '\n' ' ' | xargs || true)
+fi
+live_dns=$(nmcli -e no -g IP4.DNS device show "$iface" 2>/dev/null | tr '\n' ' ' | xargs || true)
+
+# If $1 is "set", shift it off so "nexa-dns set cloudflare" works identically to "nexa-dns cloudflare"
+if [[ "${1:-}" == "set" ]]; then
+  shift
+fi
+
+if (($# == 0)) || [[ "${1:-}" == "get" || "${1:-}" == "status" ]]; then
+  if [[ -z ${current// /} ]]; then
+    prov="DHCP"
+    default_msg="The network's own servers (DHCP)"
+    in_use="${live_dns:-$default_msg}"
+  elif [[ $current == *1.1.1.1* ]]; then
+    prov="Cloudflare"
+    in_use="1.1.1.1, 1.0.0.1"
+  elif [[ $current == *8.8.8.8* ]]; then
+    prov="Google"
+    in_use="8.8.8.8, 8.8.4.4"
+  else
+    prov="Custom"
+    in_use="$current"
+  fi
+  printf '{"provider":"%s","current":"%s","in_use":"%s","profile":"%s","interface":"%s"}\n' "$prov" "$current" "$in_use" "${profile:-none}" "$iface"
+  exit 0
+fi
+
+target_prov="${1,,}"
+case $target_prov in
+  dhcp)
+    dns=""
+    ignore="no"
+    display_prov="DHCP"
+    ;;
+  cloudflare)
+    dns="1.1.1.1 1.0.0.1"
+    ignore="yes"
+    display_prov="Cloudflare"
+    ;;
+  google)
+    dns="8.8.8.8 8.8.4.4"
+    ignore="yes"
+    display_prov="Google"
+    ;;
+  custom)
+    raw_dns="${2:-}"
+    # Replace commas with spaces
+    dns=$(echo "$raw_dns" | tr ',' ' ' | xargs)
+    [[ -n ${dns// /} ]] || { echo '{"error":"Missing custom DNS servers"}' >&2; exit 1; }
+    ignore="yes"
+    display_prov="Custom"
+    ;;
+  *)
+    echo 'Usage: nexa-dns [get|set] [dhcp|cloudflare|google|custom <ips>]' >&2
+    exit 2
+    ;;
+esac
+
+if [[ -n $target && $target != -- ]]; then
+  nmcli connection modify "$target" ipv4.ignore-auto-dns "$ignore" ipv4.dns "$dns" 2>/dev/null || true
+  nmcli connection up "$target" >/dev/null 2>&1 || true
+fi
+
+# Synchronize systemd-resolved via resolvectl if running
+if command -v resolvectl >/dev/null 2>&1 && [[ -n $iface ]]; then
+  if [[ $target_prov == "dhcp" ]]; then
+    resolvectl revert "$iface" 2>/dev/null || true
+  else
+    resolvectl dns "$iface" $dns 2>/dev/null || true
+  fi
+fi
+
+printf '{"success":true,"provider":"%s","dns":"%s"}\n' "$display_prov" "$dns"

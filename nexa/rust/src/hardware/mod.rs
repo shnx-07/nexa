@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod battery;
 pub mod brightness;
+pub mod bt_audio;
 pub mod network;
 #[allow(non_snake_case)]
 pub mod screenFilter;

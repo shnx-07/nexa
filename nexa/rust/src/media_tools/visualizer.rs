@@ -78,6 +78,8 @@ pub fn run_stream() {
     let mut bass_ema: f32 = 0.0;
     let mut wave_amp: f32 = 0.0;
     let mut silent_frames: u32 = 0;
+    let mut smoothed_bars = vec![0.0f32; 24];
+    let mut smoothed_wave = vec![0.0f32; 12];
 
     loop {
         let mut child = match spawn_cava(&conf) {
@@ -118,7 +120,8 @@ pub fn run_stream() {
             continue;
         }
 
-        // Parse raw values with 3.2x Gain for normal volume listening
+        // Parse raw values with Ryoku's power-law acoustic curve (pow 0.72)
+        // This brings out quiet details and prevents loud peaks from flattening/clipping
         let mut raw_bins = Vec::with_capacity(40);
         let mut total_raw: f32 = 0.0;
 
@@ -127,10 +130,10 @@ pub fn run_stream() {
                 continue;
             }
             if let Ok(val) = part.parse::<u16>() {
-                // Apply 3.2x acoustic boost so casual listening registers vibrantly
-                let normalized = ((val as f32 / 1000.0) * 3.2).clamp(0.0, 1.0);
-                raw_bins.push(normalized);
-                total_raw += normalized;
+                let norm = (val as f32 / 1000.0).clamp(0.0, 1.0);
+                let curved = (norm.powf(0.72) * 1.6).clamp(0.0, 1.0);
+                raw_bins.push(curved);
+                total_raw += curved;
             }
         }
 
@@ -148,6 +151,8 @@ pub fn run_stream() {
                     wave_amp = 0.0;
                 }
                 // When silent, emit a clean idle frame every 15 frames and sleep 40ms to keep CPU at near-0%
+                smoothed_bars.fill(0.0);
+                smoothed_wave.fill(0.0);
                 if silent_frames % 15 == 0 {
                     let idle = VisualizerFrame {
                         energy: 0.0,
@@ -212,22 +217,37 @@ pub fn run_stream() {
         // Dynamic bead drift speed multiplier
         let speed = 1.0 + (energy * 0.70).clamp(0.0, 0.70);
 
-        // Resample down to 24 smooth bars for Music Drawer & visualizers
+        // Resample down to 24 smooth bars using Ryoku's Asymmetric Attack/Decay Easing
+        // (fast attack for crisp transients, exponential decay for silky glide)
         let target_bars_count = 24;
         let mut bars = Vec::with_capacity(target_bars_count);
         let step = raw_bins.len() as f32 / target_bars_count as f32;
         for i in 0..target_bars_count {
             let idx = ((i as f32 * step) as usize).min(raw_bins.len().saturating_sub(1));
-            let val = (raw_bins[idx] * 100.0).round() / 100.0;
-            bars.push(val);
+            let target = raw_bins[idx];
+            let cur = smoothed_bars[i];
+            let eased = if target > cur {
+                cur * 0.25 + target * 0.75
+            } else {
+                cur * 0.88 + target * 0.12
+            };
+            smoothed_bars[i] = eased;
+            bars.push((eased * 100.0).round() / 100.0);
         }
 
-        // 12 dynamic wave profile nodes
+        // 12 dynamic wave profile nodes with fluid smoothing
         let mut wave_profile = Vec::with_capacity(12);
         for i in 0..12 {
             let sample_idx = (i * 2).min(raw_bins.len().saturating_sub(1));
-            let h = ((raw_bins[sample_idx] * 0.8 + 0.1) * 100.0).round() / 100.0;
-            wave_profile.push(h);
+            let target = (raw_bins[sample_idx] * 0.8 + 0.1).clamp(0.0, 1.0);
+            let cur = smoothed_wave[i];
+            let eased = if target > cur {
+                cur * 0.30 + target * 0.70
+            } else {
+                cur * 0.85 + target * 0.15
+            };
+            smoothed_wave[i] = eased;
+            wave_profile.push((eased * 100.0).round() / 100.0);
         }
 
         let frame = VisualizerFrame {

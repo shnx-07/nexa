@@ -207,7 +207,7 @@ pub fn handle_command(args: &[String]) {
         }
         "animations" => {
             if args.len() < 2 {
-                eprintln!("Usage: nexad hypr animations <profile <name> | sync>");
+                eprintln!("Usage: nexad hypr animations <profile <name> | sync | list | curve ... | leaf ... | slowmo ... | persist | status>");
                 return;
             }
             match args[1].as_str() {
@@ -219,6 +219,52 @@ pub fn handle_command(args: &[String]) {
                     if let Err(e) = animations::set_profile(profile_name) {
                         eprintln!("[NEXA Animations Error]: {e}");
                     }
+                }
+                "curve" => {
+                    if args.len() < 7 {
+                        eprintln!("Usage: nexad hypr animations curve <name> <x0> <y0> <x1> <y1>");
+                        return;
+                    }
+                    let name = &args[2];
+                    let x0: f64 = args[3].parse().unwrap_or(0.25);
+                    let y0: f64 = args[4].parse().unwrap_or(0.1);
+                    let x1: f64 = args[5].parse().unwrap_or(0.25);
+                    let y1: f64 = args[6].parse().unwrap_or(1.0);
+                    if let Err(e) = animations::apply_curve(name, x0, y0, x1, y1) {
+                        eprintln!("[NEXA Curve Error]: {e}");
+                    }
+                }
+                "leaf" => {
+                    if args.len() < 6 {
+                        eprintln!("Usage: nexad hypr animations leaf <leaf> <enabled> <speed> <bezier> [style]");
+                        return;
+                    }
+                    let leaf = &args[2];
+                    let enabled: bool = args[3].parse().unwrap_or(true);
+                    let speed: f64 = args[4].parse().unwrap_or(4.0);
+                    let bezier = &args[5];
+                    let style = args.get(6).map(String::as_str);
+                    if let Err(e) = animations::apply_leaf(leaf, enabled, speed, bezier, style) {
+                        eprintln!("[NEXA Leaf Error]: {e}");
+                    }
+                }
+                "slowmo" => {
+                    let target = args.get(2).map(|s| s == "true" || s == "1");
+                    match animations::toggle_slowmo(target) {
+                        Ok(st) => println!("[NEXA Animations] Slowmo active: {st}"),
+                        Err(e) => eprintln!("[NEXA Slowmo Error]: {e}"),
+                    }
+                }
+                "persist" => {
+                    let cfg = animations::load_motion_config();
+                    if let Err(e) = animations::persist_animations_lua(&cfg) {
+                        eprintln!("[NEXA Persist Error]: {e}");
+                    } else {
+                        println!("[NEXA Animations] Persisted animations_generated.lua");
+                    }
+                }
+                "status" => {
+                    println!("{}", animations::status_json());
                 }
                 "sync" => {
                     if let Err(e) = animations::sync_motion_config() {

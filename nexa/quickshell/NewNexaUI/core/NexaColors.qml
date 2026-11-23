@@ -89,31 +89,22 @@ QtObject {
     readonly property color surface_container_lowest: surfaceContainerLowest
     readonly property color surface_container_high: surfaceContainerHigh
 
-    // Outlines & Dividers (Derived dynamically from Matugen & Tokens)
+    // Outlines & Dividers (Refined Ryoku-grade hairline ink geometry)
     readonly property color outline: Core.MatugenColors.outline
     readonly property color outlineVariant: Core.MatugenColors.outlineVariant
-    readonly property color borderStrong: Core.NexaOptics.glassMode
-        ? ((Core.NexaTokens.nexaRounding === 0 || Core.NexaTokens.windowBorderSize > 0) ? primary : Qt.rgba(1, 1, 1, 0.38))
-        : ((Core.NexaTokens.nexaRounding === 0 || Core.NexaTokens.windowBorderSize > 0)
-            ? primary
-            : Qt.rgba(outline.r, outline.g, outline.b, 0.55))
+    property real borderAlpha: (Core.NexaTokens && Core.NexaTokens.borderOpacity !== undefined) ? Core.NexaTokens.borderOpacity : 0.50
 
+    // Nexa Active Border: follows the Matugen active accent color
+    readonly property color activeBorder: primary
     readonly property color focusBorder: primary
 
-    readonly property color borderSubtle: Core.NexaOptics.glassMode
-        ? ((Core.NexaTokens.nexaRounding === 0 || Core.NexaTokens.windowBorderSize > 0) ? Qt.rgba(primary.r, primary.g, primary.b, 0.40) : Qt.rgba(1, 1, 1, 0.15))
-        : ((Core.NexaTokens.nexaRounding === 0 || Core.NexaTokens.windowBorderSize > 0)
-            ? Qt.rgba(primary.r, primary.g, primary.b, 0.45)
-            : Qt.rgba(outline.r, outline.g, outline.b, 0.18))
+    // Nexa borders follow the Matugen primary accent color
+    readonly property color borderStrong: Qt.rgba(Core.MatugenColors.primary.r, Core.MatugenColors.primary.g, Core.MatugenColors.primary.b, Math.min(1.0, borderAlpha * 1.5))
+    readonly property color borderSubtle: Qt.rgba(Core.MatugenColors.primary.r, Core.MatugenColors.primary.g, Core.MatugenColors.primary.b, borderAlpha * 0.5)
+    readonly property color border: Qt.rgba(Core.MatugenColors.primary.r, Core.MatugenColors.primary.g, Core.MatugenColors.primary.b, Math.max(0.40, borderAlpha))
 
-    readonly property color border: Core.NexaOptics.glassMode
-        ? ((Core.NexaTokens.nexaRounding === 0 || Core.NexaTokens.windowBorderSize > 0) ? Qt.rgba(primary.r, primary.g, primary.b, 0.70) : Qt.rgba(1, 1, 1, 0.22))
-        : ((Core.NexaTokens.nexaRounding === 0 || Core.NexaTokens.windowBorderSize > 0)
-            ? Qt.rgba(primary.r, primary.g, primary.b, 0.85)
-            : Qt.rgba(outline.r, outline.g, outline.b, 0.32))
-
-    readonly property color hover: alpha(Core.MatugenColors.on_surface, 0.08)
-    readonly property color hoverStrong: alpha(Core.MatugenColors.on_surface, 0.14)
+    readonly property color hover: alpha(Core.MatugenColors.on_surface, 0.05)
+    readonly property color hoverStrong: alpha(Core.MatugenColors.on_surface, 0.10)
     readonly property color active: alpha(Core.MatugenColors.primary, 0.16)
 
     // Shadows & Scrim

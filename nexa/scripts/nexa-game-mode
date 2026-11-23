@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# NEXA Game Mode (Zero-Latency FPS Optimization Engine)
+# ==============================================================================
+# - Strips compositor overhead (blur, shadows, animations, rounding).
+# - Enables direct tearing (allow_tearing=true, immediate=true).
+# - Enables Adaptive Sync / VRR for fullscreen games (vrr=2).
+# - Ensures unfocused games keep drawing (render_unfocused=true).
+# - Elevates CPU governor to Performance mode via power-profiles-daemon.
+# ==============================================================================
+
+set -u
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/nexa"
+if ! mkdir -p "$STATE_DIR" 2>/dev/null; then
+    STATE_DIR="/tmp/nexa-state-${UID:-$(id -u)}"
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+fi
+STATE_FILE="$STATE_DIR/game-mode.enabled"
+PROFILE_FILE="$STATE_DIR/game-mode.profile"
+
+notify() {
+    command -v notify-send >/dev/null 2>&1 && notify-send -a "NEXA Game Mode" "$1" "$2" || true
+}
+
+is_on() {
+    [[ -f "$STATE_FILE" ]]
+}
+
+get_power_profile() {
+    if command -v powerprofilesctl >/dev/null 2>&1; then
+        powerprofilesctl get 2>/dev/null || true
+    fi
+}
+
+set_power_profile() {
+    local target="$1"
+    if command -v powerprofilesctl >/dev/null 2>&1; then
+        powerprofilesctl set "$target" >/dev/null 2>&1 || true
+    fi
+}
+
+start() {
+    if is_on; then
+        echo "NEXA Game Mode is already active."
+        return 0
+    fi
+
+    echo "Activating NEXA Game Mode..."
+
+    # 1. Save current power profile & switch to performance
+    local current_profile
+    current_profile="$(get_power_profile)"
+    if [[ -n "$current_profile" ]]; then
+        echo "$current_profile" > "$PROFILE_FILE"
+    fi
+    set_power_profile "performance"
+
+    # 2. Strip Hyprland compositor latency and overhead
+    if command -v hyprctl >/dev/null 2>&1; then
+        hyprctl --batch "\
+keyword general:allow_tearing 1 ; \
+keyword decoration:rounding 0 ; \
+keyword decoration:blur:enabled 0 ; \
+keyword decoration:shadow:enabled 0 ; \
+keyword animations:enabled 0 ; \
+keyword misc:vrr 2 ; \
+keyword windowrulev2 immediate,class:.* ; \
+keyword windowrulev2 render_unfocused,fullscreen:1" >/dev/null 2>&1 || true
+    fi
+
+    # 3. Wi-Fi power save off for lower packet latency
+    for w in /sys/class/net/*/wireless; do
+        if [[ -e "$w" ]]; then
+            iface="$(basename "$(dirname "$w")")"
+            if command -v iw >/dev/null 2>&1; then
+                sudo iw dev "$iface" set power_save off >/dev/null 2>&1 || true
+            fi
+        fi
+    done
+
+    # 4. Mark active
+    touch "$STATE_FILE"
+    notify "Game Mode Activated" "Compositor stripped, tearing enabled, VRR active, performance governor engaged"
+    echo "NEXA Game Mode: ACTIVE"
+}
+
+stop() {
+    if ! is_on; then
+        echo "NEXA Game Mode is not active."
+        return 0
+    fi
+
+    echo "Deactivating NEXA Game Mode..."
+
+    # 1. Restore compositor via hyprctl reload
+    if command -v hyprctl >/dev/null 2>&1; then
+        hyprctl reload >/dev/null 2>&1 || true
+    fi
+
+    # 2. Restore saved power profile
+    if [[ -f "$PROFILE_FILE" ]]; then
+        local saved_profile
+        saved_profile="$(cat "$PROFILE_FILE" 2>/dev/null || true)"
+        if [[ -n "$saved_profile" ]]; then
+            set_power_profile "$saved_profile"
+        fi
+        rm -f "$PROFILE_FILE"
+    else
+        set_power_profile "balanced"
+    fi
+
+    # 3. Restore Wi-Fi power save
+    for w in /sys/class/net/*/wireless; do
+        if [[ -e "$w" ]]; then
+            iface="$(basename "$(dirname "$w")")"
+            if command -v iw >/dev/null 2>&1; then
+                sudo iw dev "$iface" set power_save on >/dev/null 2>&1 || true
+            fi
+        fi
+    done
+
+    # 4. Clear active marker
+    rm -f "$STATE_FILE"
+    notify "Game Mode Deactivated" "Standard compositor and power profile restored"
+    echo "NEXA Game Mode: INACTIVE"
+}
+
+case "${1:-toggle}" in
+    status)
+        if is_on; then
+            echo "active"
+            exit 0
+        else
+            echo "inactive"
+            exit 1
+        fi
+        ;;
+    on|start|enable)
+        start
+        ;;
+    off|stop|disable)
+        stop
+        ;;
+    toggle)
+        if is_on; then
+            stop
+        else
+            start
+        fi
+        ;;
+    *)
+        echo "Usage: nexa-game-mode [status|start|stop|toggle]" >&2
+        exit 1
+        ;;
+esac

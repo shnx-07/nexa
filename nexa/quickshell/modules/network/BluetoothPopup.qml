@@ -1,1026 +1,437 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-
 import Quickshell
 import Quickshell.Io
-
-import "../../services" as Services
+import Quickshell.Wayland
+import Quickshell.Bluetooth
 import "../../NewNexaUI" as NexaUI
 
-PopupWindow {
+PanelWindow {
     id: root
 
-    property Item anchorItem
+    property Item anchorItem: null
+    property real targetX: 0
 
-    // ============================================================
-    // STATE
-    // ============================================================
-
-    property var deviceCatalog: []
-    property string pendingAction: ""
-    property string pendingAddress: ""
-    property string actionError: ""
-    property int postActionPolls: 0
-
-    readonly property string nexad:
-        Services.SystemState.nexadPath
-
-    readonly property bool enabled:
-        Services.SystemState.bluetoothEnabled
-
-    property bool optimisticEnabled: root.enabled
-
-    onEnabledChanged: {
-        root.optimisticEnabled = root.enabled
-    }
-
-    property bool scanning: false
-
-    // Device Groups from BlueZ / nexad
-    readonly property var connectedDevices:
-        root.deviceCatalog.filter(device => device.connected)
-
-    readonly property var pairedDevices:
-        root.deviceCatalog.filter(device => device.paired && !device.connected)
-
-    readonly property var availableDevices:
-        root.deviceCatalog.filter(device => !device.paired && !device.connected)
-
-    // ============================================================
-    // WINDOW GEOMETRY & ANCHORING
-    // ============================================================
-
-    implicitWidth: 412
-    implicitHeight: Math.min(572, Math.max(372, mainLayout.implicitHeight + NexaUI.NexaTokens.spacingMd * 2 + 32))
-
-    color: "transparent"
-    grabFocus: true
-
-    anchor {
-        item: root.anchorItem
-
-        rect.x:
-            root.anchorItem
-            ? root.anchorItem.width + 16
-            : 0
-
-        rect.y:
-            root.anchorItem
-            ? root.anchorItem.height + NexaUI.NexaTokens.spacingSm - 16
-            : 0
-
-        rect.width: 1
-        rect.height: 1
-
-        edges:
-            Edges.Top | Edges.Left
-
-        gravity:
-            Edges.Bottom | Edges.Left
-    }
-
-    // ============================================================
-    // HELPERS
-    // ============================================================
-
-    function deviceGlyph(type) {
-        const val = (type || "").toLowerCase()
-        if (val.includes("headset") || val.includes("headphone") || val.includes("audio")) return "󰋋"
-        if (val.includes("mouse")) return "󰍽"
-        if (val.includes("keyboard")) return "󰌌"
-        if (val.includes("phone") || val.includes("smartphone")) return "󰄜"
-        if (val.includes("computer")) return "󰍹"
-        return "󰂯"
-    }
-
-    function deviceName(device) {
-        if (!device) return "Unknown device"
-        if (device.name && device.name.trim() !== "") return device.name
-        return device.address || "Unknown device"
-    }
-
-    function isPending(device) {
-        return device && root.pendingAddress === device.address && root.pendingAction !== ""
-    }
-
-    // ============================================================
-    // PROCESSES
-    // ============================================================
-
-    Process {
-        id: infoProcess
-        stdout: StdioCollector {
-            id: infoOutput
-            waitForEnd: true
-            onStreamFinished: {
-                const raw = infoOutput.text.trim()
-                if (raw === "") return
-                try {
-                    const parsed = JSON.parse(raw)
-                    if (parsed && Array.isArray(parsed.devices)) {
-                        root.deviceCatalog = parsed.devices
-                    }
-                } catch (err) {
-                    console.warn("NEXA Bluetooth JSON error:", err)
+    function updatePosition() {
+        if (anchorItem) {
+            try {
+                let mapped = anchorItem.mapToItem(null, anchorItem.width / 2, 0)
+                if (mapped && isFinite(mapped.x) && mapped.x > 0) {
+                    root.targetX = mapped.x
                 }
-            }
+            } catch(e) {}
         }
-    }
-
-    function refreshInfo() {
-        if (infoProcess.running) return
-        infoProcess.exec([root.nexad, "network", "bluetooth", "info"])
-    }
-
-    Process {
-        id: actionProcess
-        onStarted: {
-            root.actionError = ""
-        }
-        onExited: function(exitCode, exitStatus) {
-            if (exitCode !== 0) {
-                root.actionError = "Bluetooth action failed"
-                root.optimisticEnabled = root.enabled
-            } else {
-                root.actionError = ""
-            }
-            root.postActionPolls = 5
-            postActionTimer.restart()
-        }
-    }
-
-    function runBluetooth(args, action, address) {
-        if (actionProcess.running) return
-        root.pendingAction = action || ""
-        root.pendingAddress = address || ""
-        root.actionError = ""
-        actionProcess.exec([root.nexad, "network", "bluetooth"].concat(args))
-    }
-
-    // ============================================================
-    // ACTIONS
-    // ============================================================
-
-    function toggleBluetooth() {
-        if (actionProcess.running) return
-        const nextState = !root.optimisticEnabled
-        root.optimisticEnabled = nextState
-        if (root.scanning) {
-            root.scanning = false
-        }
-        runBluetooth([nextState ? "on" : "off"], "toggle")
-    }
-
-    function toggleDiscovery() {
-        if (!root.enabled) return
-        const nextScan = !root.scanning
-        root.scanning = nextScan
-        runBluetooth(["scan", nextScan ? "on" : "off"], "scan")
-        if (nextScan) {
-            root.refreshInfo()
-        }
-    }
-
-    function pairDevice(device) {
-        if (!device) return
-        runBluetooth(["pair", device.address], "pair", device.address)
-    }
-
-    function connectDevice(device) {
-        if (!device) return
-        runBluetooth(["connect", device.address], "connect", device.address)
-    }
-
-    function disconnectDevice(device) {
-        if (!device) return
-        runBluetooth(["disconnect", device.address], "disconnect", device.address)
-    }
-
-    function forgetDevice(device) {
-        if (!device) return
-        runBluetooth(["forget", device.address], "forget", device.address)
-    }
-
-    // ============================================================
-    // TIMERS & LIFECYCLE
-    // ============================================================
-
-    Timer {
-        id: pollTimer
-        interval: 3000
-        repeat: true
-        running: root.visible && root.enabled
-        onTriggered: root.refreshInfo()
-    }
-
-    Timer {
-        id: postActionTimer
-        interval: 600
-        repeat: true
-        running: root.visible && root.postActionPolls > 0
-        onTriggered: {
-            root.refreshInfo()
-            root.postActionPolls--
-            if (root.postActionPolls <= 0) {
-                root.pendingAction = ""
-                root.pendingAddress = ""
-                root.optimisticEnabled = root.enabled
-            }
-        }
-    }
-
-    Timer {
-        id: discoveryPollTimer
-        interval: 2000
-        repeat: true
-        running: root.visible && root.scanning
-        onTriggered: root.refreshInfo()
     }
 
     onVisibleChanged: {
-        if (visible) {
-            root.actionError = ""
-            root.optimisticEnabled = root.enabled
-            root.refreshInfo()
-            if (root.enabled && !root.scanning) {
-                root.toggleDiscovery()
-            }
+        if (visible) updatePosition()
+    }
+
+    visible: false
+
+    anchors {
+        top: true
+        bottom: true
+        left: true
+        right: true
+    }
+    color: "transparent"
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.namespace: "nexa-bluetooth"
+
+    // ────────────────────────────────────────────────────────────
+    // THEME COLORS & FONTS (Matching Ryoku qsbar 1:1)
+    // ────────────────────────────────────────────────────────────
+    readonly property color bg: NexaUI.NexaColors.surfaceContainerLow
+    readonly property color cardBorder: NexaUI.NexaColors.border
+    readonly property color ink: NexaUI.NexaColors.text
+    readonly property color sumi: NexaUI.NexaColors.mutedText
+    readonly property color sep: NexaUI.NexaColors.borderSubtle
+    readonly property color fillIdle: NexaUI.NexaColors.surfaceContainerHigh
+    readonly property color fillHover: NexaUI.NexaColors.surfaceContainerHighest
+    readonly property color fillActive: NexaUI.NexaColors.primaryContainer
+    readonly property color seal: NexaUI.NexaColors.primary
+    readonly property string mono: NexaUI.NexaTypography.familyMono
+
+    readonly property string nexad: Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+
+    // ────────────────────────────────────────────────────────────
+    // STATE & BLUETOOTH
+    // ────────────────────────────────────────────────────────────
+    readonly property var adapter: Bluetooth.defaultAdapter
+    readonly property bool btOn: adapter !== null && adapter.enabled
+    readonly property bool scanning: btOn && adapter.discovering
+
+    readonly property var allDevices: (btOn && Bluetooth.devices) ? Bluetooth.devices.values : []
+    readonly property var devices: {
+        var out = []
+        for (var i = 0; i < allDevices.length; i++) {
+            var d = allDevices[i]
+            if (!d) continue
+            var known = d.connected || d.paired || d.bonded
+            var named = (d.name && d.name.length > 0) || (d.deviceName && d.deviceName.length > 0)
+            if (known || named) out.push(d)
+        }
+        out.sort(function(a, b) {
+            var ra = a.connected ? 0 : (a.paired || a.bonded) ? 1 : 2
+            var rb = b.connected ? 0 : (b.paired || b.bonded) ? 1 : 2
+            return ra - rb
+        })
+        return out
+    }
+
+    function togglePower() {
+        if (!adapter) return
+        Quickshell.execDetached([root.nexad, "network", "bluetooth", adapter.enabled ? "off" : "on"])
+        adapter.enabled = !adapter.enabled
+    }
+
+    function toggleScan() {
+        if (!btOn || !adapter) return
+        Quickshell.execDetached([root.nexad, "network", "bluetooth", "scan", adapter.discovering ? "off" : "on"])
+        adapter.discovering = !adapter.discovering
+    }
+
+    function activateDevice(device) {
+        if (!device) return
+        if (device.connected) {
+            device.disconnect()
+            Quickshell.execDetached([root.nexad, "network", "bluetooth", "disconnect", device.address])
         } else {
-            root.pendingAction = ""
-            root.pendingAddress = ""
-            root.postActionPolls = 0
-            if (root.scanning) {
-                root.toggleDiscovery()
-            }
+            device.connect()
+            Quickshell.execDetached([root.nexad, "network", "bluetooth", "connect", device.address])
         }
     }
 
-    // ============================================================
-    // MAIN POPUP CONTAINER
-    // ============================================================
-
-    // GPU-Accelerated Nexa Drop Shadow for Bluetooth Popup
-    NexaUI.NexaShadow {
-        id: panelShadow
-        targetItem: mainSurface
-        elevation: 1
-        spread: 0.08
+    function openBtSettings() {
+        root.visible = false
+        Quickshell.execDetached([
+            "qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell",
+            "ipc", "call", "settings", "openTab", "connections"
+        ])
     }
 
-    Rectangle {
-        id: mainSurface
+    function statusText(dev) {
+        if (!dev) return "Available"
+        if (dev.connected) {
+            let str = "Connected"
+            if (dev.batteryPercentage !== undefined && dev.batteryPercentage !== null && dev.batteryPercentage >= 0) {
+                str += " · " + dev.batteryPercentage + "%"
+            }
+            return str
+        }
+        if (dev.paired || dev.bonded) return "Paired"
+        return "Available"
+    }
+
+    // Dismiss on outside click
+    MouseArea {
         anchors.fill: parent
-        anchors.margins: 16
-        radius: NexaUI.NexaTokens.nexaRounding === 0 ? 0 : Math.min(mainSurface.height / 2, NexaUI.NexaTokens.nexaRounding)
-        color: NexaUI.NexaColors.surfaceContainer
-        border.width: NexaUI.NexaTokens.borderThin
-        border.color: NexaUI.NexaColors.border
+        onClicked: root.visible = false
+    }
 
-        NexaUI.NexaShaderSubstrate {
-            anchors.fill: parent
-            radius: parent.radius
+    // ────────────────────────────────────────────────────────────
+    // POPUP CARD
+    // ────────────────────────────────────────────────────────────
+    Item {
+        id: cardContainer
+        width: 310
+        height: cardColumn.implicitHeight + 24
+
+        readonly property real screenW: (root.screen && root.screen.width > 0) ? root.screen.width : (root.width > 100 ? root.width : 1920)
+
+        x: {
+            let tx = root.targetX > 0 ? root.targetX : (screenW - width - 12)
+            return Math.round(Math.max(8, Math.min(tx - width / 2, screenW - width - 8)))
         }
-
-        // Apple / Tactile 4-stop Depth Micro-Gradient
-        Rectangle {
-            anchors.fill: parent
-            radius: mainSurface.radius
-            antialiasing: mainSurface.radius > 0
-            visible: NexaUI.NexaOptics.surface3DGradient && NexaUI.NexaOptics.gradientIntensity > 0.01
-            opacity: NexaUI.NexaOptics.gradientIntensity
-            gradient: Gradient {
-                GradientStop { position: 0.00; color: Qt.rgba(1, 1, 1, 0.055) }
-                GradientStop { position: 0.40; color: Qt.rgba(1, 1, 1, 0.012) }
-                GradientStop { position: 0.70; color: Qt.rgba(0, 0, 0, 0.000) }
-                GradientStop { position: 1.00; color: Qt.rgba(0, 0, 0, 0.140) }
-            }
-        }
-
-        // Top Chamfer Specular Highlight
-        Rectangle {
-            anchors.top: parent.top
-            anchors.topMargin: 1
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: mainSurface.radius > 0 ? Math.max(0, parent.width - mainSurface.radius * 1.6) : parent.width
-            height: 1
-            visible: NexaUI.NexaOptics.specularHighlight && NexaUI.NexaOptics.specularIntensity > 0.01
-            opacity: Math.min(1.0, NexaUI.NexaOptics.specularIntensity / 0.28)
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.32) }
-                GradientStop { position: 1.0; color: "transparent" }
-            }
-        }
-
-        scale: root.visible ? 1.0 : 0.97
+        y: root.visible ? 38 : 30
         opacity: root.visible ? 1.0 : 0.0
-        transformOrigin: Item.TopRight
 
-        Behavior on scale {
-            enabled: NexaUI.NexaMotion.enabled
-            SpringAnimation {
-                spring: NexaUI.NexaMotion.useSpring("popups") ? NexaUI.NexaMotion.springStiffness : 8.0
-                damping: NexaUI.NexaMotion.useSpring("popups") ? NexaUI.NexaMotion.springDamping : 1.0
-                mass: NexaUI.NexaMotion.springMass
-                epsilon: 0.002
-            }
+        Behavior on y {
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
         }
-
         Behavior on opacity {
-            NumberAnimation {
-                duration: NexaUI.NexaMotion.durationFast
-                easing.type: NexaUI.NexaMotion.decelerateEasing
-            }
+            NumberAnimation { duration: 140 }
         }
 
-        ColumnLayout {
-            id: mainLayout
+        // Top pointer caret (pointing UP to anchor icon)
+        Rectangle {
+            id: caret
+            width: 12
+            height: 12
+            x: {
+                let tx = root.targetX > 0 ? root.targetX : (cardContainer.x + cardContainer.width - 40)
+                return Math.round(Math.max(16, Math.min(cardContainer.width - 28, tx - cardContainer.x - 6)))
+            }
+            y: 2
+            rotation: 45
+            color: root.bg
+            border.color: root.cardBorder
+            border.width: 1
+            z: 2
+        }
+
+        Rectangle {
+            x: caret.x - 2
+            y: 6
+            width: 16
+            height: 6
+            color: root.bg
+            z: 3
+        }
+
+        // Card Body
+        Rectangle {
+            id: cardSurface
             anchors.fill: parent
-            anchors.margins: NexaUI.NexaTokens.spacingMd
-            spacing: NexaUI.NexaTokens.spacingMd
+            anchors.topMargin: 6
+            radius: 10
+            color: root.bg
+            border.color: root.cardBorder
+            border.width: 1
+            clip: true
 
-            // ====================================================
-            // TOP HEADER ROW
-            // ====================================================
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: NexaUI.NexaTokens.spacingSm
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {} // Catch clicks inside card
+            }
 
-                // Status Icon
-                Text {
-                    text: root.connectedDevices.length > 0 ? "󰂱" : root.optimisticEnabled ? "󰂯" : "󰂲"
-                    color: root.connectedDevices.length > 0 ? NexaUI.NexaColors.primary : root.optimisticEnabled ? NexaUI.NexaColors.text : NexaUI.NexaColors.mutedText
-                    font.family: NexaUI.NexaTypography.familyIcon
-                    font.pixelSize: NexaUI.NexaTypography.sizeLg
-                    Layout.alignment: Qt.AlignVCenter
+            Column {
+                id: cardColumn
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    top: parent.top
+                    margins: 12
                 }
+                spacing: 9
 
-                // Title & Subtitle
-                ColumnLayout {
-                    spacing: 1
-                    Layout.alignment: Qt.AlignVCenter
+                // ── 1. Header: Bluetooth + Switch + [x] ──────────────
+                Item {
+                    width: parent.width
+                    height: 24
 
-                    RowLayout {
-                        spacing: NexaUI.NexaTokens.spacingXs
-                        Layout.alignment: Qt.AlignVCenter
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Bluetooth"
+                        color: root.ink
+                        font.family: root.mono
+                        font.pixelSize: 12
+                        font.letterSpacing: 1.5
+                        font.weight: Font.Medium
+                    }
 
-                        Text {
-                            text: "Bluetooth"
-                            color: NexaUI.NexaColors.text
-                            font.family: NexaUI.NexaTypography.familyDisplay
-                            font.pixelSize: NexaUI.NexaTypography.sizeMd
-                            font.weight: NexaUI.NexaTypography.weightSemiBold
-                            Layout.alignment: Qt.AlignVCenter
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+
+                        // Toggle Switch Pill
+                        Rectangle {
+                            width: 36
+                            height: 20
+                            radius: 10
+                            color: root.btOn ? root.fillActive : root.fillIdle
+                            border.color: root.btOn ? root.seal : root.sep
+                            border.width: 1
+
+                            Rectangle {
+                                width: 14
+                                height: 14
+                                radius: 7
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: root.btOn ? parent.width - width - 3 : 3
+                                color: root.btOn ? root.seal : root.sumi
+
+                                Behavior on x {
+                                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.togglePower()
+                            }
                         }
 
-                        // Badge count
-                        Rectangle {
-                            visible: root.optimisticEnabled && root.deviceCatalog.length > 0
-                            implicitWidth: badgeText.implicitWidth + 10
-                            implicitHeight: 18
-                            radius: 9
-                            color: NexaUI.NexaColors.surfaceContainerHighest
-                            Layout.alignment: Qt.AlignVCenter
+                        // Close button
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "✕"
+                            color: closeMouse.containsMouse ? root.seal : root.sumi
+                            font.pixelSize: 12
 
-                            Text {
-                                id: badgeText
-                                anchors.centerIn: parent
-                                text: root.connectedDevices.length > 0
-                                      ? root.connectedDevices.length + " connected"
-                                      : root.deviceCatalog.length.toString()
-                                color: root.connectedDevices.length > 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.size2Xs
-                                font.weight: NexaUI.NexaTypography.weightMedium
+                            MouseArea {
+                                id: closeMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.visible = false
                             }
                         }
                     }
-
-                    Text {
-                        text: !root.optimisticEnabled ? "Disabled"
-                            : root.connectedDevices.length > 0 ? root.connectedDevices.length + (root.connectedDevices.length === 1 ? " device active" : " devices active")
-                            : root.scanning ? "Searching for devices…"
-                            : "Ready to connect"
-                        color: NexaUI.NexaColors.mutedText
-                        font.family: NexaUI.NexaTypography.familyBody
-                        font.pixelSize: NexaUI.NexaTypography.size2Xs
-                    }
                 }
 
-                Item { Layout.fillWidth: true }
+                Rectangle { width: parent.width; height: 1; color: root.sep }
 
-                // Scan / Rescan Button (Hover background stays stable, only icon rotates)
-                Item {
-                    id: scanButton
-                    implicitWidth: 32
-                    implicitHeight: 32
-                    visible: root.optimisticEnabled
-                    Layout.alignment: Qt.AlignVCenter
-
-                    Rectangle {
-                        id: scanHoverBg
-                        anchors.fill: parent
-                        radius: NexaUI.NexaTokens.radiusPill
-                        color: scanArea.containsMouse ? NexaUI.NexaColors.hoverOverlay : "transparent"
-                        border.color: scanArea.containsMouse ? NexaUI.NexaColors.borderSubtle : "transparent"
-                        border.width: 1
-
-                        Behavior on color { ColorAnimation { duration: 150 } }
-                    }
+                // ── 2. Scan Button ───────────────────────────────────
+                Rectangle {
+                    width: parent.width
+                    height: 28
+                    radius: 5
+                    color: scanMouse.containsMouse ? root.fillHover : root.fillIdle
+                    border.color: root.sep
+                    border.width: 1
 
                     Text {
-                        id: scanIcon
                         anchors.centerIn: parent
-                        text: "󰑐"
-                        font.family: NexaUI.NexaTypography.familyIcon
-                        font.pixelSize: 16
-                        color: root.scanning ? NexaUI.NexaColors.primary : NexaUI.NexaColors.onSurface
-
-                        RotationAnimator on rotation {
-                            from: 0
-                            to: 360
-                            duration: 1000
-                            loops: Animation.Infinite
-                            running: root.scanning && root.visible
-                        }
+                        text: root.scanning ? "Scanning…" : "Scan for devices"
+                        color: root.ink
+                        font.family: root.mono
+                        font.pixelSize: 10
                     }
 
                     MouseArea {
-                        id: scanArea
+                        id: scanMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.toggleDiscovery()
+                        onClicked: root.toggleScan()
                     }
                 }
 
-                // Master Bluetooth Toggle
-                NexaUI.NexaToggle {
-                    id: headerToggle
-                    checked: root.optimisticEnabled
-                    interactive: !actionProcess.running
-                    Layout.alignment: Qt.AlignVCenter
-                    onToggled: function(val) {
-                        if (val !== root.optimisticEnabled) {
-                            root.toggleBluetooth()
+                // ── 3. Device List ───────────────────────────────────
+                Flickable {
+                    id: deviceFlick
+                    width: parent.width
+                    height: Math.min(deviceListCol.implicitHeight, 220)
+                    contentHeight: deviceListCol.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Column {
+                        id: deviceListCol
+                        width: deviceFlick.width
+                        spacing: 6
+
+                        Repeater {
+                            model: root.devices
+
+                            delegate: Rectangle {
+                                id: devItem
+                                required property var modelData
+
+                                width: deviceListCol.width
+                                height: 48
+                                radius: 6
+                                color: devItem.modelData.connected ? root.fillActive : root.fillIdle
+                                border.color: devItem.modelData.connected ? root.seal : root.sep
+                                border.width: 1
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    spacing: 8
+
+                                    Column {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        Text {
+                                            width: parent.width
+                                            text: devItem.modelData.name || devItem.modelData.deviceName || "Unknown device"
+                                            color: root.ink
+                                            font.family: root.mono
+                                            font.pixelSize: 10
+                                            font.weight: Font.Medium
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Text {
+                                            text: root.statusText(devItem.modelData)
+                                            color: devItem.modelData.connected ? root.seal : root.sumi
+                                            font.family: root.mono
+                                            font.pixelSize: 9
+                                        }
+                                    }
+
+                                    // Connect / Disconnect button
+                                    Rectangle {
+                                        width: actText.implicitWidth + 16
+                                        height: 24
+                                        radius: 4
+                                        color: devItem.modelData.connected
+                                            ? root.fillIdle
+                                            : (actMouse.containsMouse ? root.fillHover : root.seal)
+                                        border.color: root.seal
+                                        border.width: 1
+
+                                        Text {
+                                            id: actText
+                                            anchors.centerIn: parent
+                                            text: devItem.modelData.connected ? "Disconnect" : "Connect"
+                                            color: devItem.modelData.connected ? root.ink : NexaUI.NexaColors.onPrimary
+                                            font.family: root.mono
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+
+                                        MouseArea {
+                                            id: actMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.activateDevice(devItem.modelData)
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    }
-                    Connections {
-                        target: root
-                        function onOptimisticEnabledChanged() {
-                            headerToggle.checked = root.optimisticEnabled
-                        }
-                    }
-                }
-            }
 
-            // Backend Action Error
-            Text {
-                visible: root.actionError !== ""
-                Layout.fillWidth: true
-                text: root.actionError
-                color: NexaUI.NexaColors.error
-                font.family: NexaUI.NexaTypography.familyBody
-                font.pixelSize: NexaUI.NexaTypography.size2Xs
-                font.weight: NexaUI.NexaTypography.weightMedium
-            }
-
-            // ====================================================
-            // CONNECTED HERO SECTION (Unified Cards)
-            // ====================================================
-            Repeater {
-                model: root.optimisticEnabled ? root.connectedDevices : []
-
-                delegate: NexaUI.NexaCard {
-                    id: connectedCard
-                    required property var modelData
-                    Layout.fillWidth: true
-                    padding: NexaUI.NexaTokens.spacingSm
-                    implicitHeight: Math.max(52, connectedRow.implicitHeight + padding * 2)
-                    selected: true
-
-                    RowLayout {
-                        id: connectedRow
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: connectedCard.padding
-                        anchors.rightMargin: connectedCard.padding
-                        spacing: NexaUI.NexaTokens.spacingSm
-
-                        // Capsule Device Glyph
-                        Rectangle {
-                            implicitWidth: 32
-                            implicitHeight: 32
-                            radius: NexaUI.NexaTokens.radiusPill
-                            color: NexaUI.NexaColors.surfaceContainerHigh
-                            Layout.alignment: Qt.AlignVCenter
+                        // Empty placeholder
+                        Item {
+                            width: parent.width
+                            height: 36
+                            visible: root.devices.length === 0
 
                             Text {
                                 anchors.centerIn: parent
-                                text: root.deviceGlyph(connectedCard.modelData.device_type)
-                                color: NexaUI.NexaColors.primary
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: NexaUI.NexaTypography.sizeMd
+                                text: root.btOn ? "No Bluetooth devices found" : "Bluetooth is disabled"
+                                color: root.sumi
+                                font.family: root.mono
+                                font.pixelSize: 10
                             }
-                        }
-
-                        // Name & Status Details
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignVCenter
-                            spacing: 2
-
-                            Text {
-                                text: root.deviceName(connectedCard.modelData)
-                                color: NexaUI.NexaColors.text
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.sizeSm
-                                font.weight: NexaUI.NexaTypography.weightSemiBold
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-
-                            RowLayout {
-                                spacing: NexaUI.NexaTokens.spacingXs
-                                Layout.alignment: Qt.AlignVCenter
-
-                                Rectangle {
-                                    implicitWidth: NexaUI.NexaTokens.indicatorWidth
-                                    implicitHeight: NexaUI.NexaTokens.indicatorHeight
-                                    radius: NexaUI.NexaTokens.radiusPill
-                                    color: NexaUI.NexaColors.primary
-                                    Layout.alignment: Qt.AlignVCenter
-                                }
-
-                                Text {
-                                    text: {
-                                        let str = "Connected"
-                                        if (connectedCard.modelData.battery !== undefined && connectedCard.modelData.battery !== null) {
-                                            str += " · " + connectedCard.modelData.battery + "%"
-                                        }
-                                        return str
-                                    }
-                                    color: NexaUI.NexaColors.mutedText
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: NexaUI.NexaTypography.sizeXs
-                                    Layout.alignment: Qt.AlignVCenter
-                                }
-                            }
-                        }
-
-                        // Forget Button
-                        NexaUI.NexaButton {
-                            variant: "icon"
-                            icon: "󰆴"
-                            iconSize: NexaUI.NexaTypography.sizeSm
-                            implicitWidth: NexaUI.NexaTokens.controlHeightSm
-                            implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                            Layout.alignment: Qt.AlignVCenter
-                            interactive: !actionProcess.running
-                            onClicked: root.forgetDevice(connectedCard.modelData)
-                        }
-
-                        // Disconnect Button
-                        NexaUI.NexaButton {
-                            variant: "tonal"
-                            text: root.isPending(connectedCard.modelData) ? "Disconnecting…" : "Disconnect"
-                            implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                            Layout.alignment: Qt.AlignVCenter
-                            interactive: !actionProcess.running
-                            onClicked: root.disconnectDevice(connectedCard.modelData)
                         }
                     }
                 }
-            }
 
-            // ====================================================
-            // DEVICE LIST VIEWPORT
-            // ====================================================
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                implicitHeight: Math.min(320, Math.max(220, listInnerColumn.implicitHeight + NexaUI.NexaTokens.spacingSm * 2))
-                radius: NexaUI.NexaTokens.radiusMd
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
+                // ── 4. Bottom Button ─────────────────────────────────
+                Rectangle {
+                    width: parent.width
+                    height: 30
+                    radius: 6
+                    color: btSetMouse.containsMouse ? root.fillHover : root.seal
 
-                ColumnLayout {
-                    id: listInnerColumn
-                    anchors.fill: parent
-                    anchors.margins: NexaUI.NexaTokens.spacingSm
-                    spacing: NexaUI.NexaTokens.spacingSm
-
-                    // ============================================
-                    // EMPTY / DISABLED STATES
-                    // ============================================
-
-                    // State 1: Bluetooth Disabled
-                    ColumnLayout {
-                        visible: !root.optimisticEnabled
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.alignment: Qt.AlignCenter
-                        spacing: NexaUI.NexaTokens.spacingMd
-
-                        Item { Layout.fillHeight: true }
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "󰂲"
-                            color: NexaUI.NexaColors.mutedText
-                            font.family: NexaUI.NexaTypography.familyIcon
-                            font.pixelSize: 48
-                        }
-
-                        ColumnLayout {
-                            Layout.alignment: Qt.AlignHCenter
-                            spacing: 4
-
-                            Text {
-                                Layout.alignment: Qt.AlignHCenter
-                                text: "Bluetooth is turned off"
-                                color: NexaUI.NexaColors.text
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.sizeSm
-                                font.weight: NexaUI.NexaTypography.weightSemiBold
-                            }
-
-                            Text {
-                                Layout.alignment: Qt.AlignHCenter
-                                text: "Turn on Bluetooth to find and connect to devices"
-                                color: NexaUI.NexaColors.mutedText
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.sizeXs
-                            }
-                        }
-
-                        NexaUI.NexaButton {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "Turn On Bluetooth"
-                            icon: "󰂯"
-                            variant: "filled"
-                            interactive: !actionProcess.running
-                            onClicked: root.toggleBluetooth()
-                        }
-
-                        Item { Layout.fillHeight: true }
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Bluetooth settings"
+                        color: NexaUI.NexaColors.onPrimary
+                        font.family: root.mono
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
                     }
 
-                    // State 2: Bluetooth Enabled, Scanning or 0 Devices Found
-                    ColumnLayout {
-                        visible: root.optimisticEnabled && (root.deviceCatalog.length === 0 && root.connectedDevices.length === 0)
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.alignment: Qt.AlignCenter
-                        spacing: NexaUI.NexaTokens.spacingSm
-
-                        Item { Layout.fillHeight: true }
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: root.scanning ? "󰑐" : "󰂲"
-                            color: root.scanning ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                            font.family: NexaUI.NexaTypography.familyIcon
-                            font.pixelSize: 32
-
-                            RotationAnimator on rotation {
-                                running: root.scanning && root.visible
-                                from: 0
-                                to: 360
-                                duration: 1200
-                                loops: Animation.Infinite
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.alignment: Qt.AlignHCenter
-                            spacing: 4
-
-                            Text {
-                                Layout.alignment: Qt.AlignHCenter
-                                text: root.scanning ? "Searching for nearby devices…" : "No Bluetooth devices found"
-                                color: NexaUI.NexaColors.text
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.sizeSm
-                                font.weight: NexaUI.NexaTypography.weightSemiBold
-                            }
-
-                            Text {
-                                Layout.alignment: Qt.AlignHCenter
-                                text: "Make sure devices are in pairing mode"
-                                color: NexaUI.NexaColors.mutedText
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.sizeXs
-                            }
-                        }
-
-                        NexaUI.NexaButton {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "Scan for Devices"
-                            icon: "󰑐"
-                            variant: "filled"
-                            interactive: !actionProcess.running
-                            onClicked: root.toggleDiscovery()
-                        }
-
-                        Item { Layout.fillHeight: true }
-                    }
-
-                    // Scrollable List of Devices
-                    Flickable {
-                        id: deviceFlick
-                        visible: root.optimisticEnabled && (root.pairedDevices.length > 0 || root.availableDevices.length > 0)
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        implicitHeight: Math.min(260, Math.max(120, deviceColumn.implicitHeight))
-                        clip: true
-                        contentHeight: deviceColumn.implicitHeight
-                        contentWidth: width
-                        boundsBehavior: Flickable.StopAtBounds
-                        flickDeceleration: 1750
-                        maximumFlickVelocity: 2500
-                        pixelAligned: true
-
-                        NexaUI.NexaSmoothScroll {}
-
-                        // Sleek discreet floating scrollbar
-                        ScrollBar.vertical: ScrollBar {
-                            id: btScrollBar
-                            policy: ScrollBar.AsNeeded
-                            width: 4
-                            anchors.right: parent.right
-                            anchors.rightMargin: 1
-                            visible: size < 1.0
-
-                            contentItem: Rectangle {
-                                implicitWidth: 3
-                                radius: NexaUI.NexaTokens.radiusPill
-                                color: btScrollBar.hovered ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                                opacity: (btScrollBar.active || btScrollBar.hovered) ? 0.6 : 0.0
-
-                                Behavior on opacity { NumberAnimation { duration: NexaUI.NexaMotion.durationNormal } }
-                                Behavior on color { ColorAnimation { duration: NexaUI.NexaMotion.durationFast } }
-                            }
-                            background: null
-                        }
-
-                        Column {
-                            id: deviceColumn
-                            width: deviceFlick.width - (deviceFlick.contentHeight > deviceFlick.height ? (NexaUI.NexaTokens.spacingSm + 4) : 0)
-                            spacing: NexaUI.NexaTokens.spacingSm
-
-                            Behavior on width {
-                                NumberAnimation { duration: NexaUI.NexaMotion.durationFast }
-                            }
-
-                            // ----------------------------------------
-                            // PAIRED DEVICES SECTION
-                            // ----------------------------------------
-                            Column {
-                                width: parent.width
-                                spacing: NexaUI.NexaTokens.spacingXs
-                                visible: root.pairedDevices.length > 0
-
-                                RowLayout {
-                                    width: parent.width
-                                    Text {
-                                        text: "Paired Devices"
-                                        color: NexaUI.NexaColors.mutedText
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: NexaUI.NexaTypography.size2Xs
-                                        font.weight: NexaUI.NexaTypography.weightSemiBold
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    Text {
-                                        text: root.pairedDevices.length.toString()
-                                        color: NexaUI.NexaColors.mutedText
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: NexaUI.NexaTypography.size2Xs
-                                    }
-                                }
-
-                                Repeater {
-                                    model: root.pairedDevices
-
-                                    delegate: Rectangle {
-                                        id: pairedItem
-                                        required property var modelData
-                                        width: deviceColumn.width
-                                        height: 48
-                                        radius: NexaUI.NexaTokens.radiusSm
-                                        color: pairedMouse.pressed ? NexaUI.NexaColors.surfaceContainerHighest
-                                             : pairedMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh
-                                             : NexaUI.NexaColors.surfaceContainerLow
-                                        border.width: NexaUI.NexaTokens.borderThin
-                                        border.color: pairedMouse.containsMouse ? NexaUI.NexaColors.borderStrong : NexaUI.NexaColors.border
-                                        scale: pairedMouse.pressed ? 0.985 : 1.0
-
-                                        Behavior on color { ColorAnimation { duration: 120 } }
-                                        Behavior on border.color { ColorAnimation { duration: 120 } }
-                                        Behavior on scale { NumberAnimation { duration: 120 } }
-
-                                        MouseArea {
-                                            id: pairedMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            enabled: !actionProcess.running
-                                            onClicked: root.connectDevice(pairedItem.modelData)
-                                        }
-
-                                        RowLayout {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: NexaUI.NexaTokens.spacingSm
-                                            anchors.rightMargin: NexaUI.NexaTokens.spacingSm
-                                            spacing: NexaUI.NexaTokens.spacingSm
-
-                                            Text {
-                                                text: root.deviceGlyph(pairedItem.modelData.device_type)
-                                                color: NexaUI.NexaColors.text
-                                                font.family: NexaUI.NexaTypography.familyIcon
-                                                font.pixelSize: NexaUI.NexaTypography.sizeMd
-                                                Layout.alignment: Qt.AlignVCenter
-                                            }
-
-                                            ColumnLayout {
-                                                Layout.fillWidth: true
-                                                Layout.alignment: Qt.AlignVCenter
-                                                spacing: 1
-
-                                                Text {
-                                                    text: root.deviceName(pairedItem.modelData)
-                                                    color: NexaUI.NexaColors.text
-                                                    font.family: NexaUI.NexaTypography.familyBody
-                                                    font.pixelSize: NexaUI.NexaTypography.sizeXs
-                                                    font.weight: NexaUI.NexaTypography.weightMedium
-                                                    elide: Text.ElideRight
-                                                    Layout.fillWidth: true
-                                                }
-
-                                                Text {
-                                                    text: root.isPending(pairedItem.modelData) ? "Connecting…" : "Paired"
-                                                    color: root.isPending(pairedItem.modelData) ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                                                    font.family: NexaUI.NexaTypography.familyBody
-                                                    font.pixelSize: NexaUI.NexaTypography.size2Xs
-                                                }
-                                            }
-
-                                            // Action Spinner
-                                            Text {
-                                                visible: root.isPending(pairedItem.modelData)
-                                                text: "󰑐"
-                                                color: NexaUI.NexaColors.primary
-                                                font.family: NexaUI.NexaTypography.familyIcon
-                                                font.pixelSize: NexaUI.NexaTypography.sizeSm
-                                                Layout.alignment: Qt.AlignVCenter
-
-                                                RotationAnimator on rotation {
-                                                    from: 0; to: 360; duration: 900
-                                                    loops: Animation.Infinite
-                                                    running: root.isPending(pairedItem.modelData) && root.visible
-                                                }
-                                            }
-
-                                            // Forget Button
-                                            NexaUI.NexaButton {
-                                                variant: "icon"
-                                                icon: "󰆴"
-                                                iconSize: NexaUI.NexaTypography.sizeSm
-                                                implicitWidth: NexaUI.NexaTokens.controlHeightSm
-                                                implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                                                Layout.alignment: Qt.AlignVCenter
-                                                interactive: !actionProcess.running
-                                                onClicked: root.forgetDevice(pairedItem.modelData)
-                                            }
-
-                                            // Connect Button
-                                            NexaUI.NexaButton {
-                                                variant: "tonal"
-                                                text: "Connect"
-                                                implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                                                Layout.alignment: Qt.AlignVCenter
-                                                interactive: !actionProcess.running
-                                                onClicked: root.connectDevice(pairedItem.modelData)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // ----------------------------------------
-                            // AVAILABLE DEVICES SECTION
-                            // ----------------------------------------
-                            Column {
-                                width: parent.width
-                                spacing: NexaUI.NexaTokens.spacingXs
-                                visible: root.availableDevices.length > 0
-
-                                RowLayout {
-                                    width: parent.width
-                                    Text {
-                                        text: "Available Devices"
-                                        color: NexaUI.NexaColors.mutedText
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: NexaUI.NexaTypography.size2Xs
-                                        font.weight: NexaUI.NexaTypography.weightSemiBold
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    Text {
-                                        text: root.availableDevices.length.toString()
-                                        color: NexaUI.NexaColors.mutedText
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: NexaUI.NexaTypography.size2Xs
-                                    }
-                                }
-
-                                Repeater {
-                                    model: root.availableDevices
-
-                                    delegate: Rectangle {
-                                        id: availItem
-                                        required property var modelData
-                                        width: deviceColumn.width
-                                        height: 44
-                                        radius: NexaUI.NexaTokens.radiusSm
-                                        color: availMouse.pressed ? NexaUI.NexaColors.surfaceContainerHighest
-                                             : availMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh
-                                             : NexaUI.NexaColors.surfaceContainerLow
-                                        border.width: NexaUI.NexaTokens.borderThin
-                                        border.color: availMouse.containsMouse ? NexaUI.NexaColors.borderStrong : NexaUI.NexaColors.border
-                                        scale: availMouse.pressed ? 0.985 : 1.0
-
-                                        Behavior on color { ColorAnimation { duration: 120 } }
-                                        Behavior on border.color { ColorAnimation { duration: 120 } }
-                                        Behavior on scale { NumberAnimation { duration: 120 } }
-
-                                        MouseArea {
-                                            id: availMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            enabled: !actionProcess.running
-                                            onClicked: root.pairDevice(availItem.modelData)
-                                        }
-
-                                        RowLayout {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: NexaUI.NexaTokens.spacingSm
-                                            anchors.rightMargin: NexaUI.NexaTokens.spacingSm
-                                            spacing: NexaUI.NexaTokens.spacingSm
-
-                                            Text {
-                                                text: root.deviceGlyph(availItem.modelData.device_type)
-                                                color: NexaUI.NexaColors.mutedText
-                                                font.family: NexaUI.NexaTypography.familyIcon
-                                                font.pixelSize: NexaUI.NexaTypography.sizeMd
-                                                Layout.alignment: Qt.AlignVCenter
-                                            }
-
-                                            Text {
-                                                Layout.fillWidth: true
-                                                text: root.deviceName(availItem.modelData)
-                                                color: NexaUI.NexaColors.text
-                                                font.family: NexaUI.NexaTypography.familyBody
-                                                font.pixelSize: NexaUI.NexaTypography.sizeXs
-                                                font.weight: NexaUI.NexaTypography.weightMedium
-                                                elide: Text.ElideRight
-                                                Layout.alignment: Qt.AlignVCenter
-                                            }
-
-                                            // Action Spinner
-                                            Text {
-                                                visible: root.isPending(availItem.modelData)
-                                                text: "󰑐"
-                                                color: NexaUI.NexaColors.primary
-                                                font.family: NexaUI.NexaTypography.familyIcon
-                                                font.pixelSize: NexaUI.NexaTypography.sizeSm
-                                                Layout.alignment: Qt.AlignVCenter
-
-                                                RotationAnimator on rotation {
-                                                    from: 0; to: 360; duration: 900
-                                                    loops: Animation.Infinite
-                                                    running: root.isPending(availItem.modelData) && root.visible
-                                                }
-                                            }
-
-                                            // Pair Button
-                                            NexaUI.NexaButton {
-                                                variant: "filled"
-                                                text: root.isPending(availItem.modelData) ? "Pairing…" : "Pair"
-                                                implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                                                Layout.alignment: Qt.AlignVCenter
-                                                interactive: !actionProcess.running
-                                                onClicked: root.pairDevice(availItem.modelData)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    MouseArea {
+                        id: btSetMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.openBtSettings()
                     }
                 }
             }

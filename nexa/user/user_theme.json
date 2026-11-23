@@ -1,0 +1,8 @@
+{
+  "//": "Uncomment and define any Material 3 color role overrides below:",
+  "colors": {
+    "// primary": "#ffd043",
+    "// secondary": "#ff9800",
+    "// surface": "#141617"
+  }
+}

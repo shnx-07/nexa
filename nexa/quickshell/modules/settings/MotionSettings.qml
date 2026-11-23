@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 import Quickshell
+import Quickshell.Io
 import "../../NewNexaUI" as NexaUI
 
 Item {
@@ -17,46 +18,321 @@ Item {
         return Math.max(0, Math.round(n * (NexaUI.NexaTokens.nexaRounding / 10.0)));
     }
 
-    // Local sandbox preview state
-    property int targetW: 220
-    property int targetH: 48
-    property int targetR: 24
-    property string activePreset: "pill"
-    property real squashVal: 0
+    readonly property string nexadBin: Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+    readonly property string motionConfigPath: Quickshell.env("HOME") + "/.config/nexa/config/motion.json"
 
-    Behavior on squashVal {
-        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-    }
+    // ────────────────────────────────────────────────────────────
+    // STATE & MODELS
+    // ────────────────────────────────────────────────────────────
+    property bool masterEnabled: true
+    property real motionScale: 1.0
+    property bool reduceMotion: false
+    property bool slowMotion: false
+    property string activePreset: "fluid"
+    property string activeProfile: "slidefade"
 
-    readonly property bool isPhysicsActive: wAnim.running || hAnim.running || rAnim.running || stressTimer.running
+    property string selectedCurve: "nexa_fluid"
+    property var curvesList: [
+        { "name": "nexa_fluid", "x0": 0.05, "y0": 0.9, "x1": 0.1, "y1": 1.05 },
+        { "name": "nexa_snappy", "x0": 0.2, "y0": 0.9, "x1": 0.1, "y1": 1.0 },
+        { "name": "nexa_bouncy", "x0": 0.68, "y0": -0.6, "x1": 0.32, "y1": 1.6 },
+        { "name": "nexa_slidefade", "x0": 0.16, "y0": 1.0, "x1": 0.3, "y1": 1.0 },
+        { "name": "nexa_gentle", "x0": 0.25, "y0": 1.0, "x1": 0.5, "y1": 1.0 },
+        { "name": "nexa_pop", "x0": 0.34, "y0": 1.56, "x1": 0.64, "y1": 1.0 },
+        { "name": "easeOutQuint", "x0": 0.23, "y0": 1.0, "x1": 0.32, "y1": 1.0 },
+        { "name": "quick", "x0": 0.15, "y0": 0.0, "x1": 0.1, "y1": 1.0 },
+        { "name": "snap", "x0": 0.05, "y0": 0.9, "x1": 0.1, "y1": 1.05 }
+    ]
 
-    function setPreviewPreset(name, w, h, r) {
-        activePreset = name;
-        targetW = w;
-        targetH = h;
-        targetR = r;
+    property var leavesList: [
+        { "leaf": "windowsIn", "enabled": true, "speed": 4.2, "bezier": "nexa_fluid", "style": "popin 85%" },
+        { "leaf": "windowsOut", "enabled": true, "speed": 3.5, "bezier": "nexa_fluid", "style": "popin 85%" },
+        { "leaf": "windowsMove", "enabled": true, "speed": 4.5, "bezier": "nexa_fluid", "style": "" },
+        { "leaf": "workspaces", "enabled": true, "speed": 4.8, "bezier": "nexa_slidefade", "style": "slidefade 20%" },
+        { "leaf": "specialWorkspace", "enabled": true, "speed": 4.5, "bezier": "nexa_fluid", "style": "slidevert" },
+        { "leaf": "layers", "enabled": true, "speed": 4.0, "bezier": "nexa_fluid", "style": "popin 90%" },
+        { "leaf": "fade", "enabled": true, "speed": 3.5, "bezier": "nexa_fluid", "style": "" },
+        { "leaf": "border", "enabled": true, "speed": 4.0, "bezier": "nexa_fluid", "style": "" }
+    ]
+
+    readonly property var personalityProfiles: [
+        { "id": "fluid", "name": "Fluid", "desc": "Apple organic harmonic spring", "icon": "󰀵" },
+        { "id": "snappy", "name": "Snappy", "desc": "180ms crisp high responsiveness", "icon": "󰅒" },
+        { "id": "bouncy", "name": "Bouncy", "desc": "Elastic overshoot recoil physics", "icon": "󰑮" },
+        { "id": "slidefade", "name": "Slide & Fade", "desc": "Combined translate & crossfade", "icon": "󰖲" },
+        { "id": "cinematic", "name": "Cinematic", "desc": "Luxurious velvety slow easing", "icon": "󰏢" },
+        { "id": "arcade", "name": "Arcade Pop", "desc": "Center 50% pop-in scale rebound", "icon": "󱐋" },
+        { "id": "air", "name": "Air Float", "desc": "Feather-light ethereal float", "icon": "󰘦" },
+        { "id": "mechanical", "name": "Mechanical", "desc": "Rigid industrial linear dynamics", "icon": "󰌌" },
+        { "id": "minimal", "name": "Minimal", "desc": "Zero motion translation (pure fade)", "icon": "󰅖" },
+        { "id": "off", "name": "Disabled", "desc": "Instantaneous 0ms cut (0 latency)", "icon": "󰊴" }
+    ]
+
+    readonly property var feels: [
+        { "name": "Linear", "c": [0.0, 0.0, 1.0, 1.0] },
+        { "name": "Gentle", "c": [0.45, 0.0, 0.25, 1.0] },
+        { "name": "Smooth", "c": [0.25, 0.1, 0.25, 1.0] },
+        { "name": "Snappy", "c": [0.3, 0.0, 0.1, 1.0] },
+        { "name": "Bouncy", "c": [0.34, 1.5, 0.64, 1.0] }
+    ]
+
+    // ────────────────────────────────────────────────────────────
+    // TOAST FEEDBACK
+    // ────────────────────────────────────────────────────────────
+    property string toastText: ""
+    property bool toastVisible: false
+
+    function showToast(msg) {
+        toastText = msg;
+        toastVisible = true;
+        toastTimer.restart();
     }
 
     Timer {
-        id: stressTimer
-        interval: 380
-        repeat: true
-        running: false
-        property int step: 0
-        onTriggered: {
-            step = (step + 1) % 4;
-            if (step === 0) setPreviewPreset("pill", 220, 48, 24);
-            else if (step === 1) setPreviewPreset("osd", 280, 56, 28);
-            else if (step === 2) setPreviewPreset("player", 380, 130, 24);
-            else setPreviewPreset("notif", 440, 200, 28);
+        id: toastTimer
+        interval: 2200
+        repeat: false
+        onTriggered: root.toastVisible = false
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // CURVE HELPERS
+    // ────────────────────────────────────────────────────────────
+    function getCurve(name) {
+        for (let i = 0; i < curvesList.length; i++) {
+            if (curvesList[i].name === name) return curvesList[i];
+        }
+        return { "name": name, "x0": 0.25, "y0": 0.1, "x1": 0.25, "y1": 1.0 };
+    }
+
+    function curveNames() {
+        let names = [];
+        for (let i = 0; i < curvesList.length; i++) {
+            names.push(curvesList[i].name);
+        }
+        return names;
+    }
+
+    function isFeelActive(c) {
+        const q = getCurve(selectedCurve);
+        return Math.abs(q.x0 - c[0]) < 0.04 && Math.abs(q.y0 - c[1]) < 0.04
+            && Math.abs(q.x1 - c[2]) < 0.04 && Math.abs(q.y1 - c[3]) < 0.04;
+    }
+
+    function upsertCurve(name, x0, y0, x1, y1) {
+        if (!name || name.trim() === "") return;
+        let nextList = [];
+        let found = false;
+        for (let i = 0; i < curvesList.length; i++) {
+            if (curvesList[i].name === name) {
+                nextList.push({ "name": name, "x0": x0, "y0": y0, "x1": x1, "y1": y1 });
+                found = true;
+            } else {
+                nextList.push(curvesList[i]);
+            }
+        }
+        if (!found) {
+            nextList.push({ "name": name, "x0": x0, "y0": y0, "x1": x1, "y1": y1 });
+        }
+        curvesList = nextList;
+
+        // Apply dynamically in background
+        applyCurveProcess.exec([
+            root.nexadBin,
+            "hypr",
+            "animations",
+            "curve",
+            name,
+            x0.toFixed(3),
+            y0.toFixed(3),
+            x1.toFixed(3),
+            y1.toFixed(3)
+        ]);
+    }
+
+    function addCustomCurve() {
+        let idx = 1;
+        let name = "custom" + idx;
+        const existing = curveNames();
+        while (existing.indexOf(name) >= 0) {
+            idx++;
+            name = "custom" + idx;
+        }
+        upsertCurve(name, 0.25, 0.1, 0.25, 1.0);
+        selectedCurve = name;
+        showToast("Created curve: " + name);
+    }
+
+    function resetOrDeleteCurve(name) {
+        if (name.startsWith("custom")) {
+            let nextList = [];
+            for (let i = 0; i < curvesList.length; i++) {
+                if (curvesList[i].name !== name) nextList.push(curvesList[i]);
+            }
+            curvesList = nextList;
+            if (curvesList.length > 0) selectedCurve = curvesList[0].name;
+            showToast("Deleted curve: " + name);
+        } else {
+            // Reset to defaults
+            const defaults = {
+                "nexa_fluid": [0.05, 0.9, 0.1, 1.05],
+                "nexa_snappy": [0.2, 0.9, 0.1, 1.0],
+                "nexa_bouncy": [0.68, -0.6, 0.32, 1.6],
+                "nexa_slidefade": [0.16, 1.0, 0.3, 1.0],
+                "nexa_gentle": [0.25, 1.0, 0.5, 1.0],
+                "nexa_pop": [0.34, 1.56, 0.64, 1.0],
+                "easeOutQuint": [0.23, 1.0, 0.32, 1.0],
+                "quick": [0.15, 0.0, 0.1, 1.0],
+                "snap": [0.05, 0.9, 0.1, 1.05]
+            };
+            if (defaults[name]) {
+                const c = defaults[name];
+                upsertCurve(name, c[0], c[1], c[2], c[3]);
+                showToast("Reset curve: " + name);
+            }
         }
     }
 
+    // ────────────────────────────────────────────────────────────
+    // LEAF HELPERS
+    // ────────────────────────────────────────────────────────────
+    function updateLeaf(leaf, key, val) {
+        let nextList = [];
+        for (let i = 0; i < leavesList.length; i++) {
+            let row = Object.assign({}, leavesList[i]);
+            if (row.leaf === leaf) {
+                row[key] = val;
+                // Live Hyprland update
+                applyLeafProcess.exec([
+                    root.nexadBin,
+                    "hypr",
+                    "animations",
+                    "leaf",
+                    row.leaf,
+                    row.enabled ? "true" : "false",
+                    Number(row.speed).toFixed(1),
+                    row.bezier || "nexa_fluid",
+                    row.style || ""
+                ]);
+            }
+            nextList.push(row);
+        }
+        leavesList = nextList;
+    }
+
+    function styleOptionsForLeaf(leaf) {
+        if (!leaf) return ["default"];
+        if (leaf.startsWith("windows")) {
+            return ["default", "popin 85%", "popin 70%", "slide", "gnomed"];
+        }
+        if (leaf.startsWith("workspaces") || leaf === "specialWorkspace") {
+            return ["default", "slidefade 20%", "slide", "slidevert", "fade", "slidefadevert 25%"];
+        }
+        if (leaf === "layers") {
+            return ["default", "popin 90%", "slide", "fade"];
+        }
+        return ["default", "fade", "slide"];
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // PROCESS IPC
+    // ────────────────────────────────────────────────────────────
+    Process {
+        id: loadStatusProcess
+        command: [root.nexadBin, "hypr", "animations", "status"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (!this.text || this.text.trim() === "") return;
+                try {
+                    const data = JSON.parse(this.text);
+                    if (data) {
+                        if (data.enabled !== undefined) root.masterEnabled = data.enabled;
+                        if (data.motionScale !== undefined) root.motionScale = data.motionScale;
+                        if (data.reduceMotion !== undefined) root.reduceMotion = data.reduceMotion;
+                        if (data.slowMotion !== undefined) root.slowMotion = data.slowMotion;
+                        if (data.hyprAnimationProfile) {
+                            root.activeProfile = data.hyprAnimationProfile;
+                            root.activePreset = data.hyprAnimationProfile;
+                        }
+                        if (Array.isArray(data.curves) && data.curves.length > 0) {
+                            let curMap = {};
+                            for (let i = 0; i < root.curvesList.length; i++) {
+                                curMap[root.curvesList[i].name] = root.curvesList[i];
+                            }
+                            for (let j = 0; j < data.curves.length; j++) {
+                                curMap[data.curves[j].name] = data.curves[j];
+                            }
+                            root.curvesList = Object.values(curMap);
+                        }
+                        if (Array.isArray(data.leaves) && data.leaves.length > 0) {
+                            let leafMap = {};
+                            for (let i = 0; i < root.leavesList.length; i++) {
+                                leafMap[root.leavesList[i].leaf] = root.leavesList[i];
+                            }
+                            for (let j = 0; j < data.leaves.length; j++) {
+                                leafMap[data.leaves[j].leaf] = data.leaves[j];
+                            }
+                            root.leavesList = Object.values(leafMap);
+                        }
+                    }
+                } catch (e) {
+                    console.warn("[MotionSettings] parse status failed:", e);
+                }
+            }
+        }
+    }
+
+    Process { id: applyCurveProcess }
+    Process { id: applyLeafProcess }
+    Process { id: profileProcess }
+    Process {
+        id: slowmoProcess
+        onExited: (code) => {
+            root.showToast(root.slowMotion ? "Slow-Motion (5x) engaged" : "Normal motion restored");
+        }
+    }
+    Process {
+        id: persistProcess
+        command: [root.nexadBin, "hypr", "animations", "persist"]
+        onExited: (code) => {
+            if (code === 0) root.showToast("Animation configuration committed & saved");
+            else root.showToast("Failed to persist animation settings");
+        }
+    }
+
+    function applyProfile(id) {
+        activeProfile = id;
+        activePreset = id;
+        profileProcess.command = [root.nexadBin, "hypr", "animations", "profile", id];
+        profileProcess.running = true;
+        showToast("Applied profile: " + id);
+        loadStatusTimer.restart();
+    }
+
+    Timer {
+        id: loadStatusTimer
+        interval: 350
+        repeat: false
+        onTriggered: {
+            loadStatusProcess.running = true;
+        }
+    }
+
+    function toggleSlowMotion(val) {
+        slowMotion = val;
+        slowmoProcess.command = [root.nexadBin, "hypr", "animations", "slowmo", val ? "true" : "false"];
+        slowmoProcess.running = true;
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // MAIN CONTENT SCROLL
+    // ────────────────────────────────────────────────────────────
     Flickable {
         anchors.fill: parent
         anchors.margins: 18
         contentWidth: width
-        contentHeight: contentCol.implicitHeight + 20
+        contentHeight: contentCol.implicitHeight + 80
         boundsBehavior: Flickable.StopAtBounds
         clip: true
 
@@ -68,964 +344,130 @@ Item {
             spacing: 16
 
             // ────────────────────────────────────────────────────────────
-            // 1. HEADER
-            // ────────────────────────────────────────────────────────────
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 12
-
-                Rectangle {
-                    width: 44
-                    height: 44
-                    radius: root.rad(22)
-                    color: NexaUI.NexaColors.primaryContainer
-                    border.width: NexaUI.NexaTokens.borderThin
-                    border.color: NexaUI.NexaColors.border
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "󰏢"
-                        font.family: NexaUI.NexaTypography.familyIcon
-                        font.pixelSize: 22
-                        color: NexaUI.NexaColors.primary
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-
-                    Text {
-                        text: "Motion & Spring Physics"
-                        font.family: NexaUI.NexaTypography.familyBody
-                        font.pixelSize: 16
-                        font.weight: Font.Bold
-                        color: NexaUI.NexaColors.text
-                    }
-
-                    Text {
-                        text: "Granularly choose between modern harmonic springs and classic Nexa default easing per section"
-                        font.family: NexaUI.NexaTypography.familyBody
-                        font.pixelSize: 12
-                        color: NexaUI.NexaColors.mutedText
-                    }
-                }
-
-                // Global Quick Action Buttons (Mutually Exclusive Engine Select)
-                RowLayout {
-                    spacing: 8
-
-                    // Revert All to Classic Nexa Default
-                    Rectangle {
-                        width: defTxt.implicitWidth + 28
-                        height: 32
-                        radius: root.rad(16)
-                        readonly property bool isSelected: NexaUI.NexaMotion.physicsEngine === "classic"
-                        color: isSelected ? NexaUI.NexaColors.secondaryContainer : (defHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
-                        border.width: NexaUI.NexaTokens.borderThin
-                        border.color: isSelected ? NexaUI.NexaColors.secondary : NexaUI.NexaColors.border
-
-                        RowLayout {
-                            anchors.centerIn: parent
-                            spacing: 6
-                            Text {
-                                text: "󰅖"
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: 13
-                                color: isSelected ? NexaUI.NexaColors.onSecondaryContainer : NexaUI.NexaColors.text
-                            }
-                            Text {
-                                id: defTxt
-                                text: "Classic Easing (All)"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                font.weight: isSelected ? Font.Bold : Font.Normal
-                                color: isSelected ? NexaUI.NexaColors.onSecondaryContainer : NexaUI.NexaColors.text
-                            }
-                        }
-
-                        MouseArea {
-                            id: defHov
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                NexaUI.NexaMotion.savePhysicsEngine("classic", 0.44, 1.0, "classic");
-                            }
-                        }
-                    }
-
-                    // Apply Spring to All
-                    Rectangle {
-                        width: springAllTxt.implicitWidth + 28
-                        height: 32
-                        radius: root.rad(16)
-                        readonly property bool isSelected: NexaUI.NexaMotion.physicsEngine === "fluid"
-                        color: isSelected ? NexaUI.NexaColors.primaryContainer : (spHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
-                        border.width: NexaUI.NexaTokens.borderThin
-                        border.color: isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
-
-                        RowLayout {
-                            anchors.centerIn: parent
-                            spacing: 6
-                            Text {
-                                text: "󰀵"
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: 13
-                                color: isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
-                            }
-                            Text {
-                                id: springAllTxt
-                                text: "Apple Fluid Physics (All)"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                font.weight: isSelected ? Font.Bold : Font.Normal
-                                color: isSelected ? NexaUI.NexaColors.onPrimaryContainer : NexaUI.NexaColors.text
-                            }
-                        }
-
-                        MouseArea {
-                            id: spHov
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                NexaUI.NexaMotion.savePhysicsEngine("fluid", 0.44, 0.86, "fluid");
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ────────────────────────────────────────────────────────────
-            // 2. INTERACTIVE SANDBOX PREVIEW
+            // 1. MASTER MOTION INSTRUMENT HEADER
             // ────────────────────────────────────────────────────────────
             Rectangle {
                 Layout.fillWidth: true
-                height: 230
+                implicitHeight: masterHeadCol.implicitHeight + 28
                 radius: root.rad(14)
                 color: NexaUI.NexaColors.surfaceContainer
                 border.width: NexaUI.NexaTokens.borderThin
                 border.color: NexaUI.NexaColors.border
 
                 ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 10
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 10
-
-                        Text {
-                            text: "Interactive Live Preview"
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: 13
-                            font.bold: true
-                            color: NexaUI.NexaColors.text
-                        }
-
-                        // Real-Time Zero-Strain Activity Monitor Badge
-                        Rectangle {
-                            Layout.preferredHeight: 22
-                            Layout.preferredWidth: statusText.contentWidth + 16
-                            radius: 11
-                            color: root.isPhysicsActive ? Qt.rgba(0.9, 0.7, 0.1, 0.20) : Qt.rgba(0.1, 0.8, 0.3, 0.18)
-                            border.width: 1
-                            border.color: root.isPhysicsActive ? "#eab308" : "#22c55e"
-
-                            Text {
-                                id: statusText
-                                anchors.centerIn: parent
-                                text: root.isPhysicsActive ? "⚡ SPRING MOVING (Vsync)" : "● PHYSICS SLEEPING (0.0% CPU)"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 10
-                                font.weight: Font.Bold
-                                color: root.isPhysicsActive ? "#fef08a" : "#86efac"
-                            }
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        // Modern Unified Segmented Capsule Bar
-                        Rectangle {
-                            implicitWidth: segRow.implicitWidth + 8
-                            implicitHeight: 32
-                            radius: root.rad(16)
-                            color: NexaUI.NexaColors.surfaceContainerHigh
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: NexaUI.NexaColors.border
-
-                            Row {
-                                id: segRow
-                                anchors.centerIn: parent
-                                spacing: 3
-
-                                Repeater {
-                                    model: [
-                                        { id: "pill", label: "Pill", w: 220, h: 48, r: 24 },
-                                        { id: "osd", label: "OSD", w: 280, h: 56, r: 28 },
-                                        { id: "player", label: "Player", w: 380, h: 120, r: 24 },
-                                        { id: "notif", label: "Card", w: 440, h: 160, r: 28 }
-                                    ]
-
-                                    Rectangle {
-                                        width: pLbl.implicitWidth + 22
-                                        height: 26
-                                        radius: root.rad(13)
-                                        readonly property bool isSelected: root.activePreset === modelData.id && !stressTimer.running
-                                        color: isSelected ? NexaUI.NexaColors.primary : (pHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent")
-
-                                        Text {
-                                            id: pLbl
-                                            anchors.centerIn: parent
-                                            text: modelData.label
-                                            font.family: NexaUI.NexaTypography.familyBody
-                                            font.pixelSize: 11
-                                            font.weight: isSelected ? Font.Bold : Font.Normal
-                                            color: isSelected ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.text
-                                        }
-
-                                        MouseArea {
-                                            id: pHov
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                stressTimer.running = false;
-                                                root.setPreviewPreset(modelData.id, modelData.w, modelData.h, modelData.r);
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Subtle separator
-                                Rectangle {
-                                    width: 1
-                                    height: 16
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    color: NexaUI.NexaColors.border
-                                }
-
-                                // Auto Cycle / Stress Test Button
-                                Rectangle {
-                                    width: stressLbl.implicitWidth + 22
-                                    height: 26
-                                    radius: root.rad(13)
-                                    color: stressTimer.running ? NexaUI.NexaColors.primary : (stressHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent")
-
-                                    RowLayout {
-                                        id: stressLbl
-                                        anchors.centerIn: parent
-                                        spacing: 5
-                                        Text {
-                                            text: stressTimer.running ? "󰅖" : "󱐋"
-                                            font.family: NexaUI.NexaTypography.familyIcon
-                                            font.pixelSize: 12
-                                            color: stressTimer.running ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.text
-                                        }
-                                        Text {
-                                            text: stressTimer.running ? "Stop Test" : "Auto Cycle"
-                                            font.family: NexaUI.NexaTypography.familyBody
-                                            font.pixelSize: 11
-                                            font.weight: stressTimer.running ? Font.Bold : Font.Normal
-                                            color: stressTimer.running ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.text
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: stressHov
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: stressTimer.running = !stressTimer.running
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Morphing Stage (Deep glass stage canvas)
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        radius: root.rad(10)
-                        color: NexaUI.NexaOptics.glassMode ? Qt.rgba(0, 0, 0, 0.45) : Qt.rgba(0, 0, 0, 0.32)
-                        border.width: 1
-                        border.color: NexaUI.NexaColors.border
-                        clip: true
-
-                        // Tight Contact Shadow
-                        Rectangle {
-                            anchors.fill: previewBox
-                            anchors.topMargin: 2
-                            anchors.bottomMargin: -2
-                            radius: previewBox.radius
-                            color: Qt.rgba(0, 0, 0, 0.45 * NexaUI.NexaOptics.shadowBlurFactor)
-                            visible: NexaUI.NexaOptics.contactShadow
-                            antialiasing: previewBox.radius > 0
-                        }
-
-                        Rectangle {
-                            id: previewBox
-                            anchors.centerIn: parent
-                            width: root.targetW * (1 + 0.05 * root.squashVal)
-                            height: Math.min(root.targetH, parent.height - 20) * (1 - 0.07 * root.squashVal)
-                            radius: root.targetR
-                            color: NexaUI.NexaColors.primaryContainer
-                            border.width: 1.5
-                            border.color: NexaUI.NexaColors.primary
-
-                            Behavior on width {
-                                id: wAnim
-                                SpringAnimation {
-                                    spring: NexaUI.NexaMotion.islandSpringStiffness
-                                    damping: NexaUI.NexaMotion.islandSpringDamping
-                                    epsilon: 0.25
-                                    mass: NexaUI.NexaMotion.islandSpringMass
-                                }
-                            }
-                            Behavior on height {
-                                id: hAnim
-                                SpringAnimation {
-                                    spring: NexaUI.NexaMotion.islandSpringStiffness
-                                    damping: NexaUI.NexaMotion.islandSpringDamping
-                                    epsilon: 0.25
-                                    mass: NexaUI.NexaMotion.islandSpringMass
-                                }
-                            }
-                            Behavior on radius {
-                                id: rAnim
-                                SpringAnimation {
-                                    spring: NexaUI.NexaMotion.islandSpringStiffness
-                                    damping: NexaUI.NexaMotion.islandSpringDamping
-                                    epsilon: 0.25
-                                    mass: NexaUI.NexaMotion.islandSpringMass
-                                }
-                            }
-
-                            // Apple Tactile 4-stop OLED Depth Micro-Gradient
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: parent.radius
-                                antialiasing: parent.radius > 0
-                                visible: NexaUI.NexaOptics.surface3DGradient && NexaUI.NexaOptics.gradientIntensity > 0.01
-                                opacity: NexaUI.NexaOptics.gradientIntensity
-                                gradient: Gradient {
-                                    GradientStop { position: 0.00; color: Qt.rgba(1, 1, 1, 0.070) }
-                                    GradientStop { position: 0.40; color: Qt.rgba(1, 1, 1, 0.016) }
-                                    GradientStop { position: 0.72; color: Qt.rgba(0, 0, 0, 0.000) }
-                                    GradientStop { position: 1.00; color: Qt.rgba(0, 0, 0, 0.160) }
-                                }
-                            }
-
-                            // Apple 1px Top Chamfer Specular Highlight
-                            Rectangle {
-                                anchors.top: parent.top
-                                anchors.topMargin: 1
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: parent.radius > 0 ? Math.max(0, parent.width - parent.radius * 1.5) : parent.width
-                                height: 1
-                                visible: NexaUI.NexaOptics.specularHighlight && NexaUI.NexaOptics.specularIntensity > 0.01
-                                opacity: Math.min(1.0, NexaUI.NexaOptics.specularIntensity / 0.28)
-                                gradient: Gradient {
-                                    orientation: Gradient.Horizontal
-                                    GradientStop { position: 0.0; color: "transparent" }
-                                    GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.40) }
-                                    GradientStop { position: 1.0; color: "transparent" }
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onPressed: root.squashVal = 1.0
-                                onReleased: root.squashVal = 0.0
-                                onCanceled: root.squashVal = 0.0
-                            }
-
-                            RowLayout {
-                                anchors.centerIn: parent
-                                spacing: 8
-
-                                Rectangle {
-                                    width: 8
-                                    height: 8
-                                    radius: 4
-                                    color: NexaUI.NexaColors.primary
-                                }
-
-                                Text {
-                                    text: root.activePreset.toUpperCase()
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                    color: NexaUI.NexaColors.onPrimaryContainer
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ────────────────────────────────────────────────────────────
-            // 3. PHYSICAL PRESETS
-            // ────────────────────────────────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: presetCol.implicitHeight + 24
-                radius: root.rad(14)
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
-
-                ColumnLayout {
-                    id: presetCol
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 10
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text {
-                            text: "Physical Presets"
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: 13
-                            font.bold: true
-                            color: NexaUI.NexaColors.text
-                        }
-                        Item { Layout.fillWidth: true }
-                        Text {
-                            text: "Curated harmonic parameters"
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: 11
-                            color: NexaUI.NexaColors.mutedText
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 10
-
-                        Repeater {
-                            model: [
-                                { id: "classic", name: "Classic Linear", sub: "220ms · 0 Bounce", engine: "classic", resp: 0.44, damp: 1.0, icon: "󰅖" },
-                                { id: "fluid", name: "Apple Fluid", sub: "Resp: 0.44s · Damp: 0.86", engine: "fluid", resp: 0.44, damp: 0.86, icon: "󰀵" },
-                                { id: "snappy", name: "Crisp Snappy", sub: "Resp: 0.30s · Damp: 0.90", engine: "fluid", resp: 0.30, damp: 0.90, icon: "󰅒" },
-                                { id: "gentle", name: "Smooth Gentle", sub: "Resp: 0.60s · Damp: 0.95", engine: "fluid", resp: 0.60, damp: 0.95, icon: "󰖲" },
-                                { id: "bouncy", name: "Bouncy & Elastic", sub: "Resp: 0.42s · Damp: 0.65", engine: "fluid", resp: 0.42, damp: 0.65, icon: "󰑮" }
-                            ]
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                height: 68
-                                radius: root.rad(10)
-                                readonly property bool isSelected: (NexaUI.NexaMotion.physicsEngine === "classic" && modelData.id === "classic")
-                                    || (NexaUI.NexaMotion.physicsEngine === "fluid" && NexaUI.NexaMotion.preset === modelData.id)
-                                color: isSelected ? NexaUI.NexaColors.primaryContainer : (cHover.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
-                                border.width: isSelected ? 1.5 : NexaUI.NexaTokens.borderThin
-                                border.color: isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
-
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 10
-                                    spacing: 4
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 8
-
-                                        Text {
-                                            text: modelData.icon
-                                            font.family: NexaUI.NexaTypography.familyIcon
-                                            font.pixelSize: 18
-                                            color: isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
-                                        }
-
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: modelData.name
-                                            font.family: NexaUI.NexaTypography.familyBody
-                                            font.pixelSize: 12
-                                            font.bold: true
-                                            elide: Text.ElideRight
-                                            color: isSelected ? NexaUI.NexaColors.onPrimaryContainer : NexaUI.NexaColors.text
-                                        }
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: modelData.sub
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 11
-                                        font.features: NexaUI.NexaTypography.fontFeaturesTnum
-                                        elide: Text.ElideRight
-                                        color: isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: cHover
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        NexaUI.NexaMotion.savePhysicsEngine(modelData.engine, modelData.resp, modelData.damp, modelData.id);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ────────────────────────────────────────────────────────────
-            // 4. MOTION ROUTING & FINE-TUNE PARAMETERS (Side-by-Side Symmetrical)
-            // ────────────────────────────────────────────────────────────
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 14
-
-                // 4A. Section Motion Routing (Left Column ~56% width)
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 550
-                    Layout.fillHeight: true
-                    implicitHeight: secCol.implicitHeight + 28
-                    radius: root.rad(14)
-                    color: NexaUI.NexaColors.surfaceContainer
-                    border.width: NexaUI.NexaTokens.borderThin
-                    border.color: NexaUI.NexaColors.border
-
-                    ColumnLayout {
-                        id: secCol
-                        anchors.fill: parent
-                        anchors.margins: 14
-                        spacing: 9
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Text {
-                                text: "Section Motion Routing"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
-                            Item { Layout.fillWidth: true }
-                            Text {
-                                text: "Toggle per module"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
-                            }
-                        }
-
-                        Repeater {
-                            model: [
-                                { id: "island", name: "Dynamic Island", desc: "Fluid expansion & radius morphing", icon: "󰈺" },
-                                { id: "popups", name: "System Popups", desc: "Battery, WiFi, Bluetooth entrance scale", icon: "󰂯" },
-                                { id: "clipboard", name: "Clipboard Manager", desc: "Modal scale pop-in & item transitions", icon: "󰅌" },
-                                { id: "settings", name: "Settings Window & Modals", desc: "Dialog zoom & tab indicator slides", icon: "󰒓" },
-                                { id: "wallpaper", name: "Wallpaper Picker", desc: "Grid thumbnail & preview capsule", icon: "󰸉" },
-                                { id: "workspace", name: "Workspace Switcher", desc: "Active indicator pill & overview zoom", icon: "󰍹" },
-                                { id: "sliders", name: "Sliders & Toggle Switches", desc: "Smooth track fill & tactile flick", icon: "󱐋" }
-                            ]
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 10
-
-                                Rectangle {
-                                    width: 30
-                                    height: 30
-                                    radius: root.rad(7)
-                                    color: NexaUI.NexaMotion.useSpring(modelData.id) ? NexaUI.NexaColors.primaryContainer : NexaUI.NexaColors.surfaceContainerHigh
-                                    border.width: 1
-                                    border.color: NexaUI.NexaColors.border
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: modelData.icon
-                                        font.family: NexaUI.NexaTypography.familyIcon
-                                        font.pixelSize: 15
-                                        color: NexaUI.NexaMotion.useSpring(modelData.id) ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    spacing: 1
-                                    Text {
-                                        text: modelData.name
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 12
-                                        font.bold: true
-                                        color: NexaUI.NexaColors.text
-                                    }
-                                    Text {
-                                        text: modelData.desc
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 10
-                                        color: NexaUI.NexaColors.mutedText
-                                    }
-                                }
-
-                                Item { Layout.fillWidth: true }
-
-                                NexaUI.NexaToggle {
-                                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                                    checked: NexaUI.NexaMotion.useSpring(modelData.id)
-                                    onToggled: (val) => {
-                                        let s = Object.assign({}, NexaUI.NexaMotion.sections);
-                                        s[modelData.id] = val;
-                                        NexaUI.NexaMotion.saveMotionConfig(NexaUI.NexaMotion.springStiffness, NexaUI.NexaMotion.springDamping, NexaUI.NexaMotion.springMass, NexaUI.NexaMotion.preset, NexaUI.NexaMotion.enabled, s);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 4B. Fine-Tune Physics Parameters (Right Column ~44% width - Response & Damping Sliders)
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 420
-                    Layout.fillHeight: true
-                    implicitHeight: slidersCol.implicitHeight + 28
-                    radius: root.rad(14)
-                    color: NexaUI.NexaColors.surfaceContainer
-                    border.width: NexaUI.NexaTokens.borderThin
-                    border.color: NexaUI.NexaColors.border
-
-                    ColumnLayout {
-                        id: slidersCol
-                        anchors.fill: parent
-                        anchors.margins: 14
-                        spacing: 12
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-
-                            ColumnLayout {
-                                spacing: 1
-                                Text {
-                                    text: "Fine-Tune Physics Parameters"
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 13
-                                    font.bold: true
-                                    color: NexaUI.NexaColors.text
-                                }
-                                Text {
-                                    text: NexaUI.NexaMotion.physicsEngine === "fluid" ? "󰀦 Apple Fluid Physics Active" : "󰅖 Disabled · Nexa Classic Active"
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 10
-                                    color: NexaUI.NexaMotion.physicsEngine === "fluid" ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                                }
-                            }
-
-                            Item { Layout.fillWidth: true }
-
-                            NexaUI.NexaToggle {
-                                checked: NexaUI.NexaMotion.physicsEngine === "fluid"
-                                onToggled: (val) => {
-                                    if (val) {
-                                        NexaUI.NexaMotion.savePhysicsEngine("fluid", NexaUI.NexaMotion.physicsResponse || 0.30, NexaUI.NexaMotion.physicsDamping || 0.81, "snappy");
-                                    } else {
-                                        NexaUI.NexaMotion.savePhysicsEngine("classic", 0.44, 1.0, "classic");
-                                    }
-                                }
-                            }
-                        }
-
-                        // 1. Response (Stiffness)
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
-                            opacity: NexaUI.NexaMotion.physicsEngine === "fluid" ? 1.0 : 0.5
-                            enabled: NexaUI.NexaMotion.physicsEngine === "fluid"
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Text {
-                                    text: "Response (Stiffness)"
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 12
-                                    font.weight: NexaUI.NexaTypography.weightSemiBold
-                                    color: NexaUI.NexaColors.text
-                                }
-                                Item { Layout.fillWidth: true }
-                                Text {
-                                    text: NexaUI.NexaMotion.physicsResponse.toFixed(2) + "s"
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 12
-                                    font.weight: NexaUI.NexaTypography.weightSemiBold
-                                    font.features: NexaUI.NexaTypography.fontFeaturesTnum
-                                    color: NexaUI.NexaColors.primary
-                                }
-                            }
-
-                            NexaUI.NexaSlider {
-                                Layout.fillWidth: true
-                                sliderHeight: 28
-                                from: 0.20
-                                to: 0.80
-                                stepSize: 0.01
-                                value: NexaUI.NexaMotion.physicsResponse
-                                icon: "󱐋"
-                                iconPosition: "left"
-                                onMoved: (val) => {
-                                    NexaUI.NexaMotion.savePhysicsEngine("fluid", val, NexaUI.NexaMotion.physicsDamping, NexaUI.NexaMotion.preset);
-                                }
-                            }
-                        }
-
-                        // 2. Damping (Friction)
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
-                            opacity: NexaUI.NexaMotion.physicsEngine === "fluid" ? 1.0 : 0.5
-                            enabled: NexaUI.NexaMotion.physicsEngine === "fluid"
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Text {
-                                    text: "Damping (Friction)"
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 12
-                                    font.weight: NexaUI.NexaTypography.weightSemiBold
-                                    color: NexaUI.NexaColors.text
-                                }
-                                Item { Layout.fillWidth: true }
-                                Text {
-                                    text: NexaUI.NexaMotion.physicsDamping.toFixed(2)
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 12
-                                    font.weight: NexaUI.NexaTypography.weightSemiBold
-                                    font.features: NexaUI.NexaTypography.fontFeaturesTnum
-                                    color: NexaUI.NexaColors.primary
-                                }
-                            }
-
-                            NexaUI.NexaSlider {
-                                Layout.fillWidth: true
-                                sliderHeight: 28
-                                from: 0.50
-                                to: 1.10
-                                stepSize: 0.01
-                                value: NexaUI.NexaMotion.physicsDamping
-                                icon: "󰑮"
-                                iconPosition: "left"
-                                onMoved: (val) => {
-                                    NexaUI.NexaMotion.savePhysicsEngine("fluid", NexaUI.NexaMotion.physicsResponse, val, NexaUI.NexaMotion.preset);
-                                }
-                            }
-                        }
-
-                        // 3. Global Animation Speed Factor
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Text {
-                                    text: "Animation Speed (Pace)"
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 12
-                                    font.weight: NexaUI.NexaTypography.weightSemiBold
-                                    color: NexaUI.NexaColors.text
-                                }
-                                Item { Layout.fillWidth: true }
-                                Text {
-                                    text: NexaUI.NexaMotion.animationSpeed.toFixed(1) + "x"
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 12
-                                    font.weight: NexaUI.NexaTypography.weightSemiBold
-                                    font.features: NexaUI.NexaTypography.fontFeaturesTnum
-                                    color: NexaUI.NexaColors.primary
-                                }
-                            }
-
-                            NexaUI.NexaSlider {
-                                Layout.fillWidth: true
-                                sliderHeight: 28
-                                from: 0.50
-                                to: 2.50
-                                stepSize: 0.10
-                                value: NexaUI.NexaMotion.animationSpeed
-                                icon: "󰓅"
-                                iconPosition: "left"
-                                onMoved: (val) => {
-                                    NexaUI.NexaMotion.setAnimationSpeed(val);
-                                }
-                            }
-                        }
-
-                        Item { Layout.fillHeight: true }
-
-                        // Interactive Engine Switcher button at the bottom of the card
-                        Rectangle {
-                            id: enginePill
-                            Layout.fillWidth: true
-                            height: 38
-                            radius: root.rad(8)
-                            color: engineHover.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
-                            border.width: 1
-                            border.color: NexaUI.NexaMotion.physicsEngine === "fluid" ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
-
-                            RowLayout {
-                                anchors.centerIn: parent
-                                spacing: 8
-                                Text {
-                                    text: NexaUI.NexaMotion.physicsEngine === "fluid" ? "󰀵" : "󰅖"
-                                    font.family: NexaUI.NexaTypography.familyIcon
-                                    font.pixelSize: 15
-                                    color: NexaUI.NexaMotion.physicsEngine === "fluid" ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                                }
-                                Text {
-                                    text: NexaUI.NexaMotion.physicsEngine === "fluid"
-                                        ? ("Active Engine: APPLE FLUID (" + NexaUI.NexaMotion.preset.toUpperCase() + ") · Click to Disable")
-                                        : "Active Engine: NEXA CLASSIC EASING · Click to Enable Fluid"
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 11
-                                    font.weight: Font.DemiBold
-                                    color: NexaUI.NexaMotion.physicsEngine === "fluid" ? NexaUI.NexaColors.onSurface : NexaUI.NexaColors.mutedText
-                                }
-                            }
-
-                            MouseArea {
-                                id: engineHover
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (NexaUI.NexaMotion.physicsEngine === "fluid") {
-                                        NexaUI.NexaMotion.savePhysicsEngine("classic", 0.44, 1.0, "classic");
-                                    } else {
-                                        NexaUI.NexaMotion.savePhysicsEngine("fluid", NexaUI.NexaMotion.physicsResponse || 0.30, NexaUI.NexaMotion.physicsDamping || 0.81, "snappy");
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ────────────────────────────────────────────────────────────
-            // 5. 3D OPTICAL LIGHTING & PHYSICAL SHADOW CONTROLS
-            // ────────────────────────────────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: opticsCol.implicitHeight + 28
-                radius: root.rad(14)
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
-
-                ColumnLayout {
-                    id: opticsCol
+                    id: masterHeadCol
                     anchors.fill: parent
                     anchors.margins: 14
                     spacing: 14
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 12
 
-                        ColumnLayout {
-                            spacing: 1
+                        Rectangle {
+                            width: 44
+                            height: 44
+                            radius: root.rad(22)
+                            color: NexaUI.NexaColors.primaryContainer
+                            border.width: NexaUI.NexaTokens.borderThin
+                            border.color: NexaUI.NexaColors.border
+
                             Text {
-                                text: "3D Optical Lighting & Physical Shadows"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
-                            Text {
-                                readonly property bool is3D: NexaUI.NexaOptics.specularHighlight || NexaUI.NexaOptics.surface3DGradient || NexaUI.NexaOptics.contactShadow
-                                text: is3D ? "󱐋 Tactile 3D Glass Active (Convex Depth & GPU Shadows)" : "󰅖 3D Effects Disabled (Flat 2D UI)"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 10
-                                color: is3D ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                anchors.centerIn: parent
+                                text: "󰏢"
+                                font.family: NexaUI.NexaTypography.familyIcon
+                                font.pixelSize: 22
+                                color: NexaUI.NexaColors.primary
                             }
                         }
 
-                        Item { Layout.fillWidth: true }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
 
-                        NexaUI.NexaToggle {
-                            readonly property bool is3D: NexaUI.NexaOptics.specularHighlight || NexaUI.NexaOptics.surface3DGradient || NexaUI.NexaOptics.contactShadow
-                            checked: is3D
-                            onToggled: (val) => {
-                                if (val) {
-                                    NexaUI.NexaOptics.saveOpticsConfig(true, 0.28, true, 1.0, true, 0.75);
-                                } else {
-                                    NexaUI.NexaOptics.saveOpticsConfig(false, 0.0, false, 0.0, false, 0.0);
+                            Text {
+                                text: "Desktop Motion & Easing"
+                                font.family: NexaUI.NexaTypography.familyDisplay
+                                font.pixelSize: 16
+                                font.bold: true
+                                color: NexaUI.NexaColors.text
+                            }
+
+                            Text {
+                                text: "Compositor dynamics, interactive 2D cubic bezier curves & per-leaf Hyprland transitions"
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: 12
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+
+                        // Master Switch
+                        RowLayout {
+                            spacing: 8
+
+                            Text {
+                                text: root.masterEnabled ? "ANIMATIONS ON" : "ANIMATIONS OFF"
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
+                                color: root.masterEnabled ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                            }
+
+                            NexaUI.NexaToggle {
+                                checked: root.masterEnabled
+                                onToggled: (val) => {
+                                    root.masterEnabled = val;
+                                    if (val) {
+                                        root.applyProfile(root.activeProfile || "fluid");
+                                    } else {
+                                        root.applyProfile("off");
+                                    }
                                 }
                             }
                         }
                     }
 
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 1
+                        color: NexaUI.NexaColors.border
+                        opacity: 0.6
+                    }
+
+                    // Global Tweaks: Speed Scale, Reduce Motion, Slow-Mo (5x)
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 14
-                        opacity: (NexaUI.NexaOptics.specularHighlight || NexaUI.NexaOptics.surface3DGradient || NexaUI.NexaOptics.contactShadow) ? 1.0 : 0.45
-                        enabled: (NexaUI.NexaOptics.specularHighlight || NexaUI.NexaOptics.surface3DGradient || NexaUI.NexaOptics.contactShadow)
+                        spacing: 12
 
-                        // 1. Top Specular Light Highlight
+                        // Speed Scale Card
                         Rectangle {
                             Layout.fillWidth: true
-                            implicitHeight: specCol.implicitHeight + 20
+                            implicitHeight: 52
                             radius: root.rad(10)
                             color: NexaUI.NexaColors.surfaceContainerHigh
-                            border.width: 1
+                            border.width: NexaUI.NexaTokens.borderThin
                             border.color: NexaUI.NexaColors.border
 
                             ColumnLayout {
-                                id: specCol
                                 anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 8
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    ColumnLayout {
-                                        spacing: 1
-                                        Text {
-                                            text: "Top Specular Highlight"
-                                            font.family: NexaUI.NexaTypography.familyBody
-                                            font.pixelSize: 12
-                                            font.bold: true
-                                            color: NexaUI.NexaColors.text
-                                        }
-                                        Text {
-                                            text: "1px overhead light reflection"
-                                            font.family: NexaUI.NexaTypography.familyBody
-                                            font.pixelSize: 10
-                                            color: NexaUI.NexaColors.mutedText
-                                        }
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    NexaUI.NexaToggle {
-                                        checked: NexaUI.NexaOptics.specularHighlight
-                                        onToggled: (val) => {
-                                            NexaUI.NexaOptics.saveOpticsConfig(val, NexaUI.NexaOptics.specularIntensity, NexaUI.NexaOptics.surface3DGradient, NexaUI.NexaOptics.gradientIntensity, NexaUI.NexaOptics.contactShadow, NexaUI.NexaOptics.shadowBlurFactor);
-                                        }
-                                    }
-                                }
+                                anchors.margins: 8
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 2
 
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Text {
-                                        text: "Intensity"
+                                        text: "Shell Speed Scale"
                                         font.family: NexaUI.NexaTypography.familyBody
                                         font.pixelSize: 11
-                                        color: NexaUI.NexaColors.mutedText
+                                        font.bold: true
+                                        color: NexaUI.NexaColors.text
                                     }
                                     Item { Layout.fillWidth: true }
                                     Text {
-                                        text: Math.round(NexaUI.NexaOptics.specularIntensity * 100) + "%"
-                                        font.family: NexaUI.NexaTypography.familyBody
+                                        text: Math.round(root.motionScale * 100) + "%"
+                                        font.family: NexaUI.NexaTypography.familyMono
                                         font.pixelSize: 11
                                         font.bold: true
                                         color: NexaUI.NexaColors.primary
@@ -1034,166 +476,107 @@ Item {
 
                                 NexaUI.NexaSlider {
                                     Layout.fillWidth: true
-                                    sliderHeight: 24
-                                    from: 0.05
-                                    to: 0.60
-                                    stepSize: 0.01
-                                    value: NexaUI.NexaOptics.specularIntensity
-                                    enabled: NexaUI.NexaOptics.specularHighlight
+                                    sliderHeight: 18
+                                    from: 0.25
+                                    to: 2.50
+                                    stepSize: 0.05
+                                    value: root.motionScale
                                     onMoved: (val) => {
-                                        NexaUI.NexaOptics.saveOpticsConfig(NexaUI.NexaOptics.specularHighlight, val, NexaUI.NexaOptics.surface3DGradient, NexaUI.NexaOptics.gradientIntensity, NexaUI.NexaOptics.contactShadow, NexaUI.NexaOptics.shadowBlurFactor);
+                                        root.motionScale = Math.round(val * 20) / 20;
+                                        NexaUI.NexaMotion.setAnimationSpeed(root.motionScale);
                                     }
                                 }
                             }
                         }
 
-                        // 2. 3D Surface Depth Gradient
+                        // Reduce Motion Card
                         Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: gradCol.implicitHeight + 20
+                            implicitWidth: redMotionCol.implicitWidth + 24
+                            implicitHeight: 52
                             radius: root.rad(10)
-                            color: NexaUI.NexaColors.surfaceContainerHigh
-                            border.width: 1
-                            border.color: NexaUI.NexaColors.border
+                            color: root.reduceMotion ? NexaUI.NexaColors.secondaryContainer : NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: NexaUI.NexaTokens.borderThin
+                            border.color: root.reduceMotion ? NexaUI.NexaColors.secondary : NexaUI.NexaColors.border
 
-                            ColumnLayout {
-                                id: gradCol
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 8
+                            RowLayout {
+                                id: redMotionCol
+                                anchors.centerIn: parent
+                                spacing: 10
 
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    ColumnLayout {
-                                        spacing: 1
-                                        Text {
-                                            text: "3D Surface Depth Gradient"
-                                            font.family: NexaUI.NexaTypography.familyBody
-                                            font.pixelSize: 12
-                                            font.bold: true
-                                            color: NexaUI.NexaColors.text
-                                        }
-                                        Text {
-                                            text: "Convex tactile depth vs flat color"
-                                            font.family: NexaUI.NexaTypography.familyBody
-                                            font.pixelSize: 10
-                                            color: NexaUI.NexaColors.mutedText
-                                        }
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    NexaUI.NexaToggle {
-                                        checked: NexaUI.NexaOptics.surface3DGradient
-                                        onToggled: (val) => {
-                                            NexaUI.NexaOptics.saveOpticsConfig(NexaUI.NexaOptics.specularHighlight, NexaUI.NexaOptics.specularIntensity, val, NexaUI.NexaOptics.gradientIntensity, NexaUI.NexaOptics.contactShadow, NexaUI.NexaOptics.shadowBlurFactor);
-                                        }
-                                    }
-                                }
-
-                                RowLayout {
-                                    Layout.fillWidth: true
+                                ColumnLayout {
+                                    spacing: 1
                                     Text {
-                                        text: "Depth Amount"
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 11
-                                        color: NexaUI.NexaColors.mutedText
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    Text {
-                                        text: Math.round(NexaUI.NexaOptics.gradientIntensity * 100) + "%"
+                                        text: "Reduce Motion"
                                         font.family: NexaUI.NexaTypography.familyBody
                                         font.pixelSize: 11
                                         font.bold: true
-                                        color: NexaUI.NexaColors.primary
+                                        color: NexaUI.NexaColors.text
+                                    }
+                                    Text {
+                                        text: "Snap directly without easing"
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: 9
+                                        color: NexaUI.NexaColors.mutedText
                                     }
                                 }
 
-                                NexaUI.NexaSlider {
-                                    Layout.fillWidth: true
-                                    sliderHeight: 24
-                                    from: 0.10
-                                    to: 1.00
-                                    stepSize: 0.05
-                                    value: NexaUI.NexaOptics.gradientIntensity
-                                    enabled: NexaUI.NexaOptics.surface3DGradient
-                                    onMoved: (val) => {
-                                        NexaUI.NexaOptics.saveOpticsConfig(NexaUI.NexaOptics.specularHighlight, NexaUI.NexaOptics.specularIntensity, NexaUI.NexaOptics.surface3DGradient, val, NexaUI.NexaOptics.contactShadow, NexaUI.NexaOptics.shadowBlurFactor);
+                                NexaUI.NexaToggle {
+                                    checked: root.reduceMotion
+                                    onToggled: (val) => {
+                                        root.reduceMotion = val;
+                                        if (val) root.applyProfile("minimal");
+                                        else root.applyProfile(root.activeProfile || "fluid");
                                     }
                                 }
                             }
                         }
 
-                        // 3. Bottom Contact & Ambient Drop Shadow
+                        // 5x Slow-Motion Audit Mode Card
                         Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: shadCol.implicitHeight + 20
+                            id: slowmoBtn
+                            implicitWidth: slowmoRow.implicitWidth + 24
+                            implicitHeight: 52
                             radius: root.rad(10)
-                            color: NexaUI.NexaColors.surfaceContainerHigh
-                            border.width: 1
-                            border.color: NexaUI.NexaColors.border
+                            color: root.slowMotion ? NexaUI.NexaColors.primaryContainer : (slowmoHover.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
+                            border.width: root.slowMotion ? 1.5 : NexaUI.NexaTokens.borderThin
+                            border.color: root.slowMotion ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
 
-                            ColumnLayout {
-                                id: shadCol
-                                anchors.fill: parent
-                                anchors.margins: 12
+                            RowLayout {
+                                id: slowmoRow
+                                anchors.centerIn: parent
                                 spacing: 8
 
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    ColumnLayout {
-                                        spacing: 1
-                                        Text {
-                                            text: "Bottom Contact & Drop Shadow"
-                                            font.family: NexaUI.NexaTypography.familyBody
-                                            font.pixelSize: 12
-                                            font.bold: true
-                                            color: NexaUI.NexaColors.text
-                                        }
-                                        Text {
-                                            text: "Physical grounding floating in 3D"
-                                            font.family: NexaUI.NexaTypography.familyBody
-                                            font.pixelSize: 10
-                                            color: NexaUI.NexaColors.mutedText
-                                        }
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    NexaUI.NexaToggle {
-                                        checked: NexaUI.NexaOptics.contactShadow
-                                        onToggled: (val) => {
-                                            NexaUI.NexaOptics.saveOpticsConfig(NexaUI.NexaOptics.specularHighlight, NexaUI.NexaOptics.specularIntensity, NexaUI.NexaOptics.surface3DGradient, NexaUI.NexaOptics.gradientIntensity, val, NexaUI.NexaOptics.shadowBlurFactor);
-                                        }
-                                    }
+                                Text {
+                                    text: "󰔚"
+                                    font.family: NexaUI.NexaTypography.familyIcon
+                                    font.pixelSize: 15
+                                    color: root.slowMotion ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
                                 }
 
-                                RowLayout {
-                                    Layout.fillWidth: true
+                                ColumnLayout {
+                                    spacing: 1
                                     Text {
-                                        text: "Shadow Blur"
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 11
-                                        color: NexaUI.NexaColors.mutedText
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    Text {
-                                        text: Math.round(NexaUI.NexaOptics.shadowBlurFactor * 100) + "%"
+                                        text: "Slow-Mo (5x)"
                                         font.family: NexaUI.NexaTypography.familyBody
                                         font.pixelSize: 11
                                         font.bold: true
-                                        color: NexaUI.NexaColors.primary
+                                        color: root.slowMotion ? NexaUI.NexaColors.onPrimaryContainer : NexaUI.NexaColors.text
+                                    }
+                                    Text {
+                                        text: root.slowMotion ? "Active · Inspecting Easing" : "Click to audit curves visually"
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: 9
+                                        color: root.slowMotion ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
                                     }
                                 }
+                            }
 
-                                NexaUI.NexaSlider {
-                                    Layout.fillWidth: true
-                                    sliderHeight: 24
-                                    from: 0.10
-                                    to: 1.00
-                                    stepSize: 0.05
-                                    value: NexaUI.NexaOptics.shadowBlurFactor
-                                    enabled: NexaUI.NexaOptics.contactShadow
-                                    onMoved: (val) => {
-                                        NexaUI.NexaOptics.saveOpticsConfig(NexaUI.NexaOptics.specularHighlight, NexaUI.NexaOptics.specularIntensity, NexaUI.NexaOptics.surface3DGradient, NexaUI.NexaOptics.gradientIntensity, NexaUI.NexaOptics.contactShadow, val);
-                                    }
-                                }
+                            MouseArea {
+                                id: slowmoHover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.toggleSlowMotion(!root.slowMotion)
                             }
                         }
                     }
@@ -1201,18 +584,18 @@ Item {
             }
 
             // ────────────────────────────────────────────────────────────
-            // 5. HYPRLAND COMPOSITOR TRANSITIONS & ANIMATION PROFILES
+            // 2. COMPOSITOR PERSONALITY PRESETS
             // ────────────────────────────────────────────────────────────
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: hyprAnimCol.implicitHeight + 24
+                implicitHeight: profilesCol.implicitHeight + 28
                 radius: root.rad(14)
                 color: NexaUI.NexaColors.surfaceContainer
                 border.width: NexaUI.NexaTokens.borderThin
                 border.color: NexaUI.NexaColors.border
 
                 ColumnLayout {
-                    id: hyprAnimCol
+                    id: profilesCol
                     anchors.fill: parent
                     anchors.margins: 14
                     spacing: 12
@@ -1220,7 +603,7 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         Text {
-                            text: "Hyprland Compositor Animation Profiles"
+                            text: "Compositor Animation Profiles"
                             font.family: NexaUI.NexaTypography.familyBody
                             font.pixelSize: 13
                             font.bold: true
@@ -1228,7 +611,7 @@ Item {
                         }
                         Item { Layout.fillWidth: true }
                         Text {
-                            text: "Instant live cubic beziers & workspace transitions"
+                            text: "Select a physics profile to instantly reload Hyprland window & workspace easing"
                             font.family: NexaUI.NexaTypography.familyBody
                             font.pixelSize: 11
                             color: NexaUI.NexaColors.mutedText
@@ -1237,81 +620,1223 @@ Item {
 
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: 4
+                        columns: 5
                         columnSpacing: 10
                         rowSpacing: 10
 
                         Repeater {
-                            model: [
-                                { id: "fluid", name: "Apple Fluid", sub: "Natural damping · Smooth", icon: "󰀵" },
-                                { id: "bouncy", name: "Elastic Bouncy", sub: "Spring recoil · Overshoot", icon: "󰑮" },
-                                { id: "slidefade", name: "Slide & Fade", sub: "Modern Wayland crossfade", icon: "󰖲" },
-                                { id: "snappy", name: "Crisp Snappy", sub: "120ms ultra-fast speed", icon: "󰅒" },
-                                { id: "cinematic", name: "Cinematic Gentle", sub: "Velvety smooth 400ms curves", icon: "󰏢" },
-                                { id: "pop", name: "Arcade Pop", sub: "Center 50% pop-in scale", icon: "󱐋" },
-                                { id: "minimal", name: "Minimal Fade", sub: "Zero motion · Opacity only", icon: "󰅖" },
-                                { id: "game", name: "Game Mode", sub: "Instant 0ms cut · 0 latency", icon: "󰊴" }
-                            ]
+                            model: root.personalityProfiles
 
                             Rectangle {
+                                id: profileTile
+                                required property var modelData
                                 Layout.fillWidth: true
-                                height: 60
+                                height: 68
                                 radius: root.rad(10)
-                                readonly property bool isSelected: NexaUI.NexaMotion.hyprAnimationProfile === modelData.id
-                                color: isSelected ? NexaUI.NexaColors.primaryContainer : (animHover.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
-                                border.width: isSelected ? 1.5 : NexaUI.NexaTokens.borderThin
-                                border.color: isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
+                                readonly property bool isSelected: root.activeProfile === modelData.id
+
+                                color: isSelected
+                                    ? NexaUI.NexaColors.text
+                                    : (profHover.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
+                                border.width: isSelected ? 0 : NexaUI.NexaTokens.borderThin
+                                border.color: isSelected ? "transparent" : NexaUI.NexaColors.border
+
+                                Behavior on color { ColorAnimation { duration: 140 } }
 
                                 ColumnLayout {
                                     anchors.fill: parent
                                     anchors.margins: 10
-                                    spacing: 3
+                                    spacing: 2
 
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 8
+                                        spacing: 6
 
                                         Text {
-                                            text: modelData.icon
+                                            text: profileTile.modelData.icon
                                             font.family: NexaUI.NexaTypography.familyIcon
-                                            font.pixelSize: 16
-                                            color: isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
+                                            font.pixelSize: 14
+                                            color: profileTile.isSelected ? NexaUI.NexaColors.surface : NexaUI.NexaColors.primary
                                         }
 
                                         Text {
                                             Layout.fillWidth: true
-                                            text: modelData.name
+                                            text: profileTile.modelData.name
                                             font.family: NexaUI.NexaTypography.familyBody
                                             font.pixelSize: 12
-                                            font.bold: true
+                                            font.weight: profileTile.isSelected ? Font.Bold : Font.DemiBold
                                             elide: Text.ElideRight
-                                            color: isSelected ? NexaUI.NexaColors.onPrimaryContainer : NexaUI.NexaColors.text
+                                            color: profileTile.isSelected ? NexaUI.NexaColors.surface : NexaUI.NexaColors.text
                                         }
                                     }
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: modelData.sub
+                                        text: profileTile.modelData.desc
                                         font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 10
+                                        font.pixelSize: 9
                                         elide: Text.ElideRight
-                                        color: isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                        color: profileTile.isSelected ? Qt.rgba(NexaUI.NexaColors.surface.r, NexaUI.NexaColors.surface.g, NexaUI.NexaColors.surface.b, 0.75) : NexaUI.NexaColors.mutedText
                                     }
                                 }
 
                                 MouseArea {
-                                    id: animHover
+                                    id: profHover
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        NexaUI.NexaMotion.saveHyprAnimationProfile(modelData.id);
-                                    }
+                                    onClicked: root.applyProfile(profileTile.modelData.id)
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            // ────────────────────────────────────────────────────────────
+            // 3. INTERACTIVE 2D CUBIC BEZIER WORKSHOP
+            // ────────────────────────────────────────────────────────────
+            Rectangle {
+                id: workshopCard
+                Layout.fillWidth: true
+                implicitHeight: workshopCol.implicitHeight + 28
+                radius: root.rad(14)
+                color: NexaUI.NexaColors.surfaceContainer
+                border.width: NexaUI.NexaTokens.borderThin
+                border.color: NexaUI.NexaColors.border
+
+                readonly property var currentCurveObj: root.getCurve(root.selectedCurve)
+
+                ColumnLayout {
+                    id: workshopCol
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    spacing: 14
+
+                    // Workshop Header & Actions
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+
+                        ColumnLayout {
+                            spacing: 1
+                            Text {
+                                text: "Cubic Bezier Curve Workshop"
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: 13
+                                font.bold: true
+                                color: NexaUI.NexaColors.text
+                            }
+                            Text {
+                                text: "Drag control points P0 & P1 to mold custom easing curves with elastic recoil & overshoot"
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: 11
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // New Curve Button
+                        Rectangle {
+                            implicitWidth: newBtnTxt.implicitWidth + 20
+                            height: 32
+                            radius: root.rad(16)
+                            color: newBtnHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: NexaUI.NexaTokens.borderThin
+                            border.color: NexaUI.NexaColors.border
+
+                            RowLayout {
+                                anchors.centerIn: parent
+                                spacing: 4
+                                Text {
+                                    text: "+"
+                                    font.family: NexaUI.NexaTypography.familyMono
+                                    font.pixelSize: 14
+                                    font.bold: true
+                                    color: NexaUI.NexaColors.primary
+                                }
+                                Text {
+                                    id: newBtnTxt
+                                    text: "New Curve"
+                                    font.family: NexaUI.NexaTypography.familyBody
+                                    font.pixelSize: 11
+                                    color: NexaUI.NexaColors.text
+                                }
+                            }
+
+                            MouseArea {
+                                id: newBtnHov
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.addCustomCurve()
+                            }
+                        }
+
+                        // Reset / Delete Curve Button
+                        Rectangle {
+                            implicitWidth: rstBtnTxt.implicitWidth + 20
+                            height: 32
+                            radius: root.rad(16)
+                            color: rstBtnHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: NexaUI.NexaTokens.borderThin
+                            border.color: NexaUI.NexaColors.border
+
+                            Text {
+                                id: rstBtnTxt
+                                anchors.centerIn: parent
+                                text: root.selectedCurve.startsWith("custom") ? "Delete" : "Reset"
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: 11
+                                color: root.selectedCurve.startsWith("custom") ? NexaUI.NexaColors.error : NexaUI.NexaColors.mutedText
+                            }
+
+                            MouseArea {
+                                id: rstBtnHov
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.resetOrDeleteCurve(root.selectedCurve)
+                            }
+                        }
+                    }
+
+                    // Curve Chips Selector with smooth horizontal flick
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            Layout.preferredWidth: 46
+                            text: "CURVE"
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            color: NexaUI.NexaColors.mutedText
+                        }
+
+                        Flickable {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 32
+                            contentWidth: curveChipsRow.implicitWidth + 12
+                            contentHeight: 32
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+
+                            Row {
+                                id: curveChipsRow
+                                spacing: 6
+
+                                Repeater {
+                                    model: root.curveNames()
+
+                                    Rectangle {
+                                        id: curveChip
+                                        required property var modelData
+                                        readonly property bool isCurSelected: root.selectedCurve === modelData
+                                        width: chipText.implicitWidth + 20
+                                        height: 28
+                                        radius: root.rad(14)
+                                        color: isCurSelected
+                                            ? NexaUI.NexaColors.text
+                                            : (chipHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
+                                        border.width: isCurSelected ? 0 : 1
+                                        border.color: isCurSelected ? "transparent" : NexaUI.NexaColors.border
+
+                                        Text {
+                                            id: chipText
+                                            anchors.centerIn: parent
+                                            text: curveChip.modelData
+                                            font.family: NexaUI.NexaTypography.familyMono
+                                            font.pixelSize: 11
+                                            font.weight: curveChip.isCurSelected ? Font.Bold : Font.Normal
+                                            color: curveChip.isCurSelected ? NexaUI.NexaColors.surface : NexaUI.NexaColors.text
+                                        }
+
+                                        MouseArea {
+                                            id: chipHov
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.selectedCurve = curveChip.modelData
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // One-Tap Feel Presets
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            Layout.preferredWidth: 46
+                            text: "FEEL"
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 10
+                            font.weight: Font.Bold
+                            color: NexaUI.NexaColors.mutedText
+                        }
+
+                        Repeater {
+                            model: root.feels
+
+                            Rectangle {
+                                id: feelChip
+                                required property var modelData
+                                readonly property bool isFeelActive: root.isFeelActive(modelData.c)
+                                implicitWidth: feelTxt.implicitWidth + 20
+                                height: 28
+                                radius: root.rad(14)
+                                color: isFeelActive
+                                    ? NexaUI.NexaColors.text
+                                    : (feelHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
+                                border.width: isFeelActive ? 0 : 1
+                                border.color: isFeelActive ? "transparent" : NexaUI.NexaColors.border
+
+                                Text {
+                                    id: feelTxt
+                                    anchors.centerIn: parent
+                                    text: feelChip.modelData.name
+                                    font.family: NexaUI.NexaTypography.familyBody
+                                    font.pixelSize: 11
+                                    font.weight: feelChip.isFeelActive ? Font.Bold : Font.Normal
+                                    color: feelChip.isFeelActive ? NexaUI.NexaColors.surface : NexaUI.NexaColors.text
+                                }
+
+                                MouseArea {
+                                    id: feelHov
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        root.upsertCurve(root.selectedCurve, feelChip.modelData.c[0], feelChip.modelData.c[1], feelChip.modelData.c[2], feelChip.modelData.c[3]);
+                                    }
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text {
+                            text: "one-tap starting baseline"
+                            font.family: NexaUI.NexaTypography.familyBody
+                            font.pixelSize: 10
+                            color: NexaUI.NexaColors.mutedText
+                        }
+                    }
+
+                    // Live Motion Preview Block
+                    Rectangle {
+                        id: previewBox
+                        Layout.fillWidth: true
+                        height: 110
+                        radius: root.rad(10)
+                        color: NexaUI.NexaColors.surfaceContainerHigh
+                        border.width: NexaUI.NexaTokens.borderThin
+                        border.color: prevArea.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
+
+                        readonly property real pad: 16
+                        readonly property real winW: 56
+                        readonly property real leftW: 160
+                        readonly property real trackY: 66
+                        readonly property real dest: (width - leftW - 2 * pad - winW) * 0.90
+
+                        function replay() {
+                            slideAnim.stop();
+                            testWin.x = 0;
+                            slideAnim.start();
+                        }
+
+                        onDestChanged: replay()
+
+                        Connections {
+                            target: workshopCard
+                            function onCurrentCurveObjChanged() {
+                                previewBox.replay();
+                            }
+                        }
+
+                        RowLayout {
+                            anchors { left: parent.left; top: parent.top; margins: 12 }
+                            spacing: 8
+                            Text {
+                                text: "LIVE MOTION PREVIEW"
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                            Text {
+                                text: "· tap anywhere to replay"
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: 10
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+
+                        // Left column info
+                        Column {
+                            anchors {
+                                left: parent.left
+                                leftMargin: previewBox.pad
+                                bottom: parent.bottom
+                                bottomMargin: 16
+                            }
+                            width: previewBox.leftW - 20
+                            spacing: 2
+
+                            Text {
+                                text: root.selectedCurve
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 13
+                                font.bold: true
+                                elide: Text.ElideRight
+                                color: NexaUI.NexaColors.text
+                            }
+                            Text {
+                                text: "450 ms · Easing.Bezier"
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: 10
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+
+                        // Runway Track
+                        Item {
+                            id: runway
+                            anchors {
+                                left: parent.left
+                                right: parent.right
+                                top: parent.top
+                                bottom: parent.bottom
+                                leftMargin: previewBox.leftW + previewBox.pad
+                                rightMargin: previewBox.pad
+                            }
+                            clip: true
+
+                            // Graduation tick marks
+                            Repeater {
+                                model: 21
+                                delegate: Rectangle {
+                                    required property int index
+                                    readonly property bool major: index % 5 === 0
+                                    x: index / 20 * runway.width
+                                    y: previewBox.trackY
+                                    width: 1
+                                    height: major ? 8 : 4
+                                    color: major ? NexaUI.NexaColors.text : NexaUI.NexaColors.border
+                                    opacity: major ? 0.35 : 0.2
+                                }
+                            }
+
+                            // Center Track Line
+                            Rectangle {
+                                anchors { left: parent.left; right: parent.right }
+                                y: previewBox.trackY
+                                height: 1
+                                color: NexaUI.NexaColors.border
+                                opacity: 0.4
+                            }
+
+                            // Ghost Destination Target
+                            Rectangle {
+                                width: previewBox.winW
+                                height: 32
+                                radius: root.rad(8)
+                                color: "transparent"
+                                border.width: 1
+                                border.color: NexaUI.NexaColors.border
+                                opacity: 0.5
+                                y: previewBox.trackY - height - 2
+                                x: previewBox.dest
+                            }
+
+                            // Sliding Test Window
+                            Rectangle {
+                                id: testWin
+                                width: previewBox.winW
+                                height: 32
+                                radius: root.rad(8)
+                                color: NexaUI.NexaColors.text
+                                y: previewBox.trackY - height - 2
+                                x: 0
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰍹"
+                                    font.family: NexaUI.NexaTypography.familyIcon
+                                    font.pixelSize: 14
+                                    color: NexaUI.NexaColors.surface
+                                }
+                            }
+
+                            NumberAnimation {
+                                id: slideAnim
+                                target: testWin
+                                property: "x"
+                                from: 0
+                                to: previewBox.dest
+                                duration: 450
+                                easing.type: Easing.Bezier
+                                easing.bezierCurve: [
+                                    workshopCard.currentCurveObj.x0,
+                                    workshopCard.currentCurveObj.y0,
+                                    workshopCard.currentCurveObj.x1,
+                                    workshopCard.currentCurveObj.y1,
+                                    1.0, 1.0
+                                ]
+                            }
+
+                            Text {
+                                anchors { left: parent.left; top: parent.top; topMargin: previewBox.trackY + 10 }
+                                text: "0.0 START"
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 9
+                                color: NexaUI.NexaColors.mutedText
+                            }
+
+                            Text {
+                                anchors { right: parent.right; top: parent.top; topMargin: previewBox.trackY + 10 }
+                                text: "1.0 SETTLE"
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 9
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+
+                        MouseArea {
+                            id: prevArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: previewBox.replay()
+                        }
+                    }
+
+                    // 2D Cubic Bezier Canvas Editor & Handle Coordinates
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 20
+
+                        // 2D Canvas Workshop (Explicit minimum and preferred sizes prevent collapse)
+                        Item {
+                            id: canvasArea
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 280
+                            Layout.preferredWidth: 420
+                            Layout.preferredHeight: 260
+                            implicitWidth: 420
+                            implicitHeight: 260
+
+                            readonly property real pad: 20
+                            readonly property real yMin: -1.0
+                            readonly property real yMax: 2.0
+
+                            function px(x) { return pad + x * (width - 2 * pad); }
+                            function py(y) { return height - pad - (y - yMin) / (yMax - yMin) * (height - 2 * pad); }
+                            function ux(p) { return Math.max(0.0, Math.min(1.0, (p - pad) / (width - 2 * pad))); }
+                            function uy(p) { return Math.max(yMin, Math.min(yMax, yMin + (height - pad - p) / (height - 2 * pad) * (yMax - yMin))); }
+
+                            onWidthChanged: bezierCv.requestPaint()
+                            onHeightChanged: bezierCv.requestPaint()
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: root.rad(10)
+                                color: Qt.rgba(0, 0, 0, 0.22)
+                                border.width: 1
+                                border.color: NexaUI.NexaColors.border
+                            }
+
+                            Canvas {
+                                id: bezierCv
+                                anchors.fill: parent
+                                antialiasing: true
+
+                                onPaint: {
+                                    const ctx = getContext("2d");
+                                    ctx.reset();
+
+                                    const cur = workshopCard.currentCurveObj;
+                                    const p0x = canvasArea.px(0);
+                                    const p0y = canvasArea.py(0);
+                                    const p1x = canvasArea.px(1);
+                                    const p1y = canvasArea.py(1);
+                                    const c0x = canvasArea.px(cur.x0);
+                                    const c0y = canvasArea.py(cur.y0);
+                                    const c1x = canvasArea.px(cur.x1);
+                                    const c1y = canvasArea.py(cur.y1);
+
+                                    // Baseline Progress 0 and 1 rules
+                                    ctx.lineWidth = 1;
+                                    ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.12);
+                                    ctx.beginPath();
+                                    ctx.moveTo(p0x, p0y);
+                                    ctx.lineTo(p1x, p0y);
+                                    ctx.moveTo(p0x, p1y);
+                                    ctx.lineTo(p1x, p1y);
+                                    ctx.stroke();
+
+                                    // Diagonal Progress Guide
+                                    ctx.lineWidth = 1;
+                                    ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.06);
+                                    ctx.beginPath();
+                                    ctx.moveTo(p0x, p0y);
+                                    ctx.lineTo(p1x, p1y);
+                                    ctx.stroke();
+
+                                    // Handle Arms
+                                    ctx.lineWidth = 1.5;
+                                    ctx.strokeStyle = NexaUI.NexaColors.mutedText;
+                                    ctx.beginPath();
+                                    ctx.moveTo(p0x, p0y);
+                                    ctx.lineTo(c0x, c0y);
+                                    ctx.moveTo(p1x, p1y);
+                                    ctx.lineTo(c1x, c1y);
+                                    ctx.stroke();
+
+                                    // Main Bezier Spline
+                                    ctx.lineWidth = 2.5;
+                                    ctx.strokeStyle = NexaUI.NexaColors.primary;
+                                    ctx.beginPath();
+                                    ctx.moveTo(p0x, p0y);
+                                    ctx.bezierCurveTo(c0x, c0y, c1x, c1y, p1x, p1y);
+                                    ctx.stroke();
+                                }
+                            }
+
+                            Connections {
+                                target: workshopCard
+                                function onCurrentCurveObjChanged() {
+                                    bezierCv.requestPaint();
+                                }
+                            }
+
+                            // Control Point P0 Handle Puck
+                            Rectangle {
+                                id: puck0
+                                width: 16
+                                height: 16
+                                radius: 8
+                                x: canvasArea.px(workshopCard.currentCurveObj.x0) - 8
+                                y: canvasArea.py(workshopCard.currentCurveObj.y0) - 8
+                                color: p0Drag.active ? NexaUI.NexaColors.text : NexaUI.NexaColors.primary
+                                border.width: 2
+                                border.color: NexaUI.NexaColors.surface
+
+                                DragHandler {
+                                    id: p0Drag
+                                    target: null
+                                    property real startPx: 0
+                                    property real startPy: 0
+                                    onActiveChanged: {
+                                        if (active) {
+                                            startPx = canvasArea.px(workshopCard.currentCurveObj.x0);
+                                            startPy = canvasArea.py(workshopCard.currentCurveObj.y0);
+                                        }
+                                    }
+                                    onTranslationChanged: {
+                                        if (!active) return;
+                                        const nx = canvasArea.ux(startPx + translation.x);
+                                        const ny = canvasArea.uy(startPy + translation.y);
+                                        const cur = workshopCard.currentCurveObj;
+                                        root.upsertCurve(root.selectedCurve, nx, ny, cur.x1, cur.y1);
+                                        bezierCv.requestPaint();
+                                    }
+                                }
+
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            }
+
+                            // Control Point P1 Handle Puck
+                            Rectangle {
+                                id: puck1
+                                width: 16
+                                height: 16
+                                radius: 8
+                                x: canvasArea.px(workshopCard.currentCurveObj.x1) - 8
+                                y: canvasArea.py(workshopCard.currentCurveObj.y1) - 8
+                                color: p1Drag.active ? NexaUI.NexaColors.text : NexaUI.NexaColors.primary
+                                border.width: 2
+                                border.color: NexaUI.NexaColors.surface
+
+                                DragHandler {
+                                    id: p1Drag
+                                    target: null
+                                    property real startPx: 0
+                                    property real startPy: 0
+                                    onActiveChanged: {
+                                        if (active) {
+                                            startPx = canvasArea.px(workshopCard.currentCurveObj.x1);
+                                            startPy = canvasArea.py(workshopCard.currentCurveObj.y1);
+                                        }
+                                    }
+                                    onTranslationChanged: {
+                                        if (!active) return;
+                                        const nx = canvasArea.ux(startPx + translation.x);
+                                        const ny = canvasArea.uy(startPy + translation.y);
+                                        const cur = workshopCard.currentCurveObj;
+                                        root.upsertCurve(root.selectedCurve, cur.x0, cur.y0, nx, ny);
+                                        bezierCv.requestPaint();
+                                    }
+                                }
+
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            }
+                        }
+
+                        // Right Column Readouts & Numeric Controls
+                        ColumnLayout {
+                            Layout.preferredWidth: 260
+                            Layout.minimumWidth: 240
+                            Layout.fillHeight: true
+                            spacing: 12
+
+                            Text {
+                                text: "Curve Coordinates"
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: 12
+                                font.bold: true
+                                color: NexaUI.NexaColors.text
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 52
+                                radius: root.rad(8)
+                                color: NexaUI.NexaColors.surfaceContainerHigh
+                                border.width: 1
+                                border.color: NexaUI.NexaColors.border
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 8
+
+                                    Rectangle {
+                                        width: 10; height: 10; radius: 5
+                                        color: NexaUI.NexaColors.primary
+                                    }
+                                    Text {
+                                        text: "P0 (Start Velocity)"
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: 11
+                                        color: NexaUI.NexaColors.mutedText
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        text: workshopCard.currentCurveObj.x0.toFixed(2) + ", " + workshopCard.currentCurveObj.y0.toFixed(2)
+                                        font.family: NexaUI.NexaTypography.familyMono
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: NexaUI.NexaColors.text
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 52
+                                radius: root.rad(8)
+                                color: NexaUI.NexaColors.surfaceContainerHigh
+                                border.width: 1
+                                border.color: NexaUI.NexaColors.border
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 8
+
+                                    Rectangle {
+                                        width: 10; height: 10; radius: 5
+                                        color: NexaUI.NexaColors.primary
+                                    }
+                                    Text {
+                                        text: "P1 (Arrival Damping)"
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: 11
+                                        color: NexaUI.NexaColors.mutedText
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        text: workshopCard.currentCurveObj.x1.toFixed(2) + ", " + workshopCard.currentCurveObj.y1.toFixed(2)
+                                        font.family: NexaUI.NexaTypography.familyMono
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: NexaUI.NexaColors.text
+                                    }
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Points are shared compositor-wide. Leaves in the Advanced table below reference them by name."
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: 10
+                                color: NexaUI.NexaColors.mutedText
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ────────────────────────────────────────────────────────────
+            // 4. GRANULAR PER-LEAF ANIMATION MATRIX (PIXEL-PERFECT ALIGNED)
+            // ────────────────────────────────────────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: leafMatrixCol.implicitHeight + 28
+                radius: root.rad(14)
+                color: NexaUI.NexaColors.surfaceContainer
+                border.width: NexaUI.NexaTokens.borderThin
+                border.color: NexaUI.NexaColors.border
+
+                ColumnLayout {
+                    id: leafMatrixCol
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    spacing: 12
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            text: "Hyprland Per-Leaf Animation Overrides"
+                            font.family: NexaUI.NexaTypography.familyBody
+                            font.pixelSize: 13
+                            font.bold: true
+                            color: NexaUI.NexaColors.text
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            text: "Independent speeds, styles & curve bindings for windows, workspaces and layers"
+                            font.family: NexaUI.NexaTypography.familyBody
+                            font.pixelSize: 11
+                            color: NexaUI.NexaColors.mutedText
+                        }
+                    }
+
+                    // Table Header: EXACT fixed widths match every data row
+                    RowLayout {
+                        Layout.fillWidth: true
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 12
+                        opacity: 0.65
+
+                        Text {
+                            Layout.preferredWidth: 150
+                            Layout.minimumWidth: 150
+                            Layout.maximumWidth: 150
+                            text: "LEAF ELEMENT"
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 10
+                            font.bold: true
+                            color: NexaUI.NexaColors.mutedText
+                        }
+
+                        Item {
+                            Layout.preferredWidth: 50
+                            Layout.minimumWidth: 50
+                            Layout.maximumWidth: 50
+                            Text {
+                                anchors.centerIn: parent
+                                text: "STATE"
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+
+                        Item {
+                            Layout.preferredWidth: 120
+                            Layout.minimumWidth: 120
+                            Layout.maximumWidth: 120
+                            Text {
+                                anchors.centerIn: parent
+                                text: "SPEED"
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+
+                        Text {
+                            Layout.preferredWidth: 170
+                            Layout.minimumWidth: 170
+                            Layout.maximumWidth: 170
+                            text: "STYLE VARIANT"
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 10
+                            font.bold: true
+                            color: NexaUI.NexaColors.mutedText
+                        }
+
+                        Text {
+                            Layout.preferredWidth: 150
+                            Layout.minimumWidth: 150
+                            Layout.maximumWidth: 150
+                            text: "BOUND CURVE"
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 10
+                            font.bold: true
+                            color: NexaUI.NexaColors.mutedText
+                        }
+
+                        Item { Layout.fillWidth: true }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 1
+                        color: NexaUI.NexaColors.border
+                    }
+
+                    // Leaf Rows: perfectly aligned columns with zero zig-zagging
+                    Repeater {
+                        model: root.leavesList
+
+                        Rectangle {
+                            id: leafRow
+                            required property var modelData
+                            readonly property string leafName: modelData.leaf
+                            readonly property string leafStyle: modelData.style || ""
+                            Layout.fillWidth: true
+                            implicitHeight: 44
+                            radius: root.rad(8)
+                            color: leafRowHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : "transparent"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 12
+
+                                // 1. Leaf Name
+                                Text {
+                                    Layout.preferredWidth: 150
+                                    Layout.minimumWidth: 150
+                                    Layout.maximumWidth: 150
+                                    text: leafRow.leafName
+                                    font.family: NexaUI.NexaTypography.familyMono
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    color: leafRow.modelData.enabled ? NexaUI.NexaColors.text : NexaUI.NexaColors.mutedText
+                                }
+
+                                // 2. Enabled Toggle
+                                Item {
+                                    Layout.preferredWidth: 50
+                                    Layout.minimumWidth: 50
+                                    Layout.maximumWidth: 50
+                                    height: 24
+
+                                    NexaUI.NexaToggle {
+                                        anchors.centerIn: parent
+                                        checked: leafRow.modelData.enabled
+                                        onToggled: (val) => root.updateLeaf(leafRow.leafName, "enabled", val)
+                                    }
+                                }
+
+                                // 3. Speed Stepper (Fixed 120px prevents any crushing)
+                                RowLayout {
+                                    Layout.preferredWidth: 120
+                                    Layout.minimumWidth: 120
+                                    Layout.maximumWidth: 120
+                                    spacing: 4
+
+                                    Rectangle {
+                                        width: 24; height: 24; radius: 12
+                                        color: NexaUI.NexaColors.surfaceContainerHighest
+                                        border.width: 1; border.color: NexaUI.NexaColors.border
+                                        Text { anchors.centerIn: parent; text: "−"; font.bold: true; color: NexaUI.NexaColors.text }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                const nextSp = Math.max(0.5, +(Number(leafRow.modelData.speed) - 0.5).toFixed(1));
+                                                root.updateLeaf(leafRow.leafName, "speed", nextSp);
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: Number(leafRow.modelData.speed).toFixed(1) + " s"
+                                        font.family: NexaUI.NexaTypography.familyMono
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: NexaUI.NexaColors.text
+                                    }
+
+                                    Rectangle {
+                                        width: 24; height: 24; radius: 12
+                                        color: NexaUI.NexaColors.surfaceContainerHighest
+                                        border.width: 1; border.color: NexaUI.NexaColors.border
+                                        Text { anchors.centerIn: parent; text: "+"; font.bold: true; color: NexaUI.NexaColors.text }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                const nextSp = Math.min(25.0, +(Number(leafRow.modelData.speed) + 0.5).toFixed(1));
+                                                root.updateLeaf(leafRow.leafName, "speed", nextSp);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 4. Style Selector Pill (Clean 170px pill cycles styles on click)
+                                Rectangle {
+                                    id: styleBoundBtn
+                                    Layout.preferredWidth: 170
+                                    Layout.minimumWidth: 170
+                                    Layout.maximumWidth: 170
+                                    height: 28
+                                    radius: root.rad(14)
+                                    color: stBoundHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                                    border.width: 1
+                                    border.color: NexaUI.NexaColors.border
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        spacing: 6
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: leafRow.leafStyle === "" ? "default" : leafRow.leafStyle
+                                            font.family: NexaUI.NexaTypography.familyMono
+                                            font.pixelSize: 11
+                                            font.weight: leafRow.leafStyle === "" ? Font.Normal : Font.Bold
+                                            elide: Text.ElideRight
+                                            color: leafRow.leafStyle === "" ? NexaUI.NexaColors.mutedText : NexaUI.NexaColors.text
+                                        }
+                                        Text {
+                                            text: "▾"
+                                            font.pixelSize: 10
+                                            color: NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: stBoundHov
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            const opts = root.styleOptionsForLeaf(leafRow.leafName);
+                                            const cur = leafRow.leafStyle === "" ? "default" : leafRow.leafStyle;
+                                            let curIdx = opts.indexOf(cur);
+                                            let nextIdx = (curIdx + 1) % opts.length;
+                                            const nextVal = opts[nextIdx] === "default" ? "" : opts[nextIdx];
+                                            root.updateLeaf(leafRow.leafName, "style", nextVal);
+                                            root.showToast(leafRow.leafName + " style: " + opts[nextIdx]);
+                                        }
+                                    }
+                                }
+
+                                // 5. Bound Curve Selector Pill (Clean 150px pill cycles curves on click)
+                                Rectangle {
+                                    id: curveBoundBtn
+                                    Layout.preferredWidth: 150
+                                    Layout.minimumWidth: 150
+                                    Layout.maximumWidth: 150
+                                    height: 28
+                                    radius: root.rad(14)
+                                    color: curBoundHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                                    border.width: 1
+                                    border.color: NexaUI.NexaColors.border
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        spacing: 6
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: leafRow.modelData.bezier || root.selectedCurve
+                                            font.family: NexaUI.NexaTypography.familyMono
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                            color: NexaUI.NexaColors.primary
+                                        }
+                                        Text {
+                                            text: "▾"
+                                            font.pixelSize: 10
+                                            color: NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: curBoundHov
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            const allCurves = root.curveNames();
+                                            let curIdx = allCurves.indexOf(leafRow.modelData.bezier || root.selectedCurve);
+                                            let nextIdx = (curIdx + 1) % allCurves.length;
+                                            root.updateLeaf(leafRow.leafName, "bezier", allCurves[nextIdx]);
+                                            root.showToast(leafRow.leafName + " curve: " + allCurves[nextIdx]);
+                                        }
+                                    }
+                                }
+
+                                Item { Layout.fillWidth: true }
+                            }
+
+                            MouseArea {
+                                id: leafRowHov
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.NoButton
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ────────────────────────────────────────────────────────────
+            // 5. PERSISTENCE & ACTIONS
+            // ────────────────────────────────────────────────────────────
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Text {
+                    text: "Changes take effect live in Hyprland immediately. Click Commit to save across reboots."
+                    font.family: NexaUI.NexaTypography.familyBody
+                    font.pixelSize: 11
+                    color: NexaUI.NexaColors.mutedText
+                }
+
+                Item { Layout.fillWidth: true }
+
+                // Reset to Default Profile
+                Rectangle {
+                    implicitWidth: revertTxt.implicitWidth + 24
+                    height: 38
+                    radius: root.rad(19)
+                    color: revHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                    border.width: NexaUI.NexaTokens.borderThin
+                    border.color: NexaUI.NexaColors.border
+
+                    Text {
+                        id: revertTxt
+                        anchors.centerIn: parent
+                        text: "Revert to Default"
+                        font.family: NexaUI.NexaTypography.familyBody
+                        font.pixelSize: 12
+                        font.bold: true
+                        color: NexaUI.NexaColors.text
+                    }
+
+                    MouseArea {
+                        id: revHov
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.applyProfile("fluid");
+                            root.showToast("Reverted to Fluid default profile");
+                        }
+                    }
+                }
+
+                // Commit & Persist
+                Rectangle {
+                    implicitWidth: commitTxt.implicitWidth + 28
+                    height: 38
+                    radius: root.rad(19)
+                    color: comHov.containsMouse ? NexaUI.NexaColors.text : NexaUI.NexaColors.primary
+                    border.width: 0
+
+                    RowLayout {
+                        anchors.centerIn: parent
+                        spacing: 6
+
+                        Text {
+                            text: "󰄬"
+                            font.family: NexaUI.NexaTypography.familyIcon
+                            font.pixelSize: 14
+                            color: NexaUI.NexaColors.surface
+                        }
+
+                        Text {
+                            id: commitTxt
+                            text: "Commit & Save"
+                            font.family: NexaUI.NexaTypography.familyBody
+                            font.pixelSize: 12
+                            font.bold: true
+                            color: NexaUI.NexaColors.surface
+                        }
+                    }
+
+                    MouseArea {
+                        id: comHov
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            persistProcess.running = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // FLOATING TOAST POPUP
+    // ────────────────────────────────────────────────────────────
+    Rectangle {
+        id: toast
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 24
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: toastTextItem.implicitWidth + 36
+        height: 38
+        radius: root.rad(19)
+        color: NexaUI.NexaColors.surfaceContainerHighest
+        border.width: NexaUI.NexaTokens.borderThin
+        border.color: NexaUI.NexaColors.border
+        opacity: root.toastVisible ? 1.0 : 0.0
+        visible: opacity > 0.01
+
+        Behavior on opacity {
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+
+        Row {
+            anchors.centerIn: parent
+            spacing: 8
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "󰄬"
+                font.family: NexaUI.NexaTypography.familyIcon
+                font.pixelSize: 14
+                color: NexaUI.NexaColors.primary
+            }
+
+            Text {
+                id: toastTextItem
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.toastText
+                font.family: NexaUI.NexaTypography.familyBody
+                font.pixelSize: 12
+                font.weight: Font.Medium
+                color: NexaUI.NexaColors.text
             }
         }
     }

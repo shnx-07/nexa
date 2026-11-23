@@ -9,7 +9,7 @@ Rectangle {
 
     property string wallpaperPath: ""
     property string wallpaperTitle: ""
-    property string nexad: Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+    property string nexad: Quickshell.env("NEXAD_BIN") || (Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad")
 
     property var currentInfo: null
     property bool hasInfo: currentInfo !== null && currentInfo.palette !== undefined

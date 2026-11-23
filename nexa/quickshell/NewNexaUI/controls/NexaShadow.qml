@@ -32,7 +32,7 @@ Item {
     transformOrigin: targetItem ? targetItem.transformOrigin : Item.Center
 
     z: -1
-    visible: targetItem !== null && targetItem.visible && (targetItem.opacity === undefined || targetItem.opacity > 0.01) && Core.NexaOptics.contactShadow
+    visible: !Core.NexaOptics.powerSavingSuppressed && targetItem !== null && targetItem.visible && (targetItem.opacity === undefined || targetItem.opacity > 0.01) && Core.NexaOptics.contactShadow
 
     // 1. Crisp Physical Contact Shadow Line (Thin 1px grounded line directly below bottom edge)
     Rectangle {
@@ -58,7 +58,7 @@ Item {
         opacity: root.elevation === 2 ? 0.45 : (root.elevation === 1 ? 0.30 : 0.15)
         color: Qt.rgba(0, 0, 0, 0.85)
 
-        layer.enabled: true
+        layer.enabled: !Core.NexaOptics.powerSavingSuppressed
         layer.effect: MultiEffect {
             blur: (root.elevation === 2 ? 0.8 : (root.elevation === 1 ? 0.5 : 0.3)) * Core.NexaOptics.shadowBlurFactor
             blurMax: 32

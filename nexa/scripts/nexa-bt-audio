@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# NEXA Bluetooth Audio & Codec Persistence CLI
+# ==============================================================================
+# Monitors and manages PipeWire/WirePlumber A2DP high-res codecs (LDAC, aptX HD,
+# aptX, SBC-XQ, AAC, SBC) per device and enforces automatic persistence.
+# ==============================================================================
+
+set -euo pipefail
+
+NEXA_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nexa"
+NEXAD="${NEXAD_BIN:-}"
+
+if [[ -z "$NEXAD" || ! -x "$NEXAD" ]]; then
+    if command -v nexad >/dev/null 2>&1; then
+        NEXAD="$(command -v nexad)"
+    elif [[ -x "${NEXA_DIR}/rust/target/release/nexad" ]]; then
+        NEXAD="${NEXA_DIR}/rust/target/release/nexad"
+    elif [[ -x "${NEXA_DIR}/bin/nexad" ]]; then
+        NEXAD="${NEXA_DIR}/bin/nexad"
+    elif [[ -x "${HOME}/.local/bin/nexad" ]]; then
+        NEXAD="${HOME}/.local/bin/nexad"
+    elif [[ -x "/usr/bin/nexad" ]]; then
+        NEXAD="/usr/bin/nexad"
+    elif [[ -x "/usr/local/bin/nexad" ]]; then
+        NEXAD="/usr/local/bin/nexad"
+    else
+        echo "Error: nexad binary not found in standard paths or PATH" >&2
+        exit 1
+    fi
+fi
+
+exec "$NEXAD" bt-audio "$@"

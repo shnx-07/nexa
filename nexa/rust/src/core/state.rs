@@ -91,6 +91,18 @@ pub struct SettingsState {
     #[serde(default = "default_minus_one")]
     pub bluetooth_device_battery: i32,
 
+    #[serde(default = "default_power_saver_mode")]
+    pub power_saver_mode: String,
+
+    #[serde(default)]
+    pub power_saver_active: bool,
+
+    #[serde(default = "default_power_profile")]
+    pub power_profile: String,
+
+    #[serde(default = "default_true")]
+    pub dynamic_optics_reduction: bool,
+
     #[serde(default = "current_timestamp")]
     pub timestamp: u64,
 }
@@ -100,6 +112,22 @@ fn current_timestamp() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+fn default_power_saver_mode() -> String {
+    "auto".to_string()
+}
+fn default_power_profile() -> String {
+    "balanced".to_string()
+}
+
+pub fn recompute_power_saver(state: &mut SettingsState) {
+    let is_saver = match state.power_saver_mode.as_str() {
+        "enabled" | "always" | "on" => true,
+        "disabled" | "never" | "off" => false,
+        _ => state.on_battery || state.power_profile == "power-saver" || state.power_profile == "powersave",
+    };
+    state.power_saver_active = is_saver;
 }
 
 fn default_volume() -> u32 {
@@ -161,6 +189,10 @@ impl Default for SettingsState {
             bluetooth_device_name: String::new(),
             bluetooth_device_type: String::new(),
             bluetooth_device_battery: -1,
+            power_saver_mode: default_power_saver_mode(),
+            power_saver_active: false,
+            power_profile: default_power_profile(),
+            dynamic_optics_reduction: default_true(),
             timestamp: current_timestamp(),
         }
     }
@@ -240,6 +272,7 @@ pub fn sync_from_system() -> SettingsState {
         state.battery_percentage = bat.percentage;
         state.battery_charging = bat.charging;
         state.on_battery = bat.on_battery;
+        recompute_power_saver(&mut state);
     }
 
     // 4. Bluetooth State
@@ -466,6 +499,17 @@ pub fn handle(args: &[String]) -> Result<(), String> {
                 }
                 "dnd" => {
                     s.dnd = val == "true" || val == "1" || val == "on";
+                }
+                "power_saver_mode" | "power_saver" => {
+                    s.power_saver_mode = val.to_string();
+                    recompute_power_saver(s);
+                }
+                "power_profile" => {
+                    s.power_profile = val.to_string();
+                    recompute_power_saver(s);
+                }
+                "dynamic_optics_reduction" | "optics" => {
+                    s.dynamic_optics_reduction = val == "true" || val == "1" || val == "on";
                 }
                 _ => {}
             })?;

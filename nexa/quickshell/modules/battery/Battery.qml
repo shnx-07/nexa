@@ -20,11 +20,9 @@ Item {
         return "On Battery"
     }
 
-    readonly property bool isExpanded: mouse.containsMouse || popup.visible
-    readonly property real contentLabelWidth: statusTextItem.implicitWidth
-    readonly property real targetWidth: isExpanded
-        ? (compactWidth + contentLabelWidth + NexaUI.NexaTokens.spacingXs)
-        : compactWidth
+    readonly property bool isExpanded: false
+    readonly property real contentLabelWidth: 0
+    readonly property real targetWidth: compactWidth
 
     implicitWidth: targetWidth
     implicitHeight: NexaUI.NexaTokens.controlHeightSm
@@ -212,8 +210,12 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked:
-                popup.visible = !popup.visible
+            onClicked: {
+                if (popup) {
+                    popup.updatePosition()
+                    popup.visible = !popup.visible
+                }
+            }
         }
     }
 

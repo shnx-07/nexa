@@ -22,7 +22,8 @@ Item {
     Keys.onEscapePressed: root.close()
 
     property string tab: "profile"
-    readonly property var tabs: ["profile", "performance", "sound", "display", "power", "bars", "decorations", "motion", "lock", "system"]
+    property string requestedSubTab: ""
+    readonly property var tabs: ["profile", "connections", "performance", "sound", "display", "power", "bars", "decorations", "motion", "lock", "system"]
     function rad(n) {
         if (NexaUI.NexaTokens.nexaRounding === 0) return 0;
         return Math.max(0, Math.round(n * (NexaUI.NexaTokens.nexaRounding / 10.0)));
@@ -50,10 +51,12 @@ Item {
             open();
     }
 
-    function openTab(which) {
+    function openTab(which, sub) {
         if (!visible)
             open();
-        if (which === "performance" || which === "system" || which === "profile" || which === "sound" || which === "display" || which === "bars" || which === "decorations" || which === "motion" || which === "lock" || which === "power")
+        if (sub && sub !== "")
+            requestedSubTab = sub;
+        if (root.tabs.indexOf(which) !== -1)
             tab = which;
         else
             tab = "profile";
@@ -112,10 +115,20 @@ Item {
         radius: NexaUI.NexaTokens.nexaRounding
         color: NexaUI.NexaColors.surfaceContainerLow
         border.width: NexaUI.NexaTokens.borderThin
-        border.color: NexaUI.NexaColors.border
+        border.color: NexaUI.NexaColors.activeBorder
         clip: true
         opacity: 0
         scale: 0.94
+
+        // Crisp Outer Border Frame Overlay (Matches Hyprland active border color)
+        Rectangle {
+            anchors.fill: parent
+            radius: panel.radius
+            color: "transparent"
+            border.width: NexaUI.NexaTokens.borderThin
+            border.color: NexaUI.NexaColors.activeBorder
+            z: 100
+        }
 
         NexaUI.NexaShaderSubstrate {
             anchors.fill: parent
@@ -238,6 +251,7 @@ Item {
                     readonly property Item activeBtn: {
                         switch (root.tab) {
                             case "profile": return profileNavBtn;
+                            case "connections": return connNavBtn;
                             case "performance": return perfNavBtn;
                             case "sound": return soundNavBtn;
                             case "display": return displayNavBtn;
@@ -340,6 +354,23 @@ Item {
                         icon: ""
                         text: "Profile"
                         onClicked: root.tab = "profile"
+                        z: 1
+                    }
+
+                    // Nav Option 1.1: Connections
+                    NexaUI.NexaButton {
+                        id: connNavBtn
+                        anchors.left: parent.left
+                        anchors.leftMargin: 6
+                        width: parent.width - 26
+                        customHeight: 42
+                        customRadius: root.rad(10)
+                        variant: "ghost"
+                        alignment: "left"
+                        selected: root.tab === "connections"
+                        icon: "󰖩"
+                        text: "Connections"
+                        onClicked: root.tab = "connections"
                         z: 1
                     }
 
@@ -493,6 +524,23 @@ Item {
                         z: 1
                     }
 
+                    // Nav Option: Window Manager
+                    NexaUI.NexaButton {
+                        id: windowsNavBtn
+                        anchors.left: parent.left
+                        anchors.leftMargin: 6
+                        width: parent.width - 26
+                        customHeight: 42
+                        customRadius: root.rad(10)
+                        variant: "ghost"
+                        alignment: "left"
+                        selected: root.tab === "windows"
+                        icon: "󰖲"
+                        text: "Window Manager"
+                        onClicked: root.tab = "windows"
+                        z: 1
+                    }
+
                     // Nav Option: System Themes
                     NexaUI.NexaButton {
                         id: systemNavBtn
@@ -542,6 +590,7 @@ Item {
                         StyledText {
                             text: {
                                 if (root.tab === "profile") return "Profile";
+                                if (root.tab === "connections") return "Connections";
                                 if (root.tab === "performance") return "System Performance";
                                 if (root.tab === "sound") return "Sound & Audio";
                                 if (root.tab === "display") return "Display Settings";
@@ -549,6 +598,7 @@ Item {
                                 if (root.tab === "bars") return "Bars & Panels";
                                 if (root.tab === "decorations") return "Bar Decorations";
                                 if (root.tab === "motion") return "Motion & Physics";
+                                if (root.tab === "windows") return "Window Manager";
                                 if (root.tab === "system") return "System Themes";
                                 return "Lock Screen Themes";
                             }
@@ -560,6 +610,7 @@ Item {
                         StyledText {
                             text: {
                                 if (root.tab === "profile") return "User account & system identity";
+                                if (root.tab === "connections") return "Wi-Fi, Ethernet, Bluetooth, hotspot, VPN, DNS and phone connections, applied live";
                                 if (root.tab === "performance") return "Live resource metrics, historical telemetry & active process monitor";
                                 if (root.tab === "sound") return "Hardware output, microphone monitor & desktop acoustic effects";
                                 if (root.tab === "display") return "Display layout, resolution & scaling";
@@ -567,6 +618,7 @@ Item {
                                 if (root.tab === "bars") return "Status bar layout, components & appearance";
                                 if (root.tab === "decorations") return "Ambient horizon rail, constellation beads & music soundwave effects";
                                 if (root.tab === "motion") return "Harmonic spring physics, momentum and interactive timings";
+                                if (root.tab === "windows") return "Hyprland layout, look, and borders";
                                 if (root.tab === "system") return "Desktop customization and appearance";
                                 return (root.shuffle ? "Shuffle: each lock picks one of the selected themes" : "Pick the design used when you lock");
                             }
@@ -704,6 +756,7 @@ Item {
                         active: root.visible
                         sourceComponent: {
                             if (root.tab === "profile") return profileTabComponent;
+                            if (root.tab === "connections") return connectionsTabComponent;
                             if (root.tab === "performance") return performanceTabComponent;
                             if (root.tab === "sound") return soundTabComponent;
                             if (root.tab === "display") return displayTabComponent;
@@ -711,12 +764,21 @@ Item {
                             if (root.tab === "bars") return barsTabComponent;
                             if (root.tab === "decorations") return decorationsTabComponent;
                             if (root.tab === "motion") return motionTabComponent;
+                            if (root.tab === "windows") return windowManagerTabComponent;
                             if (root.tab === "system") return systemTabComponent;
                             return lockTabComponent;
                         }
                     }
                 }
             }
+        }
+    }
+
+    Component {
+        id: connectionsTabComponent
+        ConnectionsSettings {
+            onRequestClose: root.close()
+            activeSubTab: root.requestedSubTab !== "" ? root.requestedSubTab : "dns"
         }
     }
 
@@ -786,6 +848,13 @@ Item {
     Component {
         id: systemTabComponent
         SystemThemeSettings {
+            onRequestClose: root.close()
+        }
+    }
+
+    Component {
+        id: windowManagerTabComponent
+        WindowManagerSettings {
             onRequestClose: root.close()
         }
     }

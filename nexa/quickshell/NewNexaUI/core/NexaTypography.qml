@@ -1,16 +1,18 @@
 pragma Singleton
 import QtQuick
+import Quickshell
+import Quickshell.Io
 
 QtObject {
     id: root
 
     // ============================================================
-    // FONT FAMILIES
+    // FONT FAMILIES (Live configurable & persisted)
     // ============================================================
-    readonly property string familyBody: "Inter, sans-serif"
-    readonly property string familyDisplay: "Outfit, Inter, sans-serif"
-    readonly property string familyRounded: "Comfortaa, sans-serif"
-    readonly property string familyMono: "JetBrains Mono, monospace"
+    property string familyBody: "Inter, sans-serif"
+    property string familyDisplay: "Outfit, Inter, sans-serif"
+    property string familyRounded: "Comfortaa, sans-serif"
+    property string familyMono: "JetBrains Mono, monospace"
     readonly property string familyIcon: "Symbols Nerd Font Mono"
 
     // Tabular numbers font feature map for clock/timer alignment
@@ -44,5 +46,25 @@ QtObject {
 
     function setFontScale(newScale) {
         root.fontScale = Math.max(0.7, Math.min(1.6, newScale));
+    }
+
+    // ============================================================
+    // UI CONFIG WATCHER (~/.config/nexa/config/ui.json)
+    // ============================================================
+    property FileView _uiWatcher: FileView {
+        path: Quickshell.env("HOME") + "/.config/nexa/config/ui.json"
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const data = JSON.parse(text())
+                if (data) {
+                    if (data.font_scale !== undefined) root.fontScale = data.font_scale
+                    if (data.family_body) root.familyBody = data.family_body
+                    if (data.family_display) root.familyDisplay = data.family_display
+                    if (data.family_mono) root.familyMono = data.family_mono
+                }
+            } catch (e) {}
+        }
     }
 }

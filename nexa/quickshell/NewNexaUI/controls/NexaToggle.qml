@@ -13,7 +13,7 @@ Rectangle {
 
     implicitWidth: 44
     implicitHeight: 24
-    radius: Core.NexaTokens.radiusPill
+    radius: height / 2
 
     readonly property bool isHovered: mouseArea.containsMouse && enabled
     readonly property bool isPressed: mouseArea.pressed && enabled
@@ -50,7 +50,7 @@ Rectangle {
         id: knob
         width: 18
         height: 18
-        radius: Core.NexaTokens.radiusPill
+        radius: height / 2
         anchors.verticalCenter: parent.verticalCenter
         x: root.checked ? (root.width - width - 3) : 3
 

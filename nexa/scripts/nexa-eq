@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# NEXA 10-Band Equalizer Engine (PipeWire Filter-Chain)
+# ==============================================================================
+# Spliced in front of the default sink via WirePlumber smart filters.
+# Band gains are live: changing a slider writes a pw-cli parameter directly
+# into the running biquads without cutting or glitching audio.
+# ==============================================================================
+
+set -euo pipefail
+
+readonly FREQS=(31 63 125 250 500 1000 2000 4000 8000 16000)
+readonly BAND_Q=1.41
+readonly NODE_IN=nexa_equalizer
+readonly NODE_OUT=nexa_equalizer_out
+
+state_dir="${XDG_CONFIG_HOME:-$HOME/.config}/nexa/config"
+state_file="$state_dir/equalizer.json"
+run_dir="${XDG_RUNTIME_DIR:-/tmp}/nexa/eq"
+conf_file="$run_dir/filter-chain.conf"
+pid_file="$run_dir/eq.pid"
+
+readonly FLAT='{"b1":0,"b2":0,"b3":0,"b4":0,"b5":0,"b6":0,"b7":0,"b8":0,"b9":0,"b10":0,"preset":"Flat","on":false}'
+
+die() { printf 'nexa-eq: %s\n' "$*" >&2; exit 1; }
+
+# ── State Management ─────────────────────────────────────────────────────────
+
+read_state() {
+  if [[ -s $state_file ]] && jq -e . "$state_file" >/dev/null 2>&1; then
+    jq -c -n --argjson d "$FLAT" --slurpfile f "$state_file" '$d * $f[0]'
+  else
+    printf '%s\n' "$FLAT"
+  fi
+}
+
+write_state() {
+  mkdir -p "$state_dir"
+  printf '%s\n' "$1" > "$state_file.tmp"
+  mv -f "$state_file.tmp" "$state_file"
+}
+
+gains_of() { jq -r '[.b1,.b2,.b3,.b4,.b5,.b6,.b7,.b8,.b9,.b10] | @tsv' <<<"$1"; }
+
+# ── PipeWire Audio Graph ─────────────────────────────────────────────────────
+
+default_sink() { pactl get-default-sink 2>/dev/null || true; }
+
+node_id() {
+  pw-dump Node 2>/dev/null \
+    | jq -r --arg n "$NODE_IN" 'first(.[] | select(.info.props["node.name"] == $n) | .id) // empty'
+}
+
+running() { [[ -n $(node_id) ]]; }
+
+render_conf() {
+  local state="$1" target="$2" nodes="" links="" gains i freq
+  read -r -a gains <<<"$(gains_of "$state")"
+  for i in "${!FREQS[@]}"; do
+    freq="${FREQS[$i]}"
+    nodes+="                    { type = builtin name = eq_band_$((i + 1)) label = bq_peaking"
+    nodes+=" control = { \"Freq\" = ${freq}.0 \"Q\" = $BAND_Q \"Gain\" = ${gains[$i]}.0 } }"$'\n'
+    (( i > 0 )) && links+="                    { output = \"eq_band_$i:Out\" input = \"eq_band_$((i + 1)):In\" }"$'\n'
+  done
+
+  mkdir -p "$run_dir"
+  cat > "$conf_file" <<EOF
+context.properties = { log.level = 0 }
+context.spa-libs = {
+    audio.convert.* = audioconvert/libspa-audioconvert
+    support.*       = support/libspa-support
+}
+context.modules = [
+    { name = libpipewire-module-rt
+        args = { nice.level = -11 }
+        flags = [ ifexists nofail ]
+    }
+    { name = libpipewire-module-protocol-native }
+    { name = libpipewire-module-client-node }
+    { name = libpipewire-module-adapter }
+    { name = libpipewire-module-filter-chain
+        args = {
+            node.description = "NEXA Equalizer"
+            media.name       = "NEXA Equalizer"
+            filter.graph = {
+                nodes = [
+$nodes                ]
+                links = [
+$links                ]
+            }
+            audio.channels = 2
+            audio.position = [ FL FR ]
+            capture.props = {
+                node.name         = "$NODE_IN"
+                node.description  = "NEXA Equalizer"
+                media.class       = Audio/Sink
+                node.virtual      = true
+                audio.position    = [ FL FR ]
+                filter.smart      = true
+                filter.smart.name = "nexa-eq"
+                filter.smart.target = { node.name = "$target" }
+            }
+            playback.props = {
+                node.name         = "$NODE_OUT"
+                node.description  = "NEXA Equalizer"
+                node.passive      = true
+                node.virtual      = true
+                audio.position    = [ FL FR ]
+                stream.dont-remix = true
+            }
+        }
+    }
+]
+EOF
+}
+
+push_gains() {
+  local id gains params i
+  id=$(node_id) || return 0
+  [[ -n $id ]] || return 0
+  read -r -a gains <<<"$(gains_of "$1")"
+  params=""
+  for i in "${!FREQS[@]}"; do
+    params+=" \"eq_band_$((i + 1)):Gain\" ${gains[$i]}.0"
+  done
+  pw-cli s "$id" Props "{ params = [$params ] }" >/dev/null 2>&1 || true
+}
+
+retarget() {
+  local id target
+  target=$(default_sink)
+  [[ -n $target ]] || return 0
+  id=$(node_id)
+  [[ -n $id ]] || return 0
+  pw-metadata -n filters "$id" filter.smart.target \
+    "{ \"node.name\": \"$target\" }" >/dev/null 2>&1 || true
+}
+
+carrying() {
+  local id="$1"
+  pw-dump Link 2>/dev/null \
+    | jq -e --argjson i "$id" 'any(.[]; .info["input-node-id"] == $i)' >/dev/null 2>&1
+}
+
+start_filter() {
+  local state="$1" target id i
+  target=$(default_sink)
+  [[ -n $target ]] || die "no default audio sink"
+  render_conf "$state" "$target"
+
+  if ! running; then
+    if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file" 2>/dev/null)" 2>/dev/null; then
+      kill -TERM "$(cat "$pid_file")" 2>/dev/null || true
+      sleep 0.1
+    fi
+    nohup pipewire -c "$conf_file" >/dev/null 2>&1 &
+    echo $! > "$pid_file"
+  fi
+
+  for ((i = 0; i < 40; i++)); do
+    id=$(node_id)
+    [[ -n $id ]] && break
+    sleep 0.05
+  done
+  [[ -n $id ]] || return 0
+
+  pw-metadata -n filters "$id" filter.smart.disabled false >/dev/null 2>&1 || true
+  retarget
+  push_gains "$state"
+  return 0
+}
+
+stop_filter() {
+  local id i
+  id=$(node_id)
+  if [[ -n $id ]]; then
+    pw-metadata -n filters "$id" filter.smart.disabled true >/dev/null 2>&1 || true
+    for ((i = 0; i < 40; i++)); do
+      carrying "$id" || break
+      sleep 0.05
+    done
+  fi
+
+  if [[ -f "$pid_file" ]]; then
+    local pid
+    pid=$(cat "$pid_file" 2>/dev/null || true)
+    if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+    rm -f "$pid_file"
+  fi
+  return 0
+}
+
+commit() {
+  local state="$1"
+  write_state "$state"
+  if [[ $(jq -r '.on' <<<"$state") == true ]]; then
+    start_filter "$state"
+  else
+    stop_filter
+  fi
+}
+
+# ── Presets ──────────────────────────────────────────────────────────────────
+
+preset_gains() {
+  case "$1" in
+    Flat)    echo "0 0 0 0 0 0 0 0 0 0" ;;
+    Bass)    echo "5 7 5 2 1 0 0 0 1 2" ;;
+    Treble)  echo "-2 -1 0 1 2 3 4 5 6 6" ;;
+    Vocal)   echo "-2 -1 1 3 5 5 4 2 1 0" ;;
+    Pop)     echo "2 4 2 0 1 2 4 2 1 2" ;;
+    Rock)    echo "5 4 2 -1 -2 -1 2 4 5 6" ;;
+    Jazz)    echo "3 3 1 1 1 1 2 1 2 3" ;;
+    Classic) echo "0 1 2 2 2 2 1 2 3 4" ;;
+    *)       return 1 ;;
+  esac
+}
+
+# ── CLI Interface ────────────────────────────────────────────────────────────
+
+cmd=${1:-get}
+case $cmd in
+  get|status)
+    state=$(read_state)
+    jq -c --argjson running "$(running && echo true || echo false)" \
+      --arg target "$(default_sink)" \
+      '. + {running: $running, target: $target}' <<<"$state"
+    ;;
+
+  set-band)
+    idx=${2:?band index 1-10}
+    db=${3:?gain in dB}
+    if ! [[ $idx =~ ^[0-9]+$ ]] || (( idx < 1 || idx > 10 )); then
+      die "band index must be 1-10"
+    fi
+    [[ $db =~ ^-?[0-9]+$ ]] || die "gain must be a whole number of dB"
+    (( db > 12 )) && db=12
+    (( db < -12 )) && db=-12
+    state=$(read_state)
+    state=$(jq -c --arg k "b$idx" --argjson v "$db" \
+      '.[$k] = $v | .preset = "Custom" | .on = true' <<<"$state")
+    commit "$state"
+    ;;
+
+  preset)
+    name=${2:?preset name}
+    row=$(preset_gains "$name") || die "unknown preset: $name"
+    read -r -a curve <<<"$row"
+    state=$(read_state)
+    for i in "${!curve[@]}"; do
+      state=$(jq -c --arg k "b$((i + 1))" --argjson v "${curve[$i]}" '.[$k] = $v' <<<"$state")
+    done
+    if [[ $name == Flat ]]; then
+      state=$(jq -c --arg p "$name" '.preset = $p | .on = false' <<<"$state")
+    else
+      state=$(jq -c --arg p "$name" '.preset = $p | .on = true' <<<"$state")
+    fi
+    commit "$state"
+    ;;
+
+  on|off)
+    state=$(read_state)
+    state=$(jq -c --argjson v "$([[ $cmd == on ]] && echo true || echo false)" '.on = $v' <<<"$state")
+    commit "$state"
+    ;;
+
+  apply)
+    commit "$(read_state)"
+    ;;
+
+  retarget)
+    if [[ $(jq -r '.on' <<<"$(read_state)") == true ]]; then
+      if running; then
+        retarget
+      else
+        commit "$(read_state)"
+      fi
+    fi
+    ;;
+
+  *)
+    die "unknown command: $cmd"
+    ;;
+esac

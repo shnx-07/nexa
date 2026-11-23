@@ -199,6 +199,13 @@ RowLayout {
         implicitWidth: workspaceRow.implicitWidth + 16
         implicitHeight: NexaUI.NexaTokens.controlHeightSm
 
+        Behavior on implicitWidth {
+            NumberAnimation {
+                duration: NexaUI.NexaMotion.durationNormal
+                easing.type: Easing.OutCubic
+            }
+        }
+
         NexaUI.NexaShadow {
             id: wsShadow
             targetItem: workspaceContainer
@@ -305,20 +312,20 @@ RowLayout {
 
                     width: {
                         if (isDots) {
-                            return (active ? 28 : 10) + 4
+                            return active ? 28 : 10
+                        } else if (root.workspaceStyle === "roman") {
+                            return 32
                         } else {
-                            return (active ? Math.max(34, wsText.implicitWidth + 20) : Math.max(22, wsText.implicitWidth + 10)) + 2
+                            return 26
                         }
                     }
                     height: NexaUI.NexaTokens.controlHeightSm
 
                     Behavior on width {
-                        enabled: NexaUI.NexaMotion.enabled && NexaUI.NexaMotion.useSpring("workspace")
-                        SpringAnimation {
-                            spring: NexaUI.NexaMotion.springStiffness
-                            damping: NexaUI.NexaMotion.springDamping
-                            mass: NexaUI.NexaMotion.springMass
-                            epsilon: 0.002
+                        enabled: NexaUI.NexaMotion.enabled
+                        NumberAnimation {
+                            duration: NexaUI.NexaMotion.durationNormal
+                            easing.type: Easing.OutCubic
                         }
                     }
 
@@ -326,19 +333,9 @@ RowLayout {
                         id: dotIndicator
 
                         anchors.centerIn: parent
-                        width: isDots ? (parent.width - 4) : (parent.width - 2)
-                        height: isDots ? 10 : 20
-                        radius: NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(height / 2, NexaUI.NexaTokens.radiusLg)
-
-                        Behavior on height {
-                            enabled: NexaUI.NexaMotion.enabled
-                            SpringAnimation {
-                                spring: NexaUI.NexaMotion.springStiffness
-                                damping: NexaUI.NexaMotion.springDamping
-                                mass: NexaUI.NexaMotion.springMass
-                                epsilon: 0.002
-                            }
-                        }
+                        width: parent.width - 2
+                        height: isDots ? 8 : 20
+                        radius: isDots ? (height / 2) : (NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(height / 2, NexaUI.NexaTokens.radiusLg))
 
                         color: {
                             if (isDots) {
@@ -362,25 +359,31 @@ RowLayout {
                             }
                         }
 
-                        border.width: !isDots && workspaceButton.occupied && !workspaceButton.active ? 1 : 0
-                        border.color: NexaUI.NexaColors.border
+                        border.width: isDots ? 0 : 1
+                        border.color: (!isDots && workspaceButton.occupied && !workspaceButton.active)
+                            ? NexaUI.NexaColors.border
+                            : "transparent"
 
-                        scale: mouse.pressed ? 0.88 : (mouse.containsMouse && !workspaceButton.active ? 1.12 : 1.0)
+                        scale: mouse.pressed ? 0.92 : 1.0
 
                         Behavior on color {
                             ColorAnimation {
                                 duration: NexaUI.NexaMotion.durationNormal
-                                easing.type: NexaUI.NexaMotion.decelerateEasing
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+
+                        Behavior on border.color {
+                            ColorAnimation {
+                                duration: NexaUI.NexaMotion.durationNormal
+                                easing.type: Easing.OutCubic
                             }
                         }
 
                         Behavior on scale {
-                            enabled: NexaUI.NexaMotion.enabled && NexaUI.NexaMotion.useSpring("workspace")
-                            SpringAnimation {
-                                spring: NexaUI.NexaMotion.springStiffness * 1.3
-                                damping: NexaUI.NexaMotion.springDamping
-                                mass: NexaUI.NexaMotion.springMass
-                                epsilon: 0.002
+                            NumberAnimation {
+                                duration: 100
+                                easing.type: Easing.OutQuad
                             }
                         }
 
@@ -393,7 +396,7 @@ RowLayout {
                             font.pixelSize: 11
                             font.weight: workspaceButton.active ? Font.Bold : Font.Medium
                             opacity: isDots ? 0.0 : (workspaceButton.active ? 1.0 : (workspaceButton.occupied ? 0.9 : 0.45))
-                            scale: workspaceButton.active ? 1.05 : 0.95
+                            scale: 1.0
 
                             color: {
                                 if (workspaceButton.active) {
@@ -407,25 +410,15 @@ RowLayout {
 
                             Behavior on color {
                                 ColorAnimation {
-                                    duration: NexaUI.NexaMotion.durationNormal
-                                    easing.type: NexaUI.NexaMotion.decelerateEasing
+                                    duration: NexaUI.NexaMotion.durationFast
+                                    easing.type: Easing.OutCubic
                                 }
                             }
 
                             Behavior on opacity {
                                 NumberAnimation {
                                     duration: NexaUI.NexaMotion.durationFast
-                                    easing.type: NexaUI.NexaMotion.decelerateEasing
-                                }
-                            }
-
-                            Behavior on scale {
-                                enabled: NexaUI.NexaMotion.enabled && NexaUI.NexaMotion.useSpring("workspace")
-                                SpringAnimation {
-                                    spring: NexaUI.NexaMotion.springStiffness
-                                    damping: NexaUI.NexaMotion.springDamping
-                                    mass: NexaUI.NexaMotion.springMass
-                                    epsilon: 0.002
+                                    easing.type: Easing.OutCubic
                                 }
                             }
                         }

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# NEXA Network Speedtest
+# ==============================================================================
+# Measures live download/upload throughput via Fast.com API
+# ==============================================================================
+
+set -euo pipefail
+direction=${1:-down}
+[[ $direction == down || $direction == up ]] || direction=down
+
+iface=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i=="dev"){print $(i+1);exit}}' || true)
+[[ -n $iface ]] || { echo '{"error":"No active network interface"}'; exit 1; }
+
+stat="/sys/class/net/$iface/statistics"
+[[ -r $stat/rx_bytes && -r $stat/tx_bytes ]] || { echo '{"error":"No network counters available"}'; exit 1; }
+
+url=$(curl -fsS --max-time 5 'https://api.fast.com/netflix/speedtest/v2?https=true&token=YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm&urlCount=1' 2>/dev/null | jq -r '.targets[0].url // empty' || true)
+[[ -n $url ]] || { echo '{"error":"Failed to fetch speed test endpoint"}'; exit 1; }
+
+pids=()
+cleanup() { for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; wait 2>/dev/null || true; }
+trap cleanup EXIT INT TERM
+
+for _ in 1 2 3 4; do
+  if [[ $direction == down ]]; then
+    (for _ in 1 2 3 4; do curl -fsS -o /dev/null "$url" || exit; done) &
+  else
+    (for _ in 1 2; do dd if=/dev/zero bs=1M count=32 2>/dev/null | curl -fsS -o /dev/null -X POST --data-binary @- "$url" || exit; done) &
+  fi
+  pids+=("$!")
+done
+
+file="$stat/rx_bytes"
+[[ $direction != up ]] || file="$stat/tx_bytes"
+before=$(<"$file")
+
+peak=0.0
+for _ in 1 2 3 4 5; do
+  sleep 1
+  after=$(<"$file")
+  speed=$(awk -v a="$after" -v b="$before" 'BEGIN{v=(a-b)*8/1000000; printf "%.1f", v}')
+  before=$after
+  printf '{"direction":"%s","current_mbps":%s}\n' "$direction" "$speed"
+  alive=0
+  for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null && alive=1; done
+  ((alive)) || break
+done

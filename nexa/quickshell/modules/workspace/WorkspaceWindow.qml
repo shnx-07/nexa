@@ -1,182 +1,72 @@
 import QtQuick
-import QtQuick.Controls
-
 import Quickshell
 import Quickshell.Wayland
 
 import "../../NewNexaUI" as NexaUI
 import "../appLauncher" as AppLauncher
 
-
 Item {
     id: root
 
     // ============================================================
-    // NEXA WORKSPACE WINDOW
-    //
-    // Visual / live-preview component.
-    // Coordinates and drag are managed in WorkspaceManager.
+    // INPUTS
     // ============================================================
-
-    // ============================================================
-    // INPUT
-    // ============================================================
-
-    property var windowData: null
+    required property var windowData
+    required property var overview
     property var toplevel: null
-    property var monitorData: null
-    property bool livePreview: false
+    property int workspaceId: -1
+    property string specialName: ""
+
+    readonly property bool isDraggingThis: Boolean(overview && overview.dragActive && overview.dragAddress === root.address)
 
     // ============================================================
-    // WORKSPACE GEOMETRY
+    // IDENTIFIERS & GEOMETRY
     // ============================================================
+    readonly property string address: windowData ? String(windowData.address || "") : ""
+    readonly property string appClass: windowData ? String(windowData.class || windowData.initialClass || "") : ""
+    readonly property string title: windowData ? String(windowData.title || "") : ""
+    readonly property bool isFocused: windowData ? (windowData.focused === true) : false
 
-    property real workspaceX: 0
-    property real workspaceY: 0
+    // Relative fractional position inside the workspace (0.0 to 1.0)
+    readonly property real relX: windowData ? (Number(windowData.relX) || 0) : 0
+    readonly property real relY: windowData ? (Number(windowData.relY) || 0) : 0
+    readonly property real relW: windowData ? (Number(windowData.relWidth) || 0.5) : 0.5
+    readonly property real relH: windowData ? (Number(windowData.relHeight) || 0.5) : 0.5
 
-    property real workspaceWidth: 1
-    property real workspaceHeight: 1
+    x: Math.round(relX * parent.width)
+    y: Math.round(relY * parent.height)
+    width: Math.min(parent.width - x, Math.max(32, Math.round(relW * parent.width)))
+    height: Math.min(parent.height - y, Math.max(24, Math.round(relH * parent.height)))
 
-    // Scale from real monitor coordinates to workspace preview
-    property real previewScaleX: 1
-    property real previewScaleY: 1
+    z: tileMouse.containsMouse ? 10 : (isFocused ? 5 : 2)
+    opacity: isDraggingThis ? 0.22 : 1.0
 
-    // ============================================================
-    // WINDOW STATE
-    // ============================================================
-
-    property bool hovered: false
-    property bool pressed: false
-    property bool dragInProgress: false
-
-    // ============================================================
-    // WINDOW INFORMATION
-    // ============================================================
-
-    readonly property string address:
-        windowData ? String(windowData.address || "") : ""
-
-    readonly property string appClass:
-        windowData ? String(windowData.class || "") : ""
-
-    readonly property string title:
-        windowData ? String(windowData.title || "") : ""
-
-    readonly property bool focused:
-        windowData ? windowData.focused === true : false
+    // Smooth movement animations when window layouts reflow
+    Behavior on x { NumberAnimation { duration: NexaUI.NexaMotion.durationNormal; easing.type: Easing.OutCubic } }
+    Behavior on y { NumberAnimation { duration: NexaUI.NexaMotion.durationNormal; easing.type: Easing.OutCubic } }
+    Behavior on width { NumberAnimation { duration: NexaUI.NexaMotion.durationNormal; easing.type: Easing.OutCubic } }
+    Behavior on height { NumberAnimation { duration: NexaUI.NexaMotion.durationNormal; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: NexaUI.NexaMotion.durationFast } }
 
     // ============================================================
-    // INITIAL POSITION
-    // Fit cleanly within workspace with zero outer bleed
+    // WINDOW SURFACE
     // ============================================================
-
-    readonly property real initX: {
-        if (!windowData || !monitorData)
-            return workspaceX
-
-        const monitorX = Number(monitorData.x || 0)
-        const windowX = Number(windowData.x || 0)
-
-        return workspaceX + Math.max(0, windowX - monitorX) * previewScaleX
-    }
-
-    readonly property real initY: {
-        if (!windowData || !monitorData)
-            return workspaceY
-
-        const monitorY = Number(monitorData.y || 0)
-        const windowY = Number(windowData.y || 0)
-
-        return workspaceY + Math.max(0, windowY - monitorY) * previewScaleY
-    }
-
-    readonly property real targetWidth: {
-        if (!windowData)
-            return 100
-
-        return Math.max(32, Number(windowData.width || 100) * previewScaleX)
-    }
-
-    readonly property real targetHeight: {
-        if (!windowData)
-            return 70
-
-        return Math.max(24, Number(windowData.height || 70) * previewScaleY)
-    }
-
-    // ============================================================
-    // DIMENSIONS & POSITION
-    // ============================================================
-
-    x: initX
-    y: initY
-
-    // Fit strictly inside workspace bounds
-    width: Math.min(targetWidth, Math.max(20, workspaceWidth - (initX - workspaceX)))
-    height: Math.min(targetHeight, Math.max(16, workspaceHeight - (initY - workspaceY)))
-
-    z: dragInProgress ? 1000 : (focused ? 20 : 10)
-
-    scale: dragInProgress ? 1.04 : (hovered ? 1.015 : 1.0)
-
-    Behavior on scale {
-        NumberAnimation {
-            duration: NexaUI.NexaMotion.durationFast
-            easing.type: NexaUI.NexaMotion.standardEasing
-        }
-    }
-
-    opacity: pressed ? 0.92 : 1.0
-
-    // ============================================================
-    // MOVEMENT ANIMATION
-    // ============================================================
-
-    Behavior on x {
-        enabled: !root.dragInProgress
-        NumberAnimation {
-            duration: NexaUI.NexaMotion.durationNormal
-            easing.type: NexaUI.NexaMotion.standardEasing
-        }
-    }
-
-    Behavior on y {
-        enabled: !root.dragInProgress
-        NumberAnimation {
-            duration: NexaUI.NexaMotion.durationNormal
-            easing.type: NexaUI.NexaMotion.standardEasing
-        }
-    }
-
-    // ============================================================
-    // WINDOW PREVIEW / CONTENT
-    // ============================================================
-
     Rectangle {
-        id: windowSurface
+        id: tileSurface
         anchors.fill: parent
-        radius: NexaUI.NexaTokens.radiusSm
+        radius: 4
         color: NexaUI.NexaColors.surfaceContainerLow
         clip: true
 
-        // Live Wayland Screencopy
-        ScreencopyView {
-            id: preview
-            anchors.fill: parent
-            captureSource: (root.livePreview && root.monitorData !== null) ? root.toplevel : null
-            live: root.livePreview && (root.toplevel !== null) && (root.monitorData !== null)
-            paintCursor: false
-        }
-
-        // Fallback when Screencopy is idle or unmapped
+        // App Icon Fallback (shown ONLY when toplevel is not captured)
         Column {
             anchors.centerIn: parent
-            spacing: 4
-            visible: !preview.hasContent
+            spacing: 3
+            visible: root.toplevel === null
 
             Image {
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.max(20, Math.min(36, root.width * 0.3, root.height * 0.3))
+                width: Math.max(20, Math.min(44, Math.min(root.width, root.height) * 0.45))
                 height: width
                 source: AppLauncher.AppRegistry.resolveAppIcon(root.appClass)
                 fillMode: Image.PreserveAspectFit
@@ -191,54 +81,56 @@ Item {
                 font.pixelSize: NexaUI.NexaTypography.size2Xs
                 elide: Text.ElideRight
                 maximumLineCount: 1
-                width: Math.min(implicitWidth, root.width - 8)
-                visible: root.height >= 42
+                width: Math.min(implicitWidth, root.width - 6)
+                visible: root.height >= 44
             }
         }
+
+        // Live Window Screencopy Capture (Ryoku One-Shot Pattern)
+        ScreencopyView {
+            id: screencopy
+            anchors.fill: parent
+            captureSource: (overview && overview.managerVisible && root.toplevel) ? root.toplevel : null
+            live: false
+            paintCursor: false
+            visible: root.toplevel !== null
+        }
     }
 
     // ============================================================
-    // BORDER & FOCUS OVERLAY
+    // BORDER & FOCUS OUTLINE (Ryoku-grade Razor Hairline)
     // ============================================================
-
     Rectangle {
+        id: outline
         anchors.fill: parent
-        radius: NexaUI.NexaTokens.radiusSm
-        color: root.pressed
-            ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16)
-            : (root.hovered ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.onSurface, 0.08) : "transparent")
-
-        border.width: root.focused ? NexaUI.NexaTokens.borderNormal : NexaUI.NexaTokens.borderThin
-        border.color: root.focused
+        radius: 4
+        color: "transparent"
+        border.width: (root.isFocused || tileMouse.containsMouse) ? 2 : 1
+        border.color: (root.isFocused || tileMouse.containsMouse)
             ? NexaUI.NexaColors.primary
-            : (root.hovered ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border)
+            : NexaUI.NexaColors.borderSubtle
+        z: 15
 
-        Behavior on color {
-            ColorAnimation { duration: NexaUI.NexaMotion.durationFast }
-        }
-
-        Behavior on border.color {
-            ColorAnimation { duration: NexaUI.NexaMotion.durationFast }
-        }
+        Behavior on border.color { ColorAnimation { duration: NexaUI.NexaMotion.durationFast } }
     }
 
     // ============================================================
-    // TITLE TOOLTIP ON HOVER
+    // HOVER TOOLTIP BAR (BOTTOM)
     // ============================================================
-
     Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        height: titleText.implicitHeight + 6
-        visible: root.hovered && root.title !== ""
-        color: NexaUI.NexaColors.scrim
-        radius: NexaUI.NexaTokens.radiusSm
+        height: Math.min(20, root.height * 0.35)
+        visible: tileMouse.containsMouse && root.title !== "" && root.height >= 36
+        color: Qt.rgba(0, 0, 0, 0.78)
+        radius: 4
+        z: 16
 
         Text {
-            id: titleText
             anchors.fill: parent
-            anchors.margins: 4
+            anchors.leftMargin: 6
+            anchors.rightMargin: 6
             verticalAlignment: Text.AlignVCenter
             text: root.title
             color: NexaUI.NexaColors.text
@@ -246,6 +138,97 @@ Item {
             font.pixelSize: NexaUI.NexaTypography.size2Xs
             elide: Text.ElideRight
             maximumLineCount: 1
+        }
+    }
+
+    // ============================================================
+    // HOVER CLOSE BUTTON (TOP-RIGHT)
+    // ============================================================
+    Rectangle {
+        id: closeBtn
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 4
+        width: 20
+        height: 20
+        radius: width / 2
+        z: 30
+        visible: (tileMouse.containsMouse || closeMa.containsMouse) && !root.isDraggingThis && root.width >= 40
+
+        color: closeMa.containsMouse ? NexaUI.NexaColors.primary : Qt.rgba(0, 0, 0, 0.75)
+        border.width: 1
+        border.color: closeMa.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
+
+        Text {
+            anchors.centerIn: parent
+            text: "✕"
+            font.pixelSize: 11
+            font.weight: Font.Bold
+            color: closeMa.containsMouse ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.text
+        }
+
+        MouseArea {
+            id: closeMa
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            acceptedButtons: Qt.LeftButton
+            onClicked: {
+                if (overview) overview.closeWindow(root.address)
+            }
+        }
+    }
+
+    // ============================================================
+    // INTERACTION MOUSE AREA (Ryoku PreventStealing Pattern)
+    // ============================================================
+    MouseArea {
+        id: tileMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        preventStealing: true
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        cursorShape: Qt.PointingHandCursor
+        z: 20
+
+        property real downX: 0
+        property real downY: 0
+        property bool armed: false
+        property int btn: Qt.LeftButton
+
+        onPressed: (mouse) => {
+            btn = mouse.button
+            armed = (mouse.button === Qt.LeftButton)
+            downX = mouse.x
+            downY = mouse.y
+        }
+
+        onPositionChanged: (mouse) => {
+            if (!armed || !overview || !overview.rootContainer) return
+            if (!overview.dragActive) {
+                const dist = Math.abs(mouse.x - downX) + Math.abs(mouse.y - downY)
+                if (dist < 6) return
+                overview.startDrag(root.address, root.appClass, root.title, root.toplevel, root.workspaceId, root.specialName)
+            }
+            const glob = tileMouse.mapToItem(overview.rootContainer, mouse.x, mouse.y)
+            overview.updateDrag(glob.x, glob.y)
+        }
+
+        onReleased: {
+            if (overview && overview.dragActive) {
+                overview.commitDrop()
+                overview.endDrag()
+            } else if (btn === Qt.RightButton && overview) {
+                overview.switchWorkspace(root.workspaceId)
+            } else if (armed && overview) {
+                overview.focusWindow(root.address)
+            }
+            armed = false
+        }
+
+        onCanceled: {
+            if (overview && overview.dragActive) overview.endDrag()
+            armed = false
         }
     }
 }

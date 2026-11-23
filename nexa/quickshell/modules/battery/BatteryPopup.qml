@@ -1,615 +1,398 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
-
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import "../../services" as Services
 import "../../NewNexaUI" as NexaUI
 
-PopupWindow {
+PanelWindow {
     id: root
 
-    property Item anchorItem
-    property string currentProfile: "balanced"
+    property Item anchorItem: null
+    property real targetX: 0
 
-    // ============================================================
-    // BATTERY STATE (RUST NEXAD BACKEND)
-    // ============================================================
-
-    readonly property int percent: Services.SystemState.batteryPercentage
-    readonly property bool charging: Services.SystemState.batteryCharging
-    readonly property real watts: Services.SystemState.batteryWatts
-    readonly property real health: Services.SystemState.batteryHealth
-    readonly property int timeToFull: Services.SystemState.batteryTimeToFull
-    readonly property int timeToEmpty: Services.SystemState.batteryTimeToEmpty
-
-    implicitWidth: 412
-    implicitHeight: 442
-
-    color: "transparent"
-    grabFocus: true
-
-    // ============================================================
-    // ANIMATED ARC PERCENT
-    // ============================================================
-
-    property real animatedPercent: 0
-
-    Behavior on animatedPercent {
-        NumberAnimation {
-            duration: 800
-            easing.type: Easing.OutQuint
+    function updatePosition() {
+        if (anchorItem) {
+            try {
+                let mapped = anchorItem.mapToItem(null, anchorItem.width / 2, 0)
+                if (mapped && isFinite(mapped.x) && mapped.x > 0) {
+                    root.targetX = mapped.x
+                }
+            } catch(e) {}
         }
-    }
-
-    Timer {
-        id: arcSweepTimer
-        interval: 80
-        repeat: false
-        onTriggered: root.animatedPercent = root.percent
     }
 
     onVisibleChanged: {
-        if (visible) {
-            root.animatedPercent = 0
-            arcSweepTimer.start()
-        }
+        if (visible) updatePosition()
     }
 
-    onPercentChanged: {
-        if (visible)
-            root.animatedPercent = root.percent
+    visible: false
+
+    anchors {
+        top: true
+        bottom: true
+        left: true
+        right: true
+    }
+    color: "transparent"
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.namespace: "nexa-battery"
+
+    // ────────────────────────────────────────────────────────────
+    // THEME COLORS & FONTS (Matching Ryoku 1:1)
+    // ────────────────────────────────────────────────────────────
+    readonly property color bg: NexaUI.NexaColors.surfaceContainerLow
+    readonly property color cardBorder: NexaUI.NexaColors.border
+    readonly property color ink: NexaUI.NexaColors.text
+    readonly property color sumi: NexaUI.NexaColors.mutedText
+    readonly property color sumiHi: NexaUI.NexaColors.text
+    readonly property color sep: NexaUI.NexaColors.borderSubtle
+    readonly property color fillIdle: NexaUI.NexaColors.surfaceContainerHigh
+    readonly property color fillHover: NexaUI.NexaColors.surfaceContainerHighest
+    readonly property color fillActive: NexaUI.NexaColors.primaryContainer
+    readonly property color seal: NexaUI.NexaColors.primary
+    readonly property string mono: NexaUI.NexaTypography.familyMono
+
+    // Battery Telemetry
+    readonly property int percent: Services.SystemState.batteryPercentage || 0
+    readonly property bool charging: Services.SystemState.batteryCharging || false
+    readonly property real watts: Services.SystemState.batteryWatts || 0
+    readonly property real health: Services.SystemState.batteryHealth || 100
+    readonly property int timeToFull: Services.SystemState.batteryTimeToFull || 0
+    readonly property int timeToEmpty: Services.SystemState.batteryTimeToEmpty || 0
+
+    property string powerProfile: "balanced" // "power-saver", "balanced", "performance"
+
+    function statusText() {
+        if (root.charging) return "Charging"
+        if (root.percent >= 100) return "Full"
+        return "Discharging"
     }
 
-    // ============================================================
-    // POSITION
-    // ============================================================
-
-    anchor {
-        item: root.anchorItem
-
-        rect.x:
-            root.anchorItem
-            ? root.anchorItem.width + 16
-            : 0
-
-        rect.y:
-            root.anchorItem
-            ? root.anchorItem.height
-              + NexaUI.NexaTokens.spacingSm - 16
-            : 0
-
-        rect.width: 1
-        rect.height: 1
-
-        edges:
-            Edges.Top | Edges.Left
-
-        gravity:
-            Edges.Bottom | Edges.Left
+    function timeRemainingText() {
+        let sec = root.charging ? root.timeToFull : root.timeToEmpty
+        if (!sec || sec <= 0) return ""
+        let h = Math.floor(sec / 3600)
+        let m = Math.floor((sec % 3600) / 60)
+        if (h > 0) return h + "h " + m + "m"
+        return m + "m"
     }
 
-    // ============================================================
-    // HELPERS
-    // ============================================================
-
-    function formatTime(seconds) {
-        if (!seconds || seconds <= 0)
-            return "Calculating…"
-
-        const hours = Math.floor(seconds / 3600)
-        const minutes = Math.floor((seconds % 3600) / 60)
-
-        return hours > 0
-            ? hours + "h " + minutes + "m"
-            : minutes + "m"
+    function setProfile(p) {
+        root.powerProfile = p
+        Quickshell.execDetached(["powerprofilesctl", "set", p])
     }
 
-    function setProfile(profile) {
-        profileProcess.exec([
-            Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad",
-            "power",
-            "profile",
-            profile
+    function openPowerSettings() {
+        root.visible = false
+        Quickshell.execDetached([
+            "qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell",
+            "ipc", "call", "settings", "openTab", "power"
         ])
-
-        currentProfile = profile
     }
 
-    Process {
-        id: profileProcess
-    }
-
-    // ============================================================
-    // MAIN PANEL
-    // ============================================================
-
-    NexaUI.NexaShadow {
-        id: panelShadow
-        targetItem: panel
-        elevation: 1
-        spread: 0.08
-    }
-
-    Rectangle {
-        id: panel
-
+    // Dismiss on outside click
+    MouseArea {
         anchors.fill: parent
-        anchors.margins: 16
+        onClicked: root.visible = false
+    }
 
-        radius: NexaUI.NexaTokens.radiusLg
-        color: NexaUI.NexaColors.surfaceContainer
+    // ────────────────────────────────────────────────────────────
+    // POPUP CARD
+    // ────────────────────────────────────────────────────────────
+    Item {
+        id: cardContainer
+        width: 300
+        height: cardColumn.implicitHeight + 24
 
-        border {
-            width: NexaUI.NexaTokens.borderThin
-            color: NexaUI.NexaColors.borderStrong
+        readonly property real screenW: (root.screen && root.screen.width > 0) ? root.screen.width : (root.width > 100 ? root.width : 1920)
+
+        x: {
+            let tx = root.targetX > 0 ? root.targetX : (screenW - width - 12)
+            return Math.round(Math.max(8, Math.min(tx - width / 2, screenW - width - 8)))
         }
-
-        NexaUI.NexaShaderSubstrate {
-            anchors.fill: parent
-            radius: panel.radius
-        }
-
-        // Apple / Tactile 4-stop Depth Micro-Gradient
-        Rectangle {
-            anchors.fill: parent
-            radius: panel.radius
-            antialiasing: panel.radius > 0
-            visible: NexaUI.NexaOptics.surface3DGradient && NexaUI.NexaOptics.gradientIntensity > 0.01
-            opacity: NexaUI.NexaOptics.gradientIntensity
-            gradient: Gradient {
-                GradientStop { position: 0.00; color: Qt.rgba(1, 1, 1, 0.055) }
-                GradientStop { position: 0.40; color: Qt.rgba(1, 1, 1, 0.012) }
-                GradientStop { position: 0.70; color: Qt.rgba(0, 0, 0, 0.000) }
-                GradientStop { position: 1.00; color: Qt.rgba(0, 0, 0, 0.140) }
-            }
-        }
-
-        // Top Chamfer Specular Highlight
-        Rectangle {
-            anchors.top: parent.top
-            anchors.topMargin: 1
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: panel.radius > 0 ? Math.max(0, parent.width - panel.radius * 1.6) : parent.width
-            height: 1
-            visible: NexaUI.NexaOptics.specularHighlight && NexaUI.NexaOptics.specularIntensity > 0.01
-            opacity: Math.min(1.0, NexaUI.NexaOptics.specularIntensity / 0.28)
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.32) }
-                GradientStop { position: 1.0; color: "transparent" }
-            }
-        }
-
-        scale: root.visible ? 1.0 : 0.97
+        y: root.visible ? 38 : 30
         opacity: root.visible ? 1.0 : 0.0
-        transformOrigin: Item.TopRight
 
-        Behavior on scale {
-            enabled: NexaUI.NexaMotion.enabled
-            SpringAnimation {
-                spring: NexaUI.NexaMotion.useSpring("popups") ? NexaUI.NexaMotion.springStiffness : 8.0
-                damping: NexaUI.NexaMotion.useSpring("popups") ? NexaUI.NexaMotion.springDamping : 1.0
-                mass: NexaUI.NexaMotion.springMass
-                epsilon: 0.002
-            }
+        Behavior on y {
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
         }
-
         Behavior on opacity {
-            NumberAnimation {
-                duration: NexaUI.NexaMotion.durationFast
-                easing.type: NexaUI.NexaMotion.easingStandard
-            }
+            NumberAnimation { duration: 140 }
         }
 
-        ColumnLayout {
-            anchors {
-                fill: parent
-                margins: NexaUI.NexaTokens.spacingMd
+        // Top pointer caret
+        Rectangle {
+            id: caret
+            width: 12
+            height: 12
+            x: {
+                let tx = root.targetX > 0 ? root.targetX : (cardContainer.x + cardContainer.width - 40)
+                return Math.round(Math.max(16, Math.min(cardContainer.width - 28, tx - cardContainer.x - 6)))
+            }
+            y: 2
+            rotation: 45
+            color: root.bg
+            border.color: root.cardBorder
+            border.width: 1
+            z: 2
+        }
+
+        Rectangle {
+            x: caret.x - 2
+            y: 6
+            width: 16
+            height: 6
+            color: root.bg
+            z: 3
+        }
+
+        // Card Body
+        Rectangle {
+            id: cardSurface
+            anchors.fill: parent
+            anchors.topMargin: 6
+            radius: 10
+            color: root.bg
+            border.color: root.cardBorder
+            border.width: 1
+            clip: true
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {}
             }
 
-            spacing: NexaUI.NexaTokens.spacingSm
-
-            // ====================================================
-            // SECTION 1 — BATTERY STATUS
-            // ====================================================
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 190
-                radius: NexaUI.NexaTokens.radiusMd
-                color: NexaUI.NexaColors.surfaceContainerHigh
-
-                border {
-                    width: NexaUI.NexaTokens.borderThin
-                    color: NexaUI.NexaColors.border
+            Column {
+                id: cardColumn
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    top: parent.top
+                    margins: 12
                 }
+                spacing: 8
 
-                ColumnLayout {
-                    anchors {
-                        fill: parent
-                        margins: NexaUI.NexaTokens.spacingMd
-                    }
-
-                    spacing: NexaUI.NexaTokens.spacingXs
-
-                    // ------------------------------------------------
-                    // HALF ARC
-                    // ------------------------------------------------
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 112
-
-                        Canvas {
-                            id: arc
-                            anchors.centerIn: parent
-                            width: 210
-                            height: 105
-
-                            onPaint: {
-                                const ctx = getContext("2d")
-                                ctx.clearRect(0, 0, width, height)
-
-                                const x = width / 2
-                                const y = height - 5
-                                const r = 78
-
-                                // Background arc
-                                ctx.beginPath()
-                                ctx.arc(x, y, r, Math.PI, Math.PI * 2)
-                                ctx.lineWidth = 10
-                                ctx.lineCap = "round"
-                                ctx.strokeStyle = NexaUI.NexaColors.surfaceContainerHighest
-                                ctx.stroke()
-
-                                // Active arc
-                                ctx.beginPath()
-                                ctx.arc(
-                                    x,
-                                    y,
-                                    r,
-                                    Math.PI,
-                                    Math.PI + Math.PI * root.animatedPercent / 100
-                                )
-                                ctx.lineWidth = 10
-                                ctx.lineCap = "round"
-                                ctx.strokeStyle =
-                                    root.charging
-                                    ? NexaUI.NexaColors.success
-                                    : root.percent <= 15
-                                        ? NexaUI.NexaColors.error
-                                        : root.percent <= 30
-                                            ? NexaUI.NexaColors.warning
-                                            : NexaUI.NexaColors.primary
-                                ctx.stroke()
-                            }
-
-                            Connections {
-                                target: root
-                                function onAnimatedPercentChanged() { arc.requestPaint() }
-                                function onPercentChanged() { arc.requestPaint() }
-                                function onChargingChanged() { arc.requestPaint() }
-                            }
-                        }
-
-                        Column {
-                            anchors {
-                                horizontalCenter: parent.horizontalCenter
-                                top: parent.top
-                                topMargin: 38
-                            }
-
-                            spacing: 1
-
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: root.percent + "%"
-                                color: NexaUI.NexaColors.text
-                                font {
-                                    family: NexaUI.NexaTypography.familyDisplay
-                                    pixelSize: 28
-                                    weight: NexaUI.NexaTypography.weightBold
-                                }
-                            }
-
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: root.charging
-                                    ? (root.percent >= 100 ? "Fully Charged" : "Charging")
-                                    : "On battery"
-                                color: root.charging
-                                    ? NexaUI.NexaColors.success
-                                    : NexaUI.NexaColors.mutedText
-                                font {
-                                    family: NexaUI.NexaTypography.familyBody
-                                    pixelSize: NexaUI.NexaTypography.sizeXs
-                                    weight: NexaUI.NexaTypography.weightMedium
-                                }
-                            }
-                        }
-                    }
-
-                    // ------------------------------------------------
-                    // LIVE INFORMATION
-                    // ------------------------------------------------
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: NexaUI.NexaTokens.spacingSm
-
-                        // Time
-                        Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: 48
-                            radius: NexaUI.NexaTokens.radiusSm
-                            color: NexaUI.NexaColors.surfaceContainerHighest
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: NexaUI.NexaColors.border
-
-                            Column {
-                                anchors {
-                                    left: parent.left
-                                    verticalCenter: parent.verticalCenter
-                                    leftMargin: NexaUI.NexaTokens.spacingSm
-                                }
-
-                                spacing: 1
-
-                                Text {
-                                    text: root.charging ? "Until full" : "Remaining"
-                                    color: NexaUI.NexaColors.mutedText
-                                    font {
-                                        family: NexaUI.NexaTypography.familyBody
-                                        pixelSize: NexaUI.NexaTypography.size2Xs
-                                    }
-                                }
-
-                                Text {
-                                    text: root.charging
-                                        ? root.formatTime(root.timeToFull)
-                                        : root.formatTime(root.timeToEmpty)
-                                    color: NexaUI.NexaColors.text
-                                    font {
-                                        family: NexaUI.NexaTypography.familyBody
-                                        pixelSize: NexaUI.NexaTypography.sizeSm
-                                        weight: NexaUI.NexaTypography.weightSemiBold
-                                    }
-                                }
-                            }
-                        }
-
-                        // Wattage
-                        Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: 48
-                            radius: NexaUI.NexaTokens.radiusSm
-                            color: NexaUI.NexaColors.surfaceContainerHighest
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: NexaUI.NexaColors.border
-
-                            Column {
-                                anchors {
-                                    left: parent.left
-                                    verticalCenter: parent.verticalCenter
-                                    leftMargin: NexaUI.NexaTokens.spacingSm
-                                }
-
-                                spacing: 1
-
-                                Text {
-                                    text: root.charging ? "Charge rate" : "Power draw"
-                                    color: NexaUI.NexaColors.mutedText
-                                    font {
-                                        family: NexaUI.NexaTypography.familyBody
-                                        pixelSize: NexaUI.NexaTypography.size2Xs
-                                    }
-                                }
-
-                                Text {
-                                    text: root.watts > 0
-                                        ? root.watts.toFixed(1) + " W"
-                                        : "—"
-                                    color: NexaUI.NexaColors.text
-                                    font {
-                                        family: NexaUI.NexaTypography.familyBody
-                                        pixelSize: NexaUI.NexaTypography.sizeSm
-                                        weight: NexaUI.NexaTypography.weightSemiBold
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ====================================================
-            // SECTION 2 — POWER PROFILE
-            // ====================================================
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 94
-                radius: NexaUI.NexaTokens.radiusMd
-                color: NexaUI.NexaColors.surfaceContainerHigh
-
-                border {
-                    width: NexaUI.NexaTokens.borderThin
-                    color: NexaUI.NexaColors.border
-                }
-
-                ColumnLayout {
-                    anchors {
-                        fill: parent
-                        margins: NexaUI.NexaTokens.spacingMd
-                    }
-
-                    spacing: NexaUI.NexaTokens.spacingSm
+                // ── 1. Header Row ────────────────────────────────────
+                Item {
+                    width: parent.width
+                    height: 20
 
                     Text {
-                        text: "Power Profile"
-                        color: NexaUI.NexaColors.text
-                        font {
-                            family: NexaUI.NexaTypography.familyBody
-                            pixelSize: NexaUI.NexaTypography.sizeSm
-                            weight: NexaUI.NexaTypography.weightSemiBold
-                        }
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Battery"
+                        color: root.ink
+                        font.family: root.mono
+                        font.pixelSize: 12
+                        font.letterSpacing: 1.5
+                        font.weight: Font.Medium
                     }
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: NexaUI.NexaTokens.spacingXs
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "✕"
+                        color: closeMouse.containsMouse ? root.seal : root.sumi
+                        font.pixelSize: 12
+
+                        MouseArea {
+                            id: closeMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.visible = false
+                        }
+                    }
+                }
+
+                Rectangle { width: parent.width; height: 1; color: root.sep }
+
+                // ── 2. Battery Meter ─────────────────────────────────
+                Item {
+                    width: parent.width
+                    height: 30
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.top
+                        text: root.percent + "%"
+                        color: root.seal
+                        font.family: root.mono
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        height: 8
+                        radius: 4
+                        color: root.fillActive
+
+                        Rectangle {
+                            width: Math.max(0, Math.min(parent.width, parent.width * (root.percent / 100.0)))
+                            height: parent.height
+                            radius: 4
+                            color: root.seal
+                            Behavior on width { NumberAnimation { duration: 300 } }
+                        }
+                    }
+                }
+
+                // ── 3. Status Rows ───────────────────────────────────
+                Column {
+                    width: parent.width
+                    spacing: 4
+
+                    Row {
+                        width: parent.width
+                        Text { text: "Status"; color: root.sumi; font.family: root.mono; font.pixelSize: 10; width: parent.width * 0.45 }
+                        Text { text: root.statusText(); color: root.charging ? root.seal : root.ink; font.family: root.mono; font.pixelSize: 10; font.weight: Font.Medium }
+                    }
+
+                    Row {
+                        width: parent.width
+                        visible: root.timeRemainingText() !== ""
+                        Text { text: root.charging ? "Time to full" : "Time left"; color: root.sumi; font.family: root.mono; font.pixelSize: 10; width: parent.width * 0.45 }
+                        Text { text: root.timeRemainingText(); color: root.ink; font.family: root.mono; font.pixelSize: 10 }
+                    }
+
+                    Row {
+                        width: parent.width
+                        visible: root.health > 0
+                        Text { text: "Health"; color: root.sumi; font.family: root.mono; font.pixelSize: 10; width: parent.width * 0.45 }
+                        Text { text: Math.round(root.health) + "%"; color: root.ink; font.family: root.mono; font.pixelSize: 10 }
+                    }
+
+                    Row {
+                        width: parent.width
+                        visible: root.watts > 0
+                        Text { text: root.charging ? "Charge rate" : "Power draw"; color: root.sumi; font.family: root.mono; font.pixelSize: 10; width: parent.width * 0.45 }
+                        Text { text: root.watts.toFixed(1) + " W"; color: root.ink; font.family: root.mono; font.pixelSize: 10 }
+                    }
+                }
+
+                Rectangle { width: parent.width; height: 1; color: root.sep }
+
+                // ── 4. Power Profile Mode ────────────────────────────
+                Column {
+                    width: parent.width
+                    spacing: 5
+
+                    Text {
+                        text: "POWER MODE"
+                        color: root.sumi
+                        font.family: root.mono
+                        font.pixelSize: 9
+                        font.letterSpacing: 1
+                    }
+
+                    Row {
+                        width: parent.width
+                        height: 26
+                        spacing: 4
 
                         Repeater {
                             model: [
-                                ["Saver", "power-saver"],
-                                ["Balanced", "balanced"],
-                                ["Performance", "performance"]
+                                { label: "Eco", value: "power-saver" },
+                                { label: "Balanced", value: "balanced" },
+                                { label: "Performance", value: "performance" }
                             ]
 
                             delegate: Rectangle {
-                                id: profileButton
+                                id: profBtn
                                 required property var modelData
 
-                                readonly property bool selected:
-                                    root.currentProfile === modelData[1]
-
-                                Layout.fillWidth: true
-                                implicitHeight: NexaUI.NexaTokens.controlHeightMd
-                                radius: NexaUI.NexaTokens.radiusSm
-
-                                color: selected
-                                    ? NexaUI.NexaColors.primary
-                                    : profileMouse.containsMouse
-                                        ? NexaUI.NexaColors.surfaceContainerHigh
-                                        : NexaUI.NexaColors.surfaceContainerHighest
-
-                                border.width: NexaUI.NexaTokens.borderThin
-                                border.color: selected
-                                    ? NexaUI.NexaColors.primary
-                                    : NexaUI.NexaColors.border
-
-                                scale: profileMouse.pressed
-                                    ? NexaUI.NexaMotion.scalePress
-                                    : 1.0
-
-                                Behavior on color {
-                                    ColorAnimation {
-                                        duration: NexaUI.NexaMotion.durationFast
-                                    }
-                                }
-
-                                Behavior on scale {
-                                    NumberAnimation {
-                                        duration: NexaUI.NexaMotion.durationFast
-                                        easing.type: NexaUI.NexaMotion.easingStandard
-                                    }
-                                }
+                                width: Math.floor((parent.width - 8) / 3)
+                                height: parent.height
+                                radius: 5
+                                readonly property bool active: root.powerProfile === modelData.value
+                                color: active ? root.fillActive : (profMouse.containsMouse ? root.fillHover : root.fillIdle)
+                                border.color: active ? root.seal : root.sep
+                                border.width: 1
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: profileButton.modelData[0]
-                                    color: profileButton.selected
-                                        ? NexaUI.NexaColors.onPrimary
-                                        : NexaUI.NexaColors.text
-                                    font {
-                                        family: NexaUI.NexaTypography.familyBody
-                                        pixelSize: NexaUI.NexaTypography.sizeXs
-                                        weight: NexaUI.NexaTypography.weightMedium
-                                    }
+                                    text: profBtn.modelData.label
+                                    color: profBtn.active ? root.seal : root.ink
+                                    font.family: root.mono
+                                    font.pixelSize: 9
+                                    font.weight: profBtn.active ? Font.Bold : Font.Normal
                                 }
 
                                 MouseArea {
-                                    id: profileMouse
+                                    id: profMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked:
-                                        root.setProfile(profileButton.modelData[1])
+                                    onClicked: root.setProfile(profBtn.modelData.value)
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // ====================================================
-            // SECTION 3 — BATTERY HEALTH
-            // ====================================================
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                radius: NexaUI.NexaTokens.radiusMd
-                color: NexaUI.NexaColors.surfaceContainerHigh
+                Rectangle { width: parent.width; height: 1; color: root.sep }
 
-                border {
-                    width: NexaUI.NexaTokens.borderThin
-                    color: NexaUI.NexaColors.border
-                }
+                // ── 5. Action Buttons ────────────────────────────────
+                Row {
+                    width: parent.width
+                    height: 28
+                    spacing: 6
 
-                ColumnLayout {
-                    anchors {
-                        fill: parent
-                        margins: NexaUI.NexaTokens.spacingMd
-                    }
-
-                    spacing: NexaUI.NexaTokens.spacingSm
-
-                    RowLayout {
-                        Layout.fillWidth: true
-
-                        Text {
-                            text: "Battery Health"
-                            color: NexaUI.NexaColors.text
-                            font {
-                                family: NexaUI.NexaTypography.familyBody
-                                pixelSize: NexaUI.NexaTypography.sizeSm
-                                weight: NexaUI.NexaTypography.weightSemiBold
-                            }
-                        }
-
-                        Item {
-                            Layout.fillWidth: true
-                        }
-
-                        Text {
-                            text: root.health > 0
-                                ? Math.round(root.health) + "%"
-                                : "Unavailable"
-                            color: NexaUI.NexaColors.mutedText
-                            font {
-                                family: NexaUI.NexaTypography.familyBody
-                                pixelSize: NexaUI.NexaTypography.sizeSm
-                                weight: NexaUI.NexaTypography.weightSemiBold
-                            }
-                        }
-                    }
-
-                    // ------------------------------------------------
-                    // HEALTH BAR
-                    // ------------------------------------------------
                     Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: 10
-                        radius: NexaUI.NexaTokens.radiusPill
-                        color: NexaUI.NexaColors.surfaceContainerHighest
+                        width: Math.floor((parent.width - 6) / 2)
+                        height: parent.height
+                        radius: 5
+                        color: btopMouse.containsMouse ? root.fillHover : root.fillIdle
+                        border.color: root.sep
+                        border.width: 1
 
-                        Rectangle {
-                            height: parent.height
-                            width: root.health > 0
-                                ? parent.width * Math.min(1, Math.max(0, root.health / 100))
-                                : 0
-                            radius: parent.radius
-                            color: root.health >= 80
-                                ? NexaUI.NexaColors.success
-                                : root.health >= 60
-                                    ? NexaUI.NexaColors.warning
-                                    : NexaUI.NexaColors.error
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Open btop"
+                            color: root.ink
+                            font.family: root.mono
+                            font.pixelSize: 9
+                        }
 
-                            Behavior on width {
-                                NumberAnimation {
-                                    duration: NexaUI.NexaMotion.durationSlow
-                                    easing.type: NexaUI.NexaMotion.easingStandard
-                                }
+                        MouseArea {
+                            id: btopMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.visible = false
+                                Quickshell.execDetached(["kitty", "btop"])
                             }
+                        }
+                    }
+
+                    Rectangle {
+                        width: Math.floor((parent.width - 6) / 2)
+                        height: parent.height
+                        radius: 5
+                        color: pwrSetMouse.containsMouse ? root.fillHover : root.seal
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Settings"
+                            color: NexaUI.NexaColors.onPrimary
+                            font.family: root.mono
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                        }
+
+                        MouseArea {
+                            id: pwrSetMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.openPowerSettings()
                         }
                     }
                 }

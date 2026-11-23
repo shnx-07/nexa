@@ -49,17 +49,23 @@ Item {
 
 
     function openPopup() {
-        popup.visible = true
+        if (popup) {
+            popup.updatePosition()
+            popup.visible = true
+        }
     }
 
 
     function closePopup() {
-        popup.visible = false
+        if (popup) popup.visible = false
     }
 
 
     function togglePopup() {
-        popup.visible = !popup.visible
+        if (popup) {
+            popup.updatePosition()
+            popup.visible = !popup.visible
+        }
     }
 
     property bool enablePopup: true
@@ -92,11 +98,9 @@ Item {
         return root.ssid ? (root.ssid + " · " + root.strength + "%") : (root.strength + "%")
     }
 
-    readonly property bool isExpanded: mouse.containsMouse || popup.visible
-    readonly property real contentLabelWidth: Math.min(maxTextWidth, labelText.implicitWidth)
-    readonly property real targetWidth: isExpanded
-        ? (compactWidth + NexaUI.NexaTokens.spacingXs + contentLabelWidth + NexaUI.NexaTokens.spacingXs)
-        : compactWidth
+    readonly property bool isExpanded: false
+    readonly property real contentLabelWidth: 0
+    readonly property real targetWidth: compactWidth
 
     implicitWidth: targetWidth
 
@@ -132,7 +136,7 @@ Item {
 
         color:
             (mouse.containsMouse || popup.visible)
-            ? NexaUI.NexaColors.hoverOverlay
+            ? NexaUI.NexaColors.surfaceContainerHighest
             : "transparent"
 
         scale:

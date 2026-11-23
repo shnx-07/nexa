@@ -270,14 +270,15 @@ impl DisplayConfigStore {
         // preferred resolution. Persisting it would corrupt future non-Mirror layouts.
         if mode != ProjectionMode::Mirror {
             for monitor in &snapshot.monitors {
-                if monitor.connected_in_drm
-                    && !monitor.is_ghost
-                    && !monitor.identity.edid_hash.is_empty()
-                {
-                    self.monitor_preferences.insert(
-                        monitor.identity.edid_hash.clone(),
-                        SavedMonitorPreference::from_monitor(monitor),
-                    );
+                if monitor.connected_in_drm && !monitor.is_ghost {
+                    let pref = SavedMonitorPreference::from_monitor(monitor);
+                    let id = monitor.identity.mon_id(&monitor.name);
+                    self.monitor_preferences.insert(id, pref.clone());
+
+                    if !monitor.identity.edid_hash.is_empty() {
+                        self.monitor_preferences
+                            .insert(monitor.identity.edid_hash.clone(), pref);
+                    }
                 }
             }
         }
@@ -299,13 +300,31 @@ impl DisplayConfigStore {
         );
     }
 
-    /// Looks up saved scale, transform, and mode spec for a given monitor.
+    /// Looks up saved scale, transform, and mode spec for a given monitor,
+    /// using hardware identity hierarchy (mon_id -> edid_hash -> make|model -> connector).
     pub fn preference_for_monitor(&self, monitor: &Monitor) -> Option<&SavedMonitorPreference> {
+        let id = monitor.identity.mon_id(&monitor.name);
+        if let Some(pref) = self.monitor_preferences.get(&id) {
+            return Some(pref);
+        }
+
         if !monitor.identity.edid_hash.is_empty() {
             if let Some(pref) = self.monitor_preferences.get(&monitor.identity.edid_hash) {
                 return Some(pref);
             }
         }
-        None
+
+        let id_mm = monitor.identity.id_mm();
+        if !id_mm.is_empty() && id_mm != "|" {
+            for (k, pref) in &self.monitor_preferences {
+                if k.starts_with(&id_mm)
+                    || (pref.make == monitor.identity.make && pref.model == monitor.identity.model)
+                {
+                    return Some(pref);
+                }
+            }
+        }
+
+        self.monitor_preferences.get(&monitor.name)
     }
 }

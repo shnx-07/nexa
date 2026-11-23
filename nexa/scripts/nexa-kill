@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Network Isolation / Kill-Switch for NEXA
+# Supports nmcli-based isolation and optional nftables drop rules
+set -euo pipefail
+
+action="${1:-status}"
+
+case "$action" in
+    on)
+        nmcli networking off 2>/dev/null || true
+        echo "on"
+        ;;
+    off)
+        nmcli networking on 2>/dev/null || true
+        echo "off"
+        ;;
+    status)
+        state=$(nmcli networking 2>/dev/null || echo "unknown")
+        if [[ "$state" == "disabled" ]]; then
+            echo "on"
+        elif [[ "$state" == "enabled" ]]; then
+            echo "off"
+        else
+            echo "unknown"
+        fi
+        ;;
+    *)
+        echo "Usage: nexa-kill <on|off|status>" >&2
+        exit 1
+        ;;
+esac

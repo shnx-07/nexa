@@ -221,8 +221,12 @@ Item {
     }
 
     function nextWallpaper() {
-        Quickshell.execDetached([root.nexad, "wallpaper", "apply", "next"])
+        Quickshell.execDetached([root.nexad, "wallpaper", "next"])
         refreshTimer.restart()
+    }
+
+    function openWallpaperGallery() {
+        Quickshell.execDetached(["quickshell", "ipc", "call", "wallpaper", "toggle"])
     }
 
     function setRounding(r) {
@@ -424,7 +428,6 @@ Item {
                         model: [
                             { id: "presets", label: "Presets", icon: "󰏘" },
                             { id: "wallpaper", label: "Wallpaper & Material", icon: "󰸉" },
-                            { id: "windows", label: "Windows & Effects", icon: "󰍹" },
                             { id: "filters", label: "Filters", icon: "󰹑" },
                             { id: "shaders", label: "Shaders & Glass", icon: "󰄛" }
                         ]
@@ -633,30 +636,11 @@ Item {
                 onSetWarmthRequested: w => root.setWarmth(w)
                 onSetGlassModeRequested: g => root.setGlassMode(g)
                 onShuffleWallpaperRequested: () => root.nextWallpaper()
+                onOpenGalleryRequested: () => root.openWallpaperGallery()
                 onApplyRequested: () => root.applyCurrentConfiguration()
             }
 
-            // 3. Windows & Effects View
-            ThemeViews.WindowsTab {
-                anchors.fill: parent
-                visible: root.activeSubTab === "windows"
-
-                windowRounding: root.windowRounding
-                nexaRounding: root.nexaRounding
-                islandRounding: NexaUI.NexaTokens.islandRounding
-                windowBorderSize: root.windowBorderSize
-                windowGlow: root.windowGlow
-                windowDim: root.windowDim
-
-                onSetRoundingRequested: r => root.setRounding(r)
-                onSetNexaRoundingRequested: nr => root.setNexaRounding(nr)
-                onSetIslandRoundingRequested: ir => NexaUI.NexaTokens.setIslandRounding(ir)
-                onSetBorderSizeRequested: b => root.setBorderSize(b)
-                onSetWindowGlowRequested: g => root.setWindowGlow(g)
-                onSetWindowDimRequested: d => root.setWindowDim(d)
-            }
-
-            // 4. Screen Filters View
+            // 3. Screen Filters View
             ThemeViews.FiltersTab {
                 anchors.fill: parent
                 visible: root.activeSubTab === "filters"

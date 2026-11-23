@@ -26,8 +26,33 @@ local fileManager = FILE_MANAGER or "dolphin"
 local browser = BROWSER or "zen-browser"
 local music = MUSIC or "spotify"
 
--- Path to the compiled Nexa Rust backend binary
-local nexad = (os.getenv("HOME") or "") .. "/.config/nexa/rust/target/release/nexad"
+-- Path to the compiled Nexa Rust backend binary (standard XDG ~/.config/nexa)
+local home = os.getenv("HOME") or ""
+local config_home = os.getenv("XDG_CONFIG_HOME") or (home .. "/.config")
+local nexad = config_home .. "/nexa/rust/target/release/nexad"
+
+local function file_exists(path)
+	local f = io.open(path, "r")
+	if f then
+		f:close()
+		return true
+	end
+	return false
+end
+
+if not file_exists(nexad) then
+	if file_exists(config_home .. "/nexa/bin/nexad") then
+		nexad = config_home .. "/nexa/bin/nexad"
+	elseif file_exists(home .. "/.local/bin/nexad") then
+		nexad = home .. "/.local/bin/nexad"
+	elseif file_exists("/usr/local/bin/nexad") then
+		nexad = "/usr/local/bin/nexad"
+	elseif file_exists("/usr/bin/nexad") then
+		nexad = "/usr/bin/nexad"
+	end
+end
+
+local game_mode_script = config_home .. "/nexa/scripts/nexa-game-mode"
 
 -- ==============================================================================
 -- 1. TERMINAL & SCRATCHPAD (SUPER + Return / SUPER + SHIFT + Return)
@@ -96,9 +121,23 @@ hl.bind(MOD .. " + M", hl.dsp.exec_cmd(nexad .. " hypr scratchpad music"))
 -- ==============================================================================
 -- 3. NEXA DESKTOP UI & UTILITIES
 -- ==============================================================================
+-- Controls / Quick Management Center (SUPER + C / SUPER + N)
+hl.bind(MOD .. " + C", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
+hl.bind(MOD .. " + N", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
+
+-- Settings Hub (SUPER + ,)
+hl.bind(MOD .. " + comma", hl.dsp.exec_cmd(nexad .. " qs settings toggleWindow"))
+
+-- Workspace Manager / Expo Overview (SUPER + TAB / SUPER + SHIFT + W / SUPER + O)
+hl.bind(MOD .. " + TAB", hl.dsp.exec_cmd(nexad .. " qs workspaceManager toggle"))
+hl.bind(MOD .. " + SHIFT + W", hl.dsp.exec_cmd(nexad .. " qs workspaceManager toggle"))
+hl.bind(MOD .. " + O", hl.dsp.exec_cmd(nexad .. " qs workspaceManager toggle"))
+
+-- Dedicated Zero-Latency Game Mode (SUPER + ALT + G)
+hl.bind(MOD .. " + ALT + G", hl.dsp.exec_cmd("bash " .. game_mode_script .. " toggle"))
+
 -- Wallpaper Picker & Manager
 hl.bind("SUPER + W", hl.dsp.global("nexa:wallpaper"))
-hl.bind(MOD .. " + SHIFT + W", hl.dsp.exec_cmd(nexad .. " qs workspaceManager toggle"))
 
 -- Dynamic Island Search Palette
 hl.bind(MOD .. " + SPACE", hl.dsp.exec_cmd(nexad .. " island search"))
@@ -157,14 +196,9 @@ for workspace = 1, 10 do
 	hl.bind(MOD .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = workspace }))
 end
 
--- Cycle Workspaces
--- hl.bind(MOD .. " + TAB", hl.dsp.focus({ workspace = "e+1" }))
-hl.bind(MOD .. " + TAB", function()
-	if hl.plugin and hl.plugin.scrolloverview and hl.plugin.scrolloverview.overview then
-		hl.plugin.scrolloverview.overview("toggle")
-	end
-end)
-hl.bind(MOD .. " + SHIFT + TAB", hl.dsp.focus({ workspace = "e-1" }))
+-- Cycle Workspaces (ALT + TAB / ALT + SHIFT + TAB)
+hl.bind("ALT + TAB", hl.dsp.focus({ workspace = "e+1" }))
+hl.bind("ALT + SHIFT + TAB", hl.dsp.focus({ workspace = "e-1" }))
 hl.bind(MOD .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
 hl.bind(MOD .. " + mouse_up", hl.dsp.focus({ workspace = "e-1" }))
 

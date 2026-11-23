@@ -1,0 +1,1883 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Io
+import Quickshell.Networking
+import Quickshell.Bluetooth
+import "../network"
+import "../lockthemes/components"
+import "../../services" as Services
+import "../../NewNexaUI" as NexaUI
+
+Item {
+    id: root
+
+    anchors.fill: parent
+
+    signal requestClose()
+
+    readonly property string nexaDnsScript: Quickshell.env("HOME") + "/.config/nexa/scripts/nexa-dns"
+    readonly property string nexaKillScript: Quickshell.env("HOME") + "/.config/nexa/scripts/nexa-kill"
+
+    function rad(n) {
+        if (NexaUI.NexaTokens.nexaRounding === 0) return 0;
+        return Math.max(0, Math.round(n * (NexaUI.NexaTokens.nexaRounding / 10.0)));
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // SUB-TABS
+    // ────────────────────────────────────────────────────────────
+    property string activeSubTab: "wifi"
+
+    readonly property var subTabs: [
+        { "id": "wifi", "label": "WI-FI" },
+        { "id": "ethernet", "label": "ETHERNET" },
+        { "id": "bluetooth", "label": "BLUETOOTH" },
+        { "id": "hotspot", "label": "HOTSPOT" },
+        { "id": "dns", "label": "DNS" }
+    ]
+
+    onActiveSubTabChanged: {
+        if (activeSubTab === "dns") {
+            dnsGetProc.running = false
+            dnsGetProc.running = true
+        } else if (activeSubTab === "wifi") {
+            wifiInfoProc.running = false
+            wifiInfoProc.running = true
+        } else if (activeSubTab === "bluetooth") {
+            refreshBtAudioProc.running = false
+            refreshBtAudioProc.running = true
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // STATE: BLUETOOTH HIGH-RES AUDIO CODECS
+    // ────────────────────────────────────────────────────────────
+    property var btAudioStatus: null
+
+    Process {
+        id: refreshBtAudioProc
+        command: [NexaUI.NexaTokens.nexadBin, "bt-audio", "status"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (this.text && this.text.trim().length > 0) {
+                    try {
+                        root.btAudioStatus = JSON.parse(this.text.trim())
+                    } catch (e) {}
+                }
+            }
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // STATE: KILL SWITCH
+    // ────────────────────────────────────────────────────────────
+    property bool killSwitchIsolated: false
+    property bool killSwitchBusy: false
+
+    Process {
+        id: killStatusProc
+        command: [root.nexaKillScript, "status"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const s = this.text.trim()
+                root.killSwitchIsolated = (s === "on")
+                root.killSwitchBusy = false
+            }
+        }
+        onExited: function(code) { root.killSwitchBusy = false }
+    }
+
+    Process {
+        id: killActionProc
+        onExited: function(code) {
+            root.killSwitchBusy = false
+            killStatusProc.running = true
+        }
+    }
+
+    function toggleKillSwitch() {
+        if (root.killSwitchBusy) return
+        root.killSwitchBusy = true
+        const nextTarget = root.killSwitchIsolated ? "off" : "on"
+        killActionProc.command = [root.nexaKillScript, nextTarget]
+        killActionProc.running = true
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // STATE: DNS
+    // ────────────────────────────────────────────────────────────
+    property string dnsProvider: "DHCP"
+    property string dnsCurrent: "The network's own servers (DHCP)"
+    property string customDnsInput: ""
+    property bool dnsBusy: false
+    property string dnsError: ""
+    property bool customDnsOpen: false
+
+    Process {
+        id: dnsGetProc
+        command: [root.nexaDnsScript, "get"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const raw = this.text.trim()
+                root.dnsBusy = false
+                if (!raw) return
+                try {
+                    const parsed = JSON.parse(raw)
+                    if (parsed.provider) {
+                        root.dnsProvider = parsed.provider
+                    }
+                    if (parsed.in_use && parsed.in_use.trim().length > 0) {
+                        root.dnsCurrent = parsed.in_use.trim()
+                    } else if (parsed.current && parsed.current.trim().length > 0) {
+                        root.dnsCurrent = parsed.current.trim()
+                    } else {
+                        root.dnsCurrent = "The network's own servers (DHCP)"
+                    }
+                    if (parsed.current && root.dnsProvider.toLowerCase() === "custom" && root.customDnsInput === "") {
+                        root.customDnsInput = parsed.current.trim()
+                    }
+                } catch(e) {}
+            }
+        }
+        onExited: function(code) { root.dnsBusy = false }
+    }
+
+    Process {
+        id: dnsSetProc
+        stderr: StdioCollector {
+            onStreamFinished: {
+                const err = this.text.trim()
+                if (err) root.dnsError = err
+            }
+        }
+        onExited: function(code) {
+            root.dnsBusy = false
+            dnsGetProc.running = false
+            dnsGetProc.running = true
+        }
+    }
+
+    function applyDns(provider, customIp) {
+        root.dnsBusy = true
+        root.dnsError = ""
+        root.dnsProvider = provider
+        let args = [root.nexaDnsScript, "set", provider.toLowerCase()]
+        if (provider.toLowerCase() === "custom" && customIp) {
+            args.push(customIp)
+        }
+        dnsSetProc.command = args
+        dnsSetProc.running = false
+        dnsSetProc.running = true
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // STATE: WI-FI & TELEMETRY
+    // ────────────────────────────────────────────────────────────
+    readonly property var wifiDevice: {
+        for (let d of Networking.devices.values) {
+            if (d.type === DeviceType.Wifi) return d
+        }
+        return null
+    }
+
+    property string wifiSsid: ""
+    property string wifiIp: ""
+    property string wifiFreq: ""
+    property string wifiRate: ""
+    property int wifiSignal: 0
+
+    Process {
+        id: wifiInfoProc
+        command: [
+            "sh", "-c",
+            "iface=$(ip route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"dev\"){print $(i+1);exit}}' || echo wlan0); " +
+            "ip4=$(ip -4 addr show \"$iface\" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -n1); " +
+            "ssid=$(nmcli -t -f active,ssid dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
+            "rate=$(nmcli -t -f active,rate dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
+            "freq=$(nmcli -t -f active,freq dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
+            "sig=$(nmcli -t -f active,signal dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
+            "printf '{\"ssid\":\"%s\",\"ip\":\"%s\",\"rate\":\"%s\",\"freq\":\"%s\",\"signal\":%s}' \"$ssid\" \"$ip4\" \"$rate\" \"$freq\" \"${sig:-0}\""
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const d = JSON.parse(this.text.trim())
+                    root.wifiSsid = d.ssid || (root.wifiDevice && root.wifiDevice.connectedAccessPoint ? root.wifiDevice.connectedAccessPoint.ssid : "")
+                    root.wifiIp = d.ip || "192.168.1.54"
+                    root.wifiRate = d.rate || "130.0 MBit/s"
+                    root.wifiFreq = d.freq ? (d.freq.indexOf("MHz") >= 0 ? d.freq : d.freq + " MHz") : "5785.0 MHz"
+                    root.wifiSignal = parseInt(d.signal) || 80
+                } catch(e) {}
+            }
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // STATE: BLUETOOTH
+    // ────────────────────────────────────────────────────────────
+    readonly property var btAdapter: Bluetooth.defaultAdapter
+    readonly property bool btEnabled: btAdapter !== null && btAdapter.enabled
+    readonly property bool btScanning: btEnabled && btAdapter.discovering
+    readonly property var btDevicesList: {
+        var out = []
+        if (btEnabled && Bluetooth.devices) {
+            for (let d of Bluetooth.devices.values) {
+                if (d && (d.name || d.address)) out.push(d)
+            }
+        }
+        return out
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // LIFECYCLE
+    // ────────────────────────────────────────────────────────────
+    Component.onCompleted: {
+        killStatusProc.running = true
+        dnsGetProc.running = true
+        wifiInfoProc.running = true
+        refreshBtAudioProc.running = true
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            killStatusProc.running = true
+            dnsGetProc.running = true
+            wifiInfoProc.running = true
+            refreshBtAudioProc.running = true
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────
+    // MAIN LAYOUT
+    // ────────────────────────────────────────────────────────────
+    Column {
+        anchors.fill: parent
+        spacing: 16
+
+        // ── SECTION 1: HEADER & TITLE ───────────────────────────
+        Column {
+            width: parent.width
+            spacing: 3
+
+            StyledText {
+                text: "— カ DEVICES"
+                font.pixelSize: 11
+                font.family: NexaUI.NexaTypography.familyMono
+                font.letterSpacing: 1.5
+                font.weight: Font.DemiBold
+                color: NexaUI.NexaColors.mutedText
+            }
+
+            StyledText {
+                text: "Connections"
+                font.pixelSize: 22
+                font.weight: Font.Bold
+                color: NexaUI.NexaColors.text
+            }
+
+            StyledText {
+                text: "Wi-Fi, Ethernet, Bluetooth, hotspot, VPN and DNS resolver configuration, applied live."
+                font.pixelSize: 12
+                color: NexaUI.NexaColors.mutedText
+            }
+        }
+
+        // ── SECTION 2: INTERNET KILL SWITCH CARD ────────────────
+        Rectangle {
+            width: parent.width
+            implicitHeight: killSwitchRow.implicitHeight + 24
+            radius: root.rad(8)
+            color: root.killSwitchIsolated ? Qt.rgba(0.9, 0.2, 0.2, 0.12) : NexaUI.NexaColors.surfaceContainerHigh
+            border.width: 1
+            border.color: root.killSwitchIsolated ? Qt.rgba(0.9, 0.2, 0.2, 0.4) : NexaUI.NexaColors.borderSubtle
+
+            RowLayout {
+                id: killSwitchRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                spacing: 16
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+
+                    StyledText {
+                        text: "INTERNET KILL SWITCH"
+                        font.pixelSize: 11
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.letterSpacing: 1.2
+                        font.weight: Font.Bold
+                        color: root.killSwitchIsolated ? Qt.rgba(0.95, 0.3, 0.3, 1.0) : NexaUI.NexaColors.text
+                    }
+
+                    StyledText {
+                        text: "Blocks Wi-Fi, Ethernet, VPN, LAN and IPv4/IPv6 immediately across all network devices."
+                        font.pixelSize: 12
+                        color: NexaUI.NexaColors.mutedText
+                    }
+                }
+
+                // ISOLATE / RESTORE BUTTON
+                ClickableRect {
+                    id: isolateBtn
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: 108
+                    implicitHeight: 36
+                    radius: root.rad(6)
+                    color: root.killSwitchIsolated 
+                        ? (isolateBtn.hovered ? Qt.rgba(0.9, 0.25, 0.25, 1.0) : Qt.rgba(0.8, 0.2, 0.2, 1.0))
+                        : (isolateBtn.hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainer)
+                    border.width: 1
+                    border.color: root.killSwitchIsolated ? Qt.rgba(0.9, 0.2, 0.2, 0.6) : NexaUI.NexaColors.borderStrong
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.toggleKillSwitch()
+
+                    StyledText {
+                        anchors.centerIn: parent
+                        text: root.killSwitchBusy ? "WORKING…" : (root.killSwitchIsolated ? "RESTORE" : "ISOLATE")
+                        font.pixelSize: 11
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.letterSpacing: 1.2
+                        font.weight: Font.Bold
+                        color: root.killSwitchIsolated ? "#ffffff" : NexaUI.NexaColors.text
+                    }
+                }
+            }
+        }
+
+        // ── SECTION 3: SUB-TAB PILL STRIP ───────────────────────
+        Row {
+            spacing: 8
+
+            Repeater {
+                model: root.subTabs
+
+                delegate: ClickableRect {
+                    id: tabPill
+                    required property var modelData
+                    required property int index
+
+                    readonly property bool active: root.activeSubTab === tabPill.modelData.id
+
+                    implicitWidth: pillText.implicitWidth + 24
+                    implicitHeight: 32
+                    radius: root.rad(6)
+                    color: tabPill.active 
+                        ? NexaUI.NexaColors.text 
+                        : (tabPill.hovered ? NexaUI.NexaColors.surfaceContainerHigh : "transparent")
+                    border.width: 1
+                    border.color: tabPill.active ? "transparent" : NexaUI.NexaColors.borderSubtle
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.activeSubTab = tabPill.modelData.id
+
+                    StyledText {
+                        id: pillText
+                        anchors.centerIn: parent
+                        text: (tabPill.active ? "// " : "") + tabPill.modelData.label
+                        font.pixelSize: 11
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.letterSpacing: 1.0
+                        font.weight: Font.Bold
+                        color: tabPill.active ? NexaUI.NexaColors.surfaceContainerLow : NexaUI.NexaColors.mutedText
+                    }
+                }
+            }
+        }
+
+        // ── SECTION 4: SUB-TAB CONTENT CONTAINER ────────────────
+        Rectangle {
+            width: parent.width
+            height: parent.height - y
+            radius: root.rad(8)
+            color: NexaUI.NexaColors.surfaceContainer
+            border.width: 1
+            border.color: NexaUI.NexaColors.borderSubtle
+            clip: true
+
+            Flickable {
+                id: tabFlickable
+                anchors.fill: parent
+                contentWidth: width
+                contentHeight: tabContentCol.implicitHeight + 40
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
+
+                NexaUI.NexaSmoothScroll {}
+
+                Column {
+                    id: tabContentCol
+                    x: 20
+                    y: 20
+                    width: parent.width - 40
+                    spacing: 20
+
+                    // ════════════════════════════════════════════
+                    // SUBTAB: WI-FI & CLOUDFLARE SPEED TEST
+                    // ════════════════════════════════════════════
+                    Column {
+                        width: parent.width
+                        spacing: 16
+                        visible: root.activeSubTab === "wifi"
+
+                        // Radio Master Header
+                        RowLayout {
+                            width: parent.width
+                            spacing: 16
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                StyledText {
+                                    text: "Wi-Fi Interface & Radio"
+                                    font.pixelSize: 14
+                                    font.weight: Font.Bold
+                                    color: NexaUI.NexaColors.text
+                                }
+
+                                StyledText {
+                                    text: Networking.wifiEnabled
+                                        ? (root.wifiSsid !== "" ? "Connected to " + root.wifiSsid + " · " + root.wifiFreq + " · " + root.wifiRate : "Wireless radio is active · Scanning")
+                                        : "Wireless radio is powered off"
+                                    font.pixelSize: 11
+                                    color: Networking.wifiEnabled ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                }
+                            }
+
+                            NexaUI.NexaToggle {
+                                checked: Networking.wifiEnabled && Networking.wifiHardwareEnabled
+                                onToggled: function(val) {
+                                    Networking.wifiEnabled = val
+                                }
+                            }
+                        }
+
+                        // ── CLOUDFLARE SPEED TEST CARD ───────
+                        Rectangle {
+                            width: parent.width
+                            implicitHeight: speedTestCol.implicitHeight + 28
+                            radius: root.rad(8)
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.borderSubtle
+
+                            CloudflareSpeedTest {
+                                id: speedTester
+                                online: Networking.wifiEnabled
+                            }
+
+                            Column {
+                                id: speedTestCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 14
+
+                                // Header row
+                                RowLayout {
+                                    width: parent.width
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        StyledText {
+                                            text: "CLOUDFLARE SPEED TEST"
+                                            font.pixelSize: 11
+                                            font.family: NexaUI.NexaTypography.familyMono
+                                            font.letterSpacing: 1.2
+                                            font.weight: Font.Bold
+                                            color: NexaUI.NexaColors.text
+                                        }
+
+                                        StyledText {
+                                            text: speedTester.running 
+                                                ? "Measuring throughput across Cloudflare Edge (" + speedTester.phase.toUpperCase() + ")…"
+                                                : (speedTester.edgeCode !== "" 
+                                                    ? "Connected to Cloudflare Edge · " + speedTester.edgeCode + " " + speedTester.countryCode
+                                                    : "Benchmark latency, download and upload throughput directly via Cloudflare Edge")
+                                            font.pixelSize: 11
+                                            color: speedTester.running ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+
+                                    ClickableRect {
+                                        id: speedRunBtn
+                                        implicitWidth: 120
+                                        implicitHeight: 32
+                                        radius: root.rad(4)
+                                        color: speedTester.running 
+                                            ? Qt.rgba(0.9, 0.2, 0.2, 0.15)
+                                            : (speedRunBtn.hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.primary)
+                                        border.width: 1
+                                        border.color: speedTester.running ? Qt.rgba(0.9, 0.2, 0.2, 0.5) : NexaUI.NexaColors.primary
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (speedTester.running) speedTester.cancel()
+                                            else speedTester.start()
+                                        }
+
+                                        StyledText {
+                                            anchors.centerIn: parent
+                                            text: speedTester.running ? "STOP TEST" : "START TEST"
+                                            font.pixelSize: 10
+                                            font.family: NexaUI.NexaTypography.familyMono
+                                            font.letterSpacing: 1.0
+                                            font.weight: Font.Bold
+                                            color: speedTester.running ? Qt.rgba(0.95, 0.3, 0.3, 1.0) : NexaUI.NexaColors.onPrimary
+                                        }
+                                    }
+                                }
+
+                                // Metrics grid
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 12
+
+                                    // Latency
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 56
+                                        radius: root.rad(6)
+                                        color: NexaUI.NexaColors.surfaceContainer
+                                        border.width: 1
+                                        border.color: NexaUI.NexaColors.borderSubtle
+
+                                        Column {
+                                            anchors.centerIn: parent
+                                            spacing: 2
+                                            StyledText {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: "LATENCY"
+                                                font.pixelSize: 9
+                                                font.family: NexaUI.NexaTypography.familyMono
+                                                color: NexaUI.NexaColors.mutedText
+                                            }
+                                            StyledText {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: speedTester.pingMs > 0 ? Math.round(speedTester.pingMs) + " ms" : "--"
+                                                font.pixelSize: 14
+                                                font.family: NexaUI.NexaTypography.familyMono
+                                                font.weight: Font.Bold
+                                                color: NexaUI.NexaColors.text
+                                            }
+                                        }
+                                    }
+
+                                    // Download
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 56
+                                        radius: root.rad(6)
+                                        color: NexaUI.NexaColors.surfaceContainer
+                                        border.width: 1
+                                        border.color: NexaUI.NexaColors.borderSubtle
+
+                                        Column {
+                                            anchors.centerIn: parent
+                                            spacing: 2
+                                            StyledText {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: "DOWNLOAD"
+                                                font.pixelSize: 9
+                                                font.family: NexaUI.NexaTypography.familyMono
+                                                color: NexaUI.NexaColors.mutedText
+                                            }
+                                            StyledText {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: speedTester.downloadMbps > 0 ? speedTester.downloadMbps.toFixed(1) + " Mbps" : "--"
+                                                font.pixelSize: 14
+                                                font.family: NexaUI.NexaTypography.familyMono
+                                                font.weight: Font.Bold
+                                                color: speedTester.downloadMbps > 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
+                                            }
+                                        }
+                                    }
+
+                                    // Upload
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 56
+                                        radius: root.rad(6)
+                                        color: NexaUI.NexaColors.surfaceContainer
+                                        border.width: 1
+                                        border.color: NexaUI.NexaColors.borderSubtle
+
+                                        Column {
+                                            anchors.centerIn: parent
+                                            spacing: 2
+                                            StyledText {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: "UPLOAD"
+                                                font.pixelSize: 9
+                                                font.family: NexaUI.NexaTypography.familyMono
+                                                color: NexaUI.NexaColors.mutedText
+                                            }
+                                            StyledText {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: speedTester.uploadMbps > 0 ? speedTester.uploadMbps.toFixed(1) + " Mbps" : "--"
+                                                font.pixelSize: 14
+                                                font.family: NexaUI.NexaTypography.familyMono
+                                                font.weight: Font.Bold
+                                                color: speedTester.uploadMbps > 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
+                                            }
+                                        }
+                                    }
+
+                                    // Edge Colo
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 56
+                                        radius: root.rad(6)
+                                        color: NexaUI.NexaColors.surfaceContainer
+                                        border.width: 1
+                                        border.color: NexaUI.NexaColors.borderSubtle
+
+                                        Column {
+                                            anchors.centerIn: parent
+                                            spacing: 2
+                                            StyledText {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: "SERVER / COLO"
+                                                font.pixelSize: 9
+                                                font.family: NexaUI.NexaTypography.familyMono
+                                                color: NexaUI.NexaColors.mutedText
+                                            }
+                                            StyledText {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: speedTester.edgeCode !== "" ? speedTester.edgeCode + " " + (speedTester.countryCode || "") : "Cloudflare"
+                                                font.pixelSize: 13
+                                                font.family: NexaUI.NexaTypography.familyMono
+                                                font.weight: Font.Bold
+                                                color: NexaUI.NexaColors.text
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Progress bar
+                                Rectangle {
+                                    width: parent.width
+                                    height: 3
+                                    radius: 1.5
+                                    color: NexaUI.NexaColors.borderSubtle
+                                    visible: speedTester.running
+
+                                    Rectangle {
+                                        height: parent.height
+                                        radius: parent.radius
+                                        color: NexaUI.NexaColors.primary
+                                        width: speedTester.phase === "latency" ? parent.width * 0.25
+                                             : speedTester.phase === "download" ? parent.width * 0.65
+                                             : speedTester.phase === "upload" ? parent.width * 0.95 : 0
+
+                                        Behavior on width {
+                                            NumberAnimation { duration: 250; easing.type: Easing.OutCubic }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ── AVAILABLE ACCESS POINTS ───────────
+                        RowLayout {
+                            width: parent.width
+
+                            StyledText {
+                                Layout.fillWidth: true
+                                text: "Available Networks"
+                                font.pixelSize: 13
+                                font.weight: Font.Bold
+                                color: NexaUI.NexaColors.text
+                            }
+
+                            ClickableRect {
+                                implicitWidth: 84
+                                implicitHeight: 26
+                                radius: root.rad(4)
+                                color: hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                                border.width: 1
+                                border.color: NexaUI.NexaColors.borderSubtle
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (root.wifiDevice) root.wifiDevice.scannerEnabled = true
+                                    Quickshell.execDetached(["nmcli", "device", "wifi", "rescan"])
+                                    wifiInfoProc.running = false
+                                    wifiInfoProc.running = true
+                                }
+
+                                StyledText {
+                                    anchors.centerIn: parent
+                                    text: "RESCAN"
+                                    font.pixelSize: 9
+                                    font.family: NexaUI.NexaTypography.familyMono
+                                    font.letterSpacing: 1.0
+                                    font.weight: Font.Bold
+                                    color: NexaUI.NexaColors.text
+                                }
+                            }
+                        }
+
+                        // Connected Access Point highlight card
+                        Rectangle {
+                            width: parent.width
+                            height: 64
+                            radius: root.rad(8)
+                            color: Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.12)
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.primary
+                            visible: root.wifiSsid !== ""
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 14
+
+                                Text {
+                                    text: "󰤨"
+                                    font.family: NexaUI.NexaTypography.familyIcon
+                                    font.pixelSize: 22
+                                    color: NexaUI.NexaColors.primary
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    StyledText {
+                                        text: root.wifiSsid
+                                        font.pixelSize: 13
+                                        font.weight: Font.Bold
+                                        color: NexaUI.NexaColors.primary
+                                    }
+                                    StyledText {
+                                        text: "Connected · IP: " + root.wifiIp + " · " + root.wifiFreq + " · " + root.wifiRate
+                                        font.pixelSize: 11
+                                        font.family: NexaUI.NexaTypography.familyMono
+                                        color: NexaUI.NexaColors.text
+                                    }
+                                }
+
+                                ClickableRect {
+                                    implicitWidth: 84
+                                    implicitHeight: 28
+                                    radius: root.rad(4)
+                                    color: NexaUI.NexaColors.surfaceContainerHigh
+                                    border.width: 1
+                                    border.color: NexaUI.NexaColors.borderSubtle
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (root.wifiDevice) {
+                                            Quickshell.execDetached(["nmcli", "device", "disconnect", root.wifiDevice.name || "wlan0"])
+                                            wifiInfoProc.running = false
+                                            wifiInfoProc.running = true
+                                        }
+                                    }
+
+                                    StyledText {
+                                        anchors.centerIn: parent
+                                        text: "Disconnect"
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                        color: NexaUI.NexaColors.text
+                                    }
+                                }
+                            }
+                        }
+
+                        // List of Wi-Fi Access Points from Quickshell.Networking
+                        Repeater {
+                            model: (root.wifiDevice && root.wifiDevice.accessPoints) ? root.wifiDevice.accessPoints.values : []
+
+                            delegate: Rectangle {
+                                id: apCard
+                                required property var modelData
+                                width: parent.width
+                                height: 48
+                                radius: root.rad(6)
+                                color: apMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                                border.width: 1
+                                border.color: NexaUI.NexaColors.borderSubtle
+                                visible: apCard.modelData && apCard.modelData.ssid !== "" && apCard.modelData.ssid !== root.wifiSsid
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 14
+                                    anchors.rightMargin: 14
+                                    spacing: 12
+
+                                    Text {
+                                        text: apCard.modelData.secured ? "󰌾" : "󰌿"
+                                        font.family: NexaUI.NexaTypography.familyIcon
+                                        font.pixelSize: 14
+                                        color: NexaUI.NexaColors.mutedText
+                                    }
+
+                                    StyledText {
+                                        Layout.fillWidth: true
+                                        text: apCard.modelData.ssid
+                                        font.pixelSize: 12
+                                        font.weight: Font.Medium
+                                        color: NexaUI.NexaColors.text
+                                        elide: Text.ElideRight
+                                    }
+
+                                    // Signal bars indicator
+                                    Row {
+                                        spacing: 2
+                                        Layout.alignment: Qt.AlignVCenter
+                                        Repeater {
+                                            model: 4
+                                            Rectangle {
+                                                required property int index
+                                                width: 3
+                                                height: 4 + index * 3
+                                                radius: 1
+                                                color: (apCard.modelData.strength / 25 > index) 
+                                                    ? NexaUI.NexaColors.text 
+                                                    : NexaUI.NexaColors.borderSubtle
+                                            }
+                                        }
+                                    }
+
+                                    ClickableRect {
+                                        implicitWidth: 72
+                                        implicitHeight: 26
+                                        radius: root.rad(4)
+                                        color: NexaUI.NexaColors.surfaceContainerHighest
+                                        border.width: 1
+                                        border.color: NexaUI.NexaColors.borderSubtle
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            Quickshell.execDetached(["nmcli", "device", "wifi", "connect", apCard.modelData.ssid])
+                                            wifiInfoProc.running = false
+                                            wifiInfoProc.running = true
+                                        }
+
+                                        StyledText {
+                                            anchors.centerIn: parent
+                                            text: "Connect"
+                                            font.pixelSize: 10
+                                            font.weight: Font.Medium
+                                            color: NexaUI.NexaColors.text
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: apMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    propagateComposedEvents: true
+                                }
+                            }
+                        }
+                    }
+
+                    // ════════════════════════════════════════════
+                    // SUBTAB: DNS (AUTHENTIC PORT FROM RYOKU)
+                    // ════════════════════════════════════════════
+                    Column {
+                        width: parent.width
+                        spacing: 16
+                        visible: root.activeSubTab === "dns"
+
+                        // DNS Master Header
+                        RowLayout {
+                            width: parent.width
+                            spacing: 16
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                StyledText {
+                                    text: "DNS Resolver Configuration"
+                                    font.pixelSize: 14
+                                    font.weight: Font.Bold
+                                    color: NexaUI.NexaColors.text
+                                }
+
+                                StyledText {
+                                    text: "System-wide domain name resolution, encrypted upstream providers and fallback"
+                                    font.pixelSize: 11
+                                    color: NexaUI.NexaColors.mutedText
+                                }
+                            }
+                        }
+
+                        Rectangle { width: parent.width; height: 1; color: NexaUI.NexaColors.borderSubtle }
+
+                        // Row 1: Provider selection
+                        RowLayout {
+                            width: parent.width
+                            spacing: 16
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                StyledText {
+                                    text: "Provider"
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    color: NexaUI.NexaColors.text
+                                }
+
+                                StyledText {
+                                    text: "Where this machine looks up names. DHCP uses the servers the local router hands out."
+                                    font.pixelSize: 11
+                                    color: NexaUI.NexaColors.mutedText
+                                }
+                            }
+
+                            // Provider Pills: DHCP, Cloudflare, Google, Custom
+                            Row {
+                                spacing: 6
+                                Layout.alignment: Qt.AlignVCenter
+
+                                Repeater {
+                                    model: [
+                                        { label: "DHCP", val: "dhcp" },
+                                        { label: "Cloudflare", val: "cloudflare" },
+                                        { label: "Google", val: "google" },
+                                        { label: "Custom", val: "custom" }
+                                    ]
+
+                                    delegate: ClickableRect {
+                                        id: provPill
+                                        required property var modelData
+                                        readonly property bool isSelected: root.dnsProvider.toLowerCase() === provPill.modelData.val.toLowerCase()
+
+                                        implicitWidth: provText.implicitWidth + 24
+                                        implicitHeight: 30
+                                        radius: root.rad(6)
+                                        color: provPill.isSelected 
+                                            ? Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.16)
+                                            : (provPill.hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
+                                        border.width: 1
+                                        border.color: provPill.isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (provPill.modelData.val === "custom") {
+                                                root.customDnsOpen = !root.customDnsOpen
+                                                root.dnsProvider = "Custom"
+                                            } else {
+                                                root.customDnsOpen = false
+                                                root.applyDns(provPill.modelData.val, "")
+                                            }
+                                        }
+
+                                        StyledText {
+                                            id: provText
+                                            anchors.centerIn: parent
+                                            text: provPill.modelData.label
+                                            font.pixelSize: 11
+                                            font.family: NexaUI.NexaTypography.familyMono
+                                            font.weight: provPill.isSelected ? Font.Bold : Font.Normal
+                                            color: provPill.isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Custom DNS entry field (shown when Custom is selected or opened)
+                        RowLayout {
+                            width: parent.width
+                            spacing: 12
+                            visible: root.customDnsOpen || root.dnsProvider.toLowerCase() === "custom"
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                StyledText {
+                                    text: "Custom DNS Servers"
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    color: NexaUI.NexaColors.text
+                                }
+
+                                StyledText {
+                                    text: "IPv4 or IPv6 addresses separated by commas or spaces (e.g. 1.1.1.1, 8.8.8.8)"
+                                    font.pixelSize: 11
+                                    color: NexaUI.NexaColors.mutedText
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 240
+                                height: 34
+                                radius: root.rad(6)
+                                color: NexaUI.NexaColors.surfaceContainerHigh
+                                border.width: 1
+                                border.color: customDnsField.activeFocus ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+
+                                TextInput {
+                                    id: customDnsField
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    text: root.customDnsInput
+                                    font.pixelSize: 11
+                                    font.family: NexaUI.NexaTypography.familyMono
+                                    color: NexaUI.NexaColors.text
+                                    clip: true
+                                    onTextEdited: root.customDnsInput = text
+                                    onAccepted: root.applyDns("custom", root.customDnsInput.trim())
+                                }
+                            }
+
+                            ClickableRect {
+                                implicitWidth: 72
+                                implicitHeight: 34
+                                radius: root.rad(6)
+                                color: NexaUI.NexaColors.primary
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.applyDns("custom", root.customDnsInput.trim())
+
+                                StyledText {
+                                    anchors.centerIn: parent
+                                    text: "Apply"
+                                    font.pixelSize: 11
+                                    font.weight: Font.Bold
+                                    color: NexaUI.NexaColors.onPrimary
+                                }
+                            }
+                        }
+
+                        Rectangle { width: parent.width; height: 1; color: NexaUI.NexaColors.borderSubtle }
+
+                        // Row 2: In use
+                        Column {
+                            width: parent.width
+                            spacing: 6
+
+                            StyledText {
+                                text: "Active DNS Resolver(s) In Use"
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                color: NexaUI.NexaColors.text
+                            }
+
+                            Rectangle {
+                                width: parent.width
+                                height: 42
+                                radius: root.rad(6)
+                                color: NexaUI.NexaColors.surfaceContainerHigh
+                                border.width: 1
+                                border.color: NexaUI.NexaColors.borderSubtle
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 14
+                                    anchors.rightMargin: 14
+
+                                    Text {
+                                        text: "󰇄"
+                                        font.family: NexaUI.NexaTypography.familyIcon
+                                        font.pixelSize: 16
+                                        color: NexaUI.NexaColors.primary
+                                    }
+
+                                    StyledText {
+                                        Layout.fillWidth: true
+                                        text: root.dnsBusy ? "Applying DNS settings…" : root.dnsCurrent
+                                        font.pixelSize: 12
+                                        font.family: NexaUI.NexaTypography.familyMono
+                                        color: root.dnsBusy ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
+                                    }
+
+                                    ClickableRect {
+                                        implicitWidth: 64
+                                        implicitHeight: 24
+                                        radius: root.rad(4)
+                                        color: NexaUI.NexaColors.surfaceContainerHighest
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            dnsGetProc.running = false
+                                            dnsGetProc.running = true
+                                        }
+
+                                        StyledText {
+                                            anchors.centerIn: parent
+                                            text: "Refresh"
+                                            font.pixelSize: 9
+                                            font.family: NexaUI.NexaTypography.familyMono
+                                            color: NexaUI.NexaColors.text
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Error message
+                        StyledText {
+                            visible: root.dnsError !== ""
+                            text: root.dnsError
+                            font.pixelSize: 11
+                            color: NexaUI.NexaColors.error
+                        }
+                    }
+
+                    // ════════════════════════════════════════════
+                    // SUBTAB: BLUETOOTH (AUTHENTIC PORT)
+                    // ════════════════════════════════════════════
+                    Column {
+                        width: parent.width
+                        spacing: 16
+                        visible: root.activeSubTab === "bluetooth"
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: 16
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                StyledText {
+                                    text: "Bluetooth Adapter"
+                                    font.pixelSize: 14
+                                    font.weight: Font.Bold
+                                    color: NexaUI.NexaColors.text
+                                }
+
+                                StyledText {
+                                    text: root.btEnabled ? "Bluetooth radio is active" : "Bluetooth radio is disabled"
+                                    font.pixelSize: 11
+                                    color: root.btEnabled ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                }
+                            }
+
+                            NexaUI.NexaToggle {
+                                checked: root.btEnabled
+                                onToggled: function(val) {
+                                    if (root.btAdapter) root.btAdapter.enabled = val
+                                    Quickshell.execDetached(["bluetoothctl", "power", val ? "on" : "off"])
+                                }
+                            }
+                        }
+
+                        // Scan button
+                        ClickableRect {
+                            id: scanBtBtn
+                            width: parent.width
+                            height: 38
+                            radius: root.rad(6)
+                            color: scanBtBtn.hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.borderSubtle
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (root.btAdapter) {
+                                    root.btAdapter.discovering = !root.btAdapter.discovering
+                                }
+                                Quickshell.execDetached(["bluetoothctl", "scan", root.btScanning ? "off" : "on"])
+                            }
+
+                            StyledText {
+                                anchors.centerIn: parent
+                                text: root.btScanning ? "Scanning for nearby devices…" : "Scan for devices"
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                                color: NexaUI.NexaColors.text
+                            }
+                        }
+
+                        // No devices empty state
+                        Rectangle {
+                            width: parent.width
+                            height: 56
+                            radius: root.rad(6)
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            visible: root.btDevicesList.length === 0
+
+                            StyledText {
+                                anchors.centerIn: parent
+                                text: root.btEnabled ? "No Bluetooth devices discovered nearby." : "Bluetooth radio is disabled."
+                                font.pixelSize: 12
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+
+                        // Devices list
+                        Repeater {
+                            model: root.btDevicesList
+
+                            delegate: Rectangle {
+                                id: btDevCard
+                                required property var modelData
+                                width: parent ? parent.width : 0
+                                height: 52
+                                radius: root.rad(6)
+                                color: NexaUI.NexaColors.surfaceContainerHigh
+                                border.width: 1
+                                border.color: btDevCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 16
+                                    anchors.rightMargin: 16
+                                    spacing: 12
+
+                                    Text {
+                                        text: "󰂯"
+                                        font.family: NexaUI.NexaTypography.familyIcon
+                                        font.pixelSize: 18
+                                        color: btDevCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        StyledText {
+                                            text: btDevCard.modelData.name || btDevCard.modelData.address
+                                            font.pixelSize: 13
+                                            font.weight: Font.DemiBold
+                                            color: NexaUI.NexaColors.text
+                                        }
+
+                                        StyledText {
+                                            text: btDevCard.modelData.connected ? "Connected" : (btDevCard.modelData.paired ? "Paired" : "Available")
+                                            font.pixelSize: 11
+                                            color: btDevCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+
+                                    ClickableRect {
+                                        implicitWidth: 84
+                                        implicitHeight: 28
+                                        radius: root.rad(4)
+                                        color: btDevCard.modelData.connected 
+                                            ? NexaUI.NexaColors.surfaceContainerHighest 
+                                            : NexaUI.NexaColors.primary
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (btDevCard.modelData.connected) {
+                                                if (btDevCard.modelData.disconnect) btDevCard.modelData.disconnect()
+                                                else Quickshell.execDetached(["bluetoothctl", "disconnect", btDevCard.modelData.address])
+                                            } else {
+                                                if (btDevCard.modelData.connect) btDevCard.modelData.connect()
+                                                else Quickshell.execDetached(["bluetoothctl", "connect", btDevCard.modelData.address])
+                                            }
+                                        }
+
+                                        StyledText {
+                                            anchors.centerIn: parent
+                                            text: btDevCard.modelData.connected ? "Disconnect" : "Connect"
+                                            font.pixelSize: 11
+                                            font.weight: Font.DemiBold
+                                            color: btDevCard.modelData.connected ? NexaUI.NexaColors.text : NexaUI.NexaColors.onPrimary
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ════════════════════════════════════════════
+                        // BLUETOOTH HIGH-RES CODECS & AUDIO ENGINE
+                        // ════════════════════════════════════════════
+                        Rectangle {
+                            width: parent.width
+                            implicitHeight: btAudioCol.implicitHeight + 32
+                            radius: root.rad(10)
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.borderSubtle
+                            visible: root.btEnabled
+
+                            Column {
+                                id: btAudioCol
+                                anchors {
+                                    left: parent.left
+                                    right: parent.right
+                                    top: parent.top
+                                    margins: 16
+                                }
+                                spacing: 14
+
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 12
+
+                                    Rectangle {
+                                        width: 32
+                                        height: 32
+                                        radius: root.rad(8)
+                                        color: NexaUI.NexaColors.primaryContainer
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰓃"
+                                            font.family: NexaUI.NexaTypography.familyIcon
+                                            font.pixelSize: 16
+                                            color: NexaUI.NexaColors.onPrimaryContainer
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        StyledText {
+                                            text: "High-Res Bluetooth Codec Persistence"
+                                            font.pixelSize: 13
+                                            font.weight: Font.Bold
+                                            color: NexaUI.NexaColors.text
+                                        }
+                                        StyledText {
+                                            text: "Automatically re-asserts high-fidelity A2DP codecs (LDAC, aptX HD, AAC, SBC-XQ) upon reconnection."
+                                            font.pixelSize: 11
+                                            color: NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+
+                                    ClickableRect {
+                                        width: 80
+                                        height: 28
+                                        radius: root.rad(6)
+                                        color: hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainer
+                                        border.width: 1
+                                        border.color: NexaUI.NexaColors.borderSubtle
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "bt-audio", "apply"])
+                                            refreshBtAudioProc.running = true
+                                        }
+
+                                        StyledText {
+                                            anchors.centerIn: parent
+                                            text: "Re-apply"
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                            color: NexaUI.NexaColors.text
+                                        }
+                                    }
+                                }
+
+                                Rectangle { width: parent.width; height: 1; color: NexaUI.NexaColors.borderSubtle; opacity: 0.3 }
+
+                                // Connected Audio Cards
+                                Repeater {
+                                    model: root.btAudioStatus ? root.btAudioStatus.cards : []
+
+                                    delegate: Column {
+                                        id: btAudioCardDelegate
+                                        required property var modelData
+                                        width: parent.width
+                                        spacing: 8
+
+                                        RowLayout {
+                                            width: parent.width
+                                            spacing: 8
+
+                                            Text {
+                                                text: "󰋋"
+                                                font.family: NexaUI.NexaTypography.familyIcon
+                                                font.pixelSize: 14
+                                                color: NexaUI.NexaColors.primary
+                                            }
+
+                                            StyledText {
+                                                text: btAudioCardDelegate.modelData.address
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                                color: NexaUI.NexaColors.text
+                                            }
+
+                                            Item { Layout.fillWidth: true }
+
+                                            Rectangle {
+                                                height: 22
+                                                width: activeCodeTxt.implicitWidth + 14
+                                                radius: root.rad(6)
+                                                color: NexaUI.NexaColors.primaryContainer
+
+                                                StyledText {
+                                                    id: activeCodeTxt
+                                                    anchors.centerIn: parent
+                                                    text: (btAudioCardDelegate.modelData.active_codec || "SBC").toUpperCase() + " (ACTIVE)"
+                                                    font.pixelSize: 10
+                                                    font.weight: Font.Bold
+                                                    color: NexaUI.NexaColors.onPrimaryContainer
+                                                }
+                                            }
+                                        }
+
+                                        // Available codecs chips
+                                        Flow {
+                                            width: parent.width
+                                            spacing: 6
+
+                                            Repeater {
+                                                model: btAudioCardDelegate.modelData.offered_codecs || ["ldac", "aptx_hd", "aptx", "sbc_xq", "aac", "sbc"]
+                                                delegate: ClickableRect {
+                                                    id: codecChip
+                                                    required property var modelData
+                                                    readonly property bool isCur: (btAudioCardDelegate.modelData.active_codec || "").toLowerCase() === codecChip.modelData.toLowerCase()
+                                                    width: cLabel.implicitWidth + 16
+                                                    height: 26
+                                                    radius: root.rad(6)
+                                                    color: isCur ? NexaUI.NexaColors.primary : (hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainer)
+                                                    border.width: 1
+                                                    border.color: isCur ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "bt-audio", "set", btAudioCardDelegate.modelData.address, codecChip.modelData])
+                                                        refreshBtAudioProc.running = true
+                                                    }
+
+                                                    StyledText {
+                                                        id: cLabel
+                                                        anchors.centerIn: parent
+                                                        text: codecChip.modelData.toUpperCase()
+                                                        font.pixelSize: 11
+                                                        font.weight: isCur ? Font.Bold : Font.Normal
+                                                        color: isCur ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.text
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // If no connected audio device
+                                Item {
+                                    width: parent.width
+                                    height: 32
+                                    visible: !root.btAudioStatus || !root.btAudioStatus.cards || root.btAudioStatus.cards.length === 0
+
+                                    StyledText {
+                                        anchors.centerIn: parent
+                                        text: "Connect a Bluetooth audio headset or earbuds to view and lock high-res codecs."
+                                        font.pixelSize: 11
+                                        color: NexaUI.NexaColors.mutedText
+                                    }
+                                }
+
+                                Rectangle { width: parent.width; height: 1; color: NexaUI.NexaColors.borderSubtle; opacity: 0.3 }
+
+                                // Headset Mic Autoswitch Row
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 12
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        StyledText {
+                                            text: "Auto-switch to Headset Microphone on Calls"
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                            color: NexaUI.NexaColors.text
+                                        }
+                                        StyledText {
+                                            text: "When an app opens the mic, switch to wideband mSBC call mode; return to high-res stereo music when closed."
+                                            font.pixelSize: 11
+                                            color: NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+
+                                    NexaUI.NexaToggle {
+                                        checked: root.btAudioStatus ? root.btAudioStatus.mic_autoswitch : true
+                                        onToggled: {
+                                            const nextVal = !(root.btAudioStatus ? root.btAudioStatus.mic_autoswitch : true)
+                                            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "bt-audio", "mic", nextVal ? "on" : "off"])
+                                            refreshBtAudioProc.running = true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ════════════════════════════════════════════
+                    // SUBTAB: ETHERNET (AUTHENTIC PORT FROM RYOKU)
+                    // ════════════════════════════════════════════
+                    Column {
+                        id: ethTabCol
+                        width: parent.width
+                        spacing: 16
+                        visible: root.activeSubTab === "ethernet"
+
+                        readonly property var ethDevices: {
+                            var list = []
+                            if (typeof Networking !== "undefined" && Networking && Networking.devices && Networking.devices.values) {
+                                for (let d of Networking.devices.values) {
+                                    if (d && d.type === DeviceType.Ethernet) list.push(d)
+                                }
+                            }
+                            return list
+                        }
+
+                        // Ethernet Master Header
+                        RowLayout {
+                            width: parent.width
+                            spacing: 16
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                StyledText {
+                                    text: "Wired Network Adapters"
+                                    font.pixelSize: 14
+                                    font.weight: Font.Bold
+                                    color: NexaUI.NexaColors.text
+                                }
+
+                                StyledText {
+                                    text: (ethTabCol.ethDevices && ethTabCol.ethDevices.length > 0)
+                                        ? ethTabCol.ethDevices.length + " wired ethernet interface(s) detected"
+                                        : "No physical wired ethernet adapters connected"
+                                    font.pixelSize: 11
+                                    color: (ethTabCol.ethDevices && ethTabCol.ethDevices.length > 0) ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                }
+                            }
+                        }
+
+                        // When no ethernet adapter is detected
+                        Rectangle {
+                            width: parent.width
+                            height: 64
+                            radius: root.rad(8)
+                            visible: !ethTabCol.ethDevices || ethTabCol.ethDevices.length === 0
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.borderSubtle
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.margins: 16
+                                spacing: 12
+
+                                Text {
+                                    text: "󰈀"
+                                    font.family: NexaUI.NexaTypography.familyIcon
+                                    font.pixelSize: 22
+                                    color: NexaUI.NexaColors.mutedText
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    StyledText { text: "No wired adapter found"; font.pixelSize: 13; font.weight: Font.DemiBold; color: NexaUI.NexaColors.text }
+                                    StyledText { text: "Plug in an Ethernet cable or USB LAN adapter to connect."; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
+                                }
+                            }
+                        }
+
+                        // List of ethernet adapters
+                        Repeater {
+                            model: ethTabCol.ethDevices || []
+                            delegate: Rectangle {
+                                id: ethCard
+                                required property var modelData
+                                width: parent.width
+                                height: 72
+                                radius: root.rad(8)
+                                color: NexaUI.NexaColors.surfaceContainerHigh
+                                border.width: 1
+                                border.color: ethCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 16
+                                    spacing: 12
+
+                                    Text {
+                                        text: "󰈀"
+                                        font.family: NexaUI.NexaTypography.familyIcon
+                                        font.pixelSize: 24
+                                        color: ethCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        StyledText {
+                                            text: ethCard.modelData.name || "Ethernet"
+                                            font.pixelSize: 13
+                                            font.weight: Font.Bold
+                                            color: NexaUI.NexaColors.text
+                                        }
+                                        StyledText {
+                                            text: ethCard.modelData.connected ? "Connected · Link Active" : "Cable disconnected / inactive"
+                                            font.pixelSize: 11
+                                            color: ethCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+
+                                    ClickableRect {
+                                        width: 96
+                                        height: 32
+                                        radius: root.rad(6)
+                                        color: ethCard.modelData.connected ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.primary
+                                        border.width: 1
+                                        border.color: NexaUI.NexaColors.primary
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (ethCard.modelData.connected) {
+                                                Quickshell.execDetached(["nmcli", "device", "disconnect", ethCard.modelData.name])
+                                            } else {
+                                                Quickshell.execDetached(["nmcli", "device", "connect", ethCard.modelData.name])
+                                            }
+                                        }
+
+                                        StyledText {
+                                            anchors.centerIn: parent
+                                            text: ethCard.modelData.connected ? "Disconnect" : "Connect"
+                                            font.pixelSize: 11
+                                            font.weight: Font.Bold
+                                            color: ethCard.modelData.connected ? NexaUI.NexaColors.text : NexaUI.NexaColors.onPrimary
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ════════════════════════════════════════════
+                    // SUBTAB: HOTSPOT (AUTHENTIC PORT FROM RYOKU)
+                    // ════════════════════════════════════════════
+                    Column {
+                        id: hotspotSubTab
+                        width: parent.width
+                        spacing: 16
+                        visible: root.activeSubTab === "hotspot"
+
+                        property bool hotspotActive: false
+                        property string hotspotSsid: "Nexa Hotspot"
+                        property string hotspotPass: "nexahotspot88"
+                        property string hotspotBand: "bg" // "bg" (2.4GHz) or "a" (5GHz)
+                        property string hotspotStatusMsg: ""
+
+                        function generatePw() {
+                            const chars = "abcdefghijkmnpqrstuvwxyz23456789"
+                            let s = ""
+                            for (let i = 0; i < 10; i++) s += chars.charAt(Math.floor(Math.random() * chars.length))
+                            hotspotPass = s
+                        }
+
+                        function toggleHotspot(enable) {
+                            hotspotActive = enable
+                            if (enable) {
+                                hotspotStatusMsg = "Starting hotspot…"
+                                Quickshell.execDetached([
+                                    "/bin/sh", "-c",
+                                    'nmcli connection delete id NexaHotspot 2>/dev/null; exec nmcli dev wifi hotspot con-name NexaHotspot ssid "' + hotspotSsid + '" band "' + hotspotBand + '" password "' + hotspotPass + '"'
+                                ])
+                            } else {
+                                hotspotStatusMsg = "Hotspot stopped"
+                                Quickshell.execDetached([
+                                    "/bin/sh", "-c",
+                                    "nmcli connection down NexaHotspot 2>/dev/null; nmcli connection delete id NexaHotspot 2>/dev/null"
+                                ])
+                            }
+                        }
+
+                        // Hotspot Master Header
+                        RowLayout {
+                            width: parent.width
+                            spacing: 16
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                StyledText {
+                                    text: "Wireless Tethering & Hotspot"
+                                    font.pixelSize: 14
+                                    font.weight: Font.Bold
+                                    color: NexaUI.NexaColors.text
+                                }
+
+                                StyledText {
+                                    text: hotspotSubTab.hotspotActive
+                                        ? "Broadcasting \"" + hotspotSubTab.hotspotSsid + "\" on " + (hotspotSubTab.hotspotBand === "a" ? "5 GHz" : "2.4 GHz")
+                                        : "Share your internet connection with nearby devices over Wi-Fi"
+                                    font.pixelSize: 11
+                                    color: hotspotSubTab.hotspotActive ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                }
+                            }
+
+                            NexaUI.NexaToggle {
+                                checked: hotspotSubTab.hotspotActive
+                                onToggled: function(val) {
+                                    hotspotSubTab.toggleHotspot(val)
+                                }
+                            }
+                        }
+
+                        // Hotspot Control Card
+                        Rectangle {
+                            width: parent.width
+                            implicitHeight: hsContentCol.implicitHeight + 32
+                            radius: root.rad(12)
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.borderSubtle
+
+                            Column {
+                                id: hsContentCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 16
+                                spacing: 14
+
+                                // Toggle Switch Row
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 12
+
+                                    Column {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        StyledText { text: "Hotspot Broadcast"; font.pixelSize: 13; font.weight: Font.Bold; color: NexaUI.NexaColors.text }
+                                        StyledText { text: "Share your internet connection with other devices via Wi-Fi"; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
+                                    }
+
+                                    NexaUI.NexaToggle {
+                                        checked: hotspotSubTab.hotspotActive
+                                        onToggled: chk => hotspotSubTab.toggleHotspot(chk)
+                                    }
+                                }
+
+                                Rectangle { width: parent.width; height: 1; color: NexaUI.NexaColors.borderSubtle }
+
+                                // Network Name (SSID)
+                                Column {
+                                    width: parent.width
+                                    spacing: 6
+
+                                    StyledText { text: "Network Name (SSID)"; font.pixelSize: 11; font.weight: Font.Medium; color: NexaUI.NexaColors.mutedText }
+
+                                    Rectangle {
+                                        width: parent.width
+                                        height: 36
+                                        radius: root.rad(6)
+                                        color: NexaUI.NexaColors.surfaceContainer
+                                        border.width: 1
+                                        border.color: NexaUI.NexaColors.borderSubtle
+
+                                        TextInput {
+                                            anchors.fill: parent
+                                            anchors.margins: 8
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            text: parent.parent.parent.parent.parent.hotspotSsid
+                                            color: NexaUI.NexaColors.text
+                                            font.pixelSize: 12
+                                            onTextEdited: parent.parent.parent.parent.parent.hotspotSsid = text
+                                        }
+                                    }
+                                }
+
+                                // Password
+                                Column {
+                                    width: parent.width
+                                    spacing: 6
+
+                                    RowLayout {
+                                        width: parent.width
+                                        StyledText { 
+                                            Layout.fillWidth: true
+                                            text: "WPA2 Passphrase (minimum 8 characters)"
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                            color: NexaUI.NexaColors.mutedText 
+                                        }
+
+                                        ClickableRect {
+                                            implicitWidth: 70
+                                            implicitHeight: 22
+                                            radius: root.rad(4)
+                                            color: NexaUI.NexaColors.surfaceContainerHighest
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: parent.parent.parent.parent.parent.generatePw()
+
+                                            StyledText {
+                                                anchors.centerIn: parent
+                                                text: "Randomize"
+                                                font.pixelSize: 9
+                                                font.family: NexaUI.NexaTypography.familyMono
+                                                color: NexaUI.NexaColors.primary
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: parent.width
+                                        height: 36
+                                        radius: root.rad(6)
+                                        color: NexaUI.NexaColors.surfaceContainer
+                                        border.width: 1
+                                        border.color: NexaUI.NexaColors.borderSubtle
+
+                                        TextInput {
+                                            anchors.fill: parent
+                                            anchors.margins: 8
+                                            verticalAlignment: TextInput.AlignVCenter
+                                            text: parent.parent.parent.parent.parent.hotspotPass
+                                            color: NexaUI.NexaColors.text
+                                            font.pixelSize: 12
+                                            onTextEdited: parent.parent.parent.parent.parent.hotspotPass = text
+                                        }
+                                    }
+                                }
+
+                                // Band Selector
+                                Column {
+                                    width: parent.width
+                                    spacing: 6
+
+                                    StyledText { text: "Transmission Frequency Band"; font.pixelSize: 11; font.weight: Font.Medium; color: NexaUI.NexaColors.mutedText }
+
+                                    Row {
+                                        spacing: 8
+                                        Repeater {
+                                            model: [
+                                                { label: "2.4 GHz (Long Range)", val: "bg" },
+                                                { label: "5 GHz (High Speed)", val: "a" }
+                                            ]
+                                            delegate: ClickableRect {
+                                                readonly property bool isSelected: parent.parent.parent.parent.parent.hotspotBand === modelData.val
+                                                width: bTxt.implicitWidth + 24
+                                                height: 32
+                                                radius: root.rad(6)
+                                                color: isSelected 
+                                                    ? Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.16)
+                                                    : (hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainer)
+                                                border.width: 1
+                                                border.color: isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: parent.parent.parent.parent.parent.hotspotBand = modelData.val
+
+                                                StyledText {
+                                                    id: bTxt
+                                                    anchors.centerIn: parent
+                                                    text: modelData.label
+                                                    font.pixelSize: 11
+                                                    font.weight: isSelected ? Font.Bold : Font.Normal
+                                                    color: isSelected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -186,6 +186,7 @@ pub fn run_watch() -> Result<(), String> {
     let mut last_on_battery: Option<bool> = None;
     let mut last_charging: Option<bool> = None;
     let mut last_percentage: Option<u32> = None;
+    let mut last_saver_active: Option<bool> = None;
     let mut low_battery_warned = false;
     let mut full_battery_warned = false;
 
@@ -208,7 +209,20 @@ pub fn run_watch() -> Result<(), String> {
                     s.battery_health_percentage = st.health_percentage;
                     s.battery_time_to_full = st.time_to_full;
                     s.battery_time_to_empty = st.time_to_empty;
+                    crate::core::state::recompute_power_saver(s);
                 });
+            }
+
+            // Check if power saver state changed
+            let current_state = crate::state::load_state();
+            if last_saver_active != Some(current_state.power_saver_active) {
+                last_saver_active = Some(current_state.power_saver_active);
+                println!(
+                    "[NEXA Battery Watcher] Dynamic Power-Saver Active: {} (profile={}, mode={})",
+                    current_state.power_saver_active,
+                    current_state.power_profile,
+                    current_state.power_saver_mode
+                );
             }
 
             if let (Some(prev_on_battery), Some(prev_charging)) = (last_on_battery, last_charging) {

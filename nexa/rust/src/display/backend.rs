@@ -27,64 +27,70 @@ const IPC_TIMEOUT: Duration = Duration::from_secs(5);
 /// Storing it here ensures we kill the old one before spawning a new one.
 static LID_INHIBIT_CHILD: Mutex<Option<Child>> = Mutex::new(None);
 
-/// Executes a raw command against Hyprland's IPC socket (`$HYPRLAND_INSTANCE_SIGNATURE`).
+/// Executes a raw command against Hyprland's IPC socket (`$HYPRLAND_INSTANCE_SIGNATURE`),
+/// with fallback to `hyprctl` CLI binary if socket is unreachable.
 pub fn hyprctl_command(cmd: &str) -> Result<String, DisplayError> {
-    let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").map_err(|_| {
-        DisplayError::IpcError(
-            "HYPRLAND_INSTANCE_SIGNATURE environment variable not set".to_string(),
-        )
-    })?;
+    let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
 
-    let runtime_dir =
-        std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/run/user/1000".to_string());
-    let socket_path = Path::new(&runtime_dir)
-        .join("hypr")
-        .join(signature)
-        .join(".socket.sock");
+    if let Some(sig) = signature {
+        let runtime_dir =
+            std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/run/user/1000".to_string());
+        let socket_path = Path::new(&runtime_dir)
+            .join("hypr")
+            .join(sig)
+            .join(".socket.sock");
 
-    let mut stream = UnixStream::connect(&socket_path).map_err(|e| {
-        DisplayError::IpcError(format!(
-            "Failed to connect to Hyprland socket at {}: {}",
-            socket_path.display(),
-            e
-        ))
-    })?;
+        if let Ok(mut stream) = UnixStream::connect(&socket_path) {
+            let _ = stream.set_read_timeout(Some(IPC_TIMEOUT));
+            let _ = stream.set_write_timeout(Some(IPC_TIMEOUT));
 
-    // Apply timeouts so a stalled compositor cannot hang the daemon forever.
-    let _ = stream.set_read_timeout(Some(IPC_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(IPC_TIMEOUT));
-
-    // Hyprland socket command format: j/command (e.g. "j/monitors")
-    stream.write_all(cmd.as_bytes()).map_err(|e| {
-        DisplayError::IpcError(format!("Failed to write to Hyprland socket: {}", e))
-    })?;
-    stream.flush().ok();
-
-    let mut response = String::new();
-    stream.read_to_string(&mut response).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut {
-            DisplayError::CommandTimeout(format!("IPC read timed out for command: {}", cmd))
-        } else {
-            DisplayError::IpcError(format!("Failed to read from Hyprland socket: {}", e))
+            if stream.write_all(cmd.as_bytes()).is_ok() {
+                let _ = stream.flush();
+                let mut response = String::new();
+                if stream.read_to_string(&mut response).is_ok() {
+                    let trimmed = response.trim();
+                    if !trimmed.is_empty()
+                        && !trimmed.starts_with('[')
+                        && !trimmed.starts_with('{')
+                        && !trimmed.eq_ignore_ascii_case("ok")
+                    {
+                        return Err(DisplayError::IpcError(format!(
+                            "Hyprland rejected command '{}': {}",
+                            cmd, trimmed
+                        )));
+                    }
+                    return Ok(response);
+                }
+            }
         }
-    })?;
-
-    // Hyprland replies "ok" on success. Any other non-JSON response starting with
-    // a lower-case letter is an error string (e.g. "error: unknown request").
-    // We must check this to surface failures so the emergency fallback can fire.
-    let trimmed = response.trim();
-    if !trimmed.is_empty()
-        && !trimmed.starts_with('[')
-        && !trimmed.starts_with('{')
-        && !trimmed.eq_ignore_ascii_case("ok")
-    {
-        return Err(DisplayError::IpcError(format!(
-            "Hyprland rejected command '{}': {}",
-            cmd, trimmed
-        )));
     }
 
-    Ok(response)
+    // Fallback: Run `hyprctl` CLI binary
+    let mut cli_args: Vec<&str> = Vec::new();
+    let is_json = cmd.starts_with("j/");
+    let stripped = if is_json { &cmd[2..] } else { cmd };
+
+    for part in stripped.split_whitespace() {
+        cli_args.push(part);
+    }
+    if is_json {
+        cli_args.push("-j");
+    }
+
+    match Command::new("hyprctl").args(&cli_args).output() {
+        Ok(out) if out.status.success() => {
+            Ok(String::from_utf8_lossy(&out.stdout).to_string())
+        }
+        Ok(out) => Err(DisplayError::IpcError(format!(
+            "hyprctl exited with {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        ))),
+        Err(e) => Err(DisplayError::IpcError(format!(
+            "Failed to execute hyprctl command '{}': {}",
+            cmd, e
+        ))),
+    }
 }
 
 /// Queries raw monitor JSON from Hyprland (`hyprctl monitors all -j`).
@@ -273,8 +279,19 @@ pub fn apply_layout_plan(plan: &LayoutPlan) -> Result<(), DisplayError> {
         let _ = hyprctl_command(&legacy_focus);
     }
 
-    // Phase 5: Notify UI daemons (Waybar, wallpaper)
+    // Phase 5: Synchronize toolkit scaling (GDK_SCALE) for GTK / XWayland crispness
+    let active_scales: Vec<f32> = plan.enable_configs.iter().map(|c| c.scale).collect();
+    let gdk = crate::display::dpi::calculate_gdk_scale(&active_scales);
+    let lua_gdk = format!(r#"eval hl.env("GDK_SCALE", "{}")"#, gdk);
+    let _ = hyprctl_command(&lua_gdk);
+
+    // Phase 6: Notify UI daemons (Waybar, wallpaper)
     refresh_ui_daemons();
+
+    // Phase 7: Persist drop-in Lua config for Hyprland cold-boot durability
+    if let Ok(snap) = capture_snapshot(false) {
+        let _ = crate::display::persistence::persist_hyprland_layout(plan, &snap);
+    }
 
     Ok(())
 }

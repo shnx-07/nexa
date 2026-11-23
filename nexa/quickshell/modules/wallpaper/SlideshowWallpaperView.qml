@@ -10,11 +10,33 @@ import "../../NewNexaUI" as NexaUI
 Item {
     id: root
 
-    required property string slideshowFolder
-    required property string slideshowType
-    required property string slideshowTarget
+    property string slideshowFolder: Quickshell.env("HOME") + "/Pictures/Wallpapers/Slideshow"
+    property string slideshowType: "All"
+    property string slideshowTarget: "Background"
     property string lastWallpaper: ""
     property string searchQuery: ""
+    property int hueFilter: -1
+    property bool showHeader: true
+
+    readonly property string selectedWallpaperPath: {
+        if (grid.currentIndex >= 0 && grid.currentIndex < folderModel.count) {
+            const it = folderModel.get(grid.currentIndex);
+            return it && it.filePath ? String(it.filePath) : "";
+        }
+        return "";
+    }
+
+    readonly property string selectedWallpaperTitle: {
+        if (grid.currentIndex >= 0 && grid.currentIndex < folderModel.count) {
+            const it = folderModel.get(grid.currentIndex);
+            const n = it ? it.fileName : "";
+            if (!n) return "";
+            let s = String(n);
+            const dot = s.lastIndexOf(".");
+            return (dot > 0 ? s.substring(0, dot) : s).replace(/[-_]/g, " ").trim();
+        }
+        return "";
+    }
 
     readonly property string homeDir: Quickshell.env("HOME")
     readonly property string nexad: homeDir + "/.config/nexa/rust/target/release/nexad"
@@ -84,6 +106,23 @@ Item {
         if (!layoutProcess.running) layoutProcess.running = true;
     }
 
+    function hexToHueBucket(hex) {
+        if (!hex || hex === "#------" || hex.length < 7) return 99;
+        const r = parseInt(hex.slice(1, 3), 16) / 255;
+        const g = parseInt(hex.slice(3, 5), 16) / 255;
+        const b = parseInt(hex.slice(5, 7), 16) / 255;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        const d = max - min;
+        if (max === 0 || d < 0.08) return 99;
+        let h = 0;
+        if (max === r) h = ((g - b) / d) % 6;
+        else if (max === g) h = (b - r) / d + 2;
+        else h = (r - g) / d + 4;
+        h = Math.round(h * 60);
+        if (h < 0) h += 360;
+        return Math.floor(((h + 15) % 360) / 30);
+    }
+
     function filterAndPopulateModel() {
         const q = root.searchQuery.trim().toLowerCase();
         const t = root.slideshowType.toLowerCase();
@@ -94,9 +133,17 @@ Item {
             const kind = (it.kind || "").toLowerCase();
             if (t !== "all" && kind !== t) continue;
             if (q.length > 0 && !it.name.toLowerCase().includes(q)) continue;
+            if (root.hueFilter !== -1) {
+                let wallHue = it.hue !== undefined && it.hue !== null ? it.hue : -1;
+                if (wallHue === -1 && it.primary_color) {
+                    wallHue = root.hexToHueBucket(it.primary_color);
+                }
+                if (wallHue !== -1 && wallHue !== root.hueFilter) continue;
+            }
             batch.push({
                 fileName: it.name, filePath: it.path, fileURL: "file://" + it.path,
-                wallType: it.kind, wallThumb: it.thumb, wallProxy: it.proxy, formattedSize: it.formatted_size
+                wallType: it.kind, wallThumb: it.thumb, wallProxy: it.proxy, formattedSize: it.formatted_size,
+                primaryColor: it.primary_color || "", hue: it.hue !== undefined ? it.hue : -1
             });
         }
         if (batch.length > 0) {
@@ -107,6 +154,7 @@ Item {
 
     onSearchQueryChanged: filterAndPopulateModel()
     onSlideshowTypeChanged: filterAndPopulateModel()
+    onHueFilterChanged: filterAndPopulateModel()
     onLastWallpaperChanged: syncCurrentSelection()
 
     Component.onCompleted: { root.reload(); grid.forceActiveFocus(); }
@@ -149,6 +197,7 @@ Item {
         id: headerRow
         anchors { top: parent.top; topMargin: 16; left: parent.left; leftMargin: 16; right: parent.right; rightMargin: 16 }
         height: 38
+        visible: root.showHeader
 
         // Left Capsule: Info & Count
         Rectangle {
@@ -288,7 +337,7 @@ Item {
     WallpaperInspectorCapsule {
         id: inspectorCapsule
         anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 16 }
-        height: 38; z: 60; visible: folderModel.count > 0 && parent.width >= 1150
+        height: 38; z: 60; visible: root.showHeader && folderModel.count > 0 && parent.width >= 1150
         wallpaperPath: {
             if (grid.currentIndex >= 0 && grid.currentIndex < folderModel.count) {
                 const it = folderModel.get(grid.currentIndex);
@@ -314,7 +363,7 @@ Item {
     // High-Performance Grid View
     GridView {
         id: grid
-        anchors { top: headerRow.bottom; topMargin: 14; left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 6 }
+        anchors { top: root.showHeader ? headerRow.bottom : parent.top; topMargin: root.showHeader ? 14 : 4; left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 6 }
         clip: true; cacheBuffer: 400; currentIndex: 0; focus: true; boundsBehavior: Flickable.StopAtBounds
         readonly property int cols: root.gridMetrics.columns || 5
         cellWidth: width / cols

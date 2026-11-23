@@ -1,3 +1,2 @@
-module Nexa.Settings.Sound
 SoundSettings 1.0 SoundSettings.qml
-
+EqualizerSection 1.0 EqualizerSection.qml

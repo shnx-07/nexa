@@ -59,6 +59,16 @@ impl MonitorIdentity {
             edid_hash: computed_hash,
         }
     }
+
+    /// Returns the Ryoku-compatible `make|model|serial` identifier, falling back to connector name.
+    pub fn mon_id(&self, connector_name: &str) -> String {
+        crate::display::identity::build_mon_id(&self.make, &self.model, &self.serial, connector_name)
+    }
+
+    /// Returns the resilient `make|model` prefix.
+    pub fn id_mm(&self) -> String {
+        crate::display::identity::build_id_mm(&self.make, &self.model)
+    }
 }
 
 /// Resolution and refresh rate tuple.
@@ -168,11 +178,27 @@ pub struct Monitor {
     pub position: Position,
     pub scale: f32,
     pub transform: Transform,
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub vrr: bool,
     pub active_workspace_id: Option<i32>,
     pub mirror_of: Option<String>,
 }
 
 impl Monitor {
+    /// Calculates physical DPI from current or preferred mode dimensions and DRM physical mm width.
+    pub fn calculate_dpi(&self) -> f32 {
+        let w = self.current_mode.or(self.preferred_mode).map(|m| m.width).unwrap_or(1920);
+        crate::display::dpi::calculate_dpi(w, self.physical_width)
+    }
+
+    /// Returns mathematically valid scales divisor ladder for UI selection.
+    pub fn valid_ladder(&self) -> Vec<f32> {
+        let Some(mode) = self.current_mode.or(self.preferred_mode) else {
+            return vec![1.0];
+        };
+        crate::display::math::ladder_scales(mode.width, mode.height, self.transform.is_rotated_90_or_270())
+    }
     /// Calculates the logical width accounting for scale and rotation.
     pub fn logical_width(&self) -> u32 {
         let Some(mode) = self.current_mode.or(self.preferred_mode) else {
@@ -412,6 +438,7 @@ pub enum DisplayError {
     ExternalMonitorNotFound,
     InternalMonitorNotFound,
     ConfigIoError(String),
+    ConfigParseError(String),
     CommandTimeout(String),
     ExecutionFailed { step: String, reason: String },
 }
@@ -435,6 +462,7 @@ impl fmt::Display for DisplayError {
                 write!(f, "Internal laptop panel (eDP) not found")
             }
             Self::ConfigIoError(msg) => write!(f, "Configuration I/O error: {}", msg),
+            Self::ConfigParseError(msg) => write!(f, "Configuration parse error: {}", msg),
             Self::CommandTimeout(msg) => write!(f, "Command timed out: {}", msg),
             Self::ExecutionFailed { step, reason } => {
                 write!(f, "Execution failed at step '{}': {}", step, reason)

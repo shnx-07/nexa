@@ -50,8 +50,10 @@ Item {
 
 
     function openPopup() {
-        if (popupLoader.item)
+        if (popupLoader.item) {
+            popupLoader.item.updatePosition()
             popupLoader.item.visible = true
+        }
     }
 
 
@@ -62,8 +64,10 @@ Item {
 
 
     function togglePopup() {
-        if (popupLoader.item)
+        if (popupLoader.item) {
+            popupLoader.item.updatePosition()
             popupLoader.item.visible = !popupLoader.item.visible
+        }
     }
 
 
@@ -97,11 +101,9 @@ Item {
         return root.connectedDeviceName || "Connected"
     }
 
-    readonly property bool isExpanded: mouse.containsMouse || root.popupVisible
-    readonly property real contentLabelWidth: Math.min(maxTextWidth, labelText.implicitWidth)
-    readonly property real targetWidth: isExpanded
-        ? (compactWidth + NexaUI.NexaTokens.spacingXs + contentLabelWidth + NexaUI.NexaTokens.spacingXs)
-        : compactWidth
+    readonly property bool isExpanded: false
+    readonly property real contentLabelWidth: 0
+    readonly property real targetWidth: compactWidth
 
     implicitWidth: targetWidth
 
@@ -137,7 +139,7 @@ Item {
 
         color:
             (mouse.containsMouse || root.popupVisible)
-            ? NexaUI.NexaColors.hoverOverlay
+            ? NexaUI.NexaColors.surfaceContainerHighest
             : "transparent"
 
         scale:

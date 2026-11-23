@@ -1,0 +1,10 @@
+-- ============================================================
+-- monitors_user.lua: Hand-written manual monitor overrides.
+-- ============================================================
+-- Copy this file to ~/.config/hypr/config/monitors_user.lua and edit it.
+-- It is loaded after the auto-generated monitors_generated.lua,
+-- so anything you set here wins, and Nexa will NEVER rewrite or overwrite it.
+--
+-- Example overrides:
+-- hl.monitor({ output = "HDMI-A-1", mode = "2560x1440@144", position = "0x0", scale = 1.0 })
+-- hl.monitor({ output = "eDP-1", disabled = true })

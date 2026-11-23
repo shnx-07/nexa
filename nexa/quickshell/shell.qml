@@ -8,6 +8,7 @@ import "island"
 import "modules/lockscreen" as LockScreenModule
 import "modules/nightlight" as NightLightModule
 import "modules/wallpaper" as WallpaperModule
+import "decorations" as DecorationsModule
 import "services" as Services
 import "NewNexaUI" as NexaUI
 
@@ -29,6 +30,7 @@ ShellRoot {
     WallpaperModule.WallpaperSlideshowScheduler {
         isLocked: lockScreen.locked
     }
+    DecorationsModule.DesktopWaveform {}
 
     Process {
         id: notificationDaemonStartup
@@ -422,4 +424,67 @@ ShellRoot {
     LockScreenModule.LockScreen {
         id: lockScreen
     }
+
+    Loader {
+        id: controlsLoader
+        active: false
+        source: "modules/controls/ControlsWindow.qml"
+        property var pendingAction: null
+
+        onLoaded: {
+            if (item && pendingAction) {
+                pendingAction()
+                pendingAction = null
+            }
+        }
+    }
+
+    Connections {
+        target: controlsLoader.item
+        ignoreUnknownSignals: true
+        function onWindowAliveChanged() {
+            if (controlsLoader.item && !controlsLoader.item.windowAlive) {
+                controlsLoader.active = false
+                if (typeof gc === "function") gc()
+            }
+        }
+    }
+
+    IpcHandler {
+        target: "controls"
+
+        function open() {
+            if (controlsLoader.item) {
+                controlsLoader.item.open()
+            } else {
+                controlsLoader.active = false
+                controlsLoader.pendingAction = function() {
+                    if (controlsLoader.item) controlsLoader.item.open()
+                }
+                controlsLoader.active = true
+            }
+        }
+
+        function close() {
+            if (controlsLoader.item) {
+                controlsLoader.item.close()
+            }
+        }
+
+        function toggle() {
+            if (controlsLoader.item) {
+                controlsLoader.item.toggle()
+            } else {
+                controlsLoader.active = false
+                controlsLoader.pendingAction = function() {
+                    if (controlsLoader.item) controlsLoader.item.open()
+                }
+                controlsLoader.active = true
+            }
+        }
+    }
 }
+
+
+
+

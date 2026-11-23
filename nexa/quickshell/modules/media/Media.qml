@@ -1043,7 +1043,7 @@ Item {
             autoPaddingEnabled: false
             visible: (root.artwork !== "" || root.highResArtwork !== "") && root.playing
             opacity: 0.32 + 0.14 * root.bassLevel
-            blurEnabled: true
+            blurEnabled: !NexaUI.NexaOptics.powerSavingSuppressed
             blurMax: 32
             blur: 1.0
             saturation: 0.55

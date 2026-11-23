@@ -36,6 +36,10 @@ Item {
     property string bluetoothDeviceName: ""
     property string bluetoothDeviceType: ""
     property int bluetoothDeviceBattery: -1
+    property string powerSaverMode: "auto"
+    property bool powerSaverActive: false
+    property string powerProfile: "balanced"
+    property bool dynamicOpticsReduction: true
     property real timestamp: 0
 
     readonly property string statePath: Quickshell.env("HOME") + "/.config/nexa/config/settings-state.json"
@@ -92,6 +96,10 @@ Item {
                 root.bluetoothDeviceName = data.bluetooth_device_name ?? root.bluetoothDeviceName
                 root.bluetoothDeviceType = data.bluetooth_device_type ?? root.bluetoothDeviceType
                 root.bluetoothDeviceBattery = data.bluetooth_device_battery ?? root.bluetoothDeviceBattery
+                root.powerSaverMode = data.power_saver_mode ?? root.powerSaverMode
+                root.powerSaverActive = data.power_saver_active ?? root.powerSaverActive
+                root.powerProfile = data.power_profile ?? root.powerProfile
+                root.dynamicOpticsReduction = data.dynamic_optics_reduction ?? root.dynamicOpticsReduction
             }
         } catch (e) {
             // Ignore partial/in-flight reads safely without throwing errors

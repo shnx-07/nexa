@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
+import "."
 import "../../lockthemes/components"
 import "../../../NewNexaUI" as NexaUI
 import "../../../modules/audio" as AudioModule
@@ -85,6 +86,31 @@ Item {
     // ────────────────────────────────────────────────────────────
     // PROCESSES
     // ────────────────────────────────────────────────────────────
+    property var btAudioStatus: null
+    readonly property bool hasBtAudio: Boolean(root.btAudioStatus && root.btAudioStatus.cards && root.btAudioStatus.cards.length > 0)
+    readonly property string firstBtAddr: root.hasBtAudio ? root.btAudioStatus.cards[0].address : ""
+    readonly property string firstBtCodec: root.hasBtAudio ? (root.btAudioStatus.cards[0].active_codec || "SBC") : ""
+    readonly property var firstBtOfferedCodecs: (root.hasBtAudio && root.btAudioStatus.cards[0].offered_codecs && root.btAudioStatus.cards[0].offered_codecs.length > 0) ? root.btAudioStatus.cards[0].offered_codecs : ["ldac", "aptx_hd", "aptx", "sbc_xq", "aac", "sbc"]
+
+    Process {
+        id: btAudioProc
+        command: [NexaUI.NexaTokens.nexadBin, "bt-audio", "status"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (!this.text || this.text.trim() === "") return;
+                try {
+                    root.btAudioStatus = JSON.parse(this.text.trim());
+                } catch (e) {}
+            }
+        }
+    }
+
+    function loadBtAudio() {
+        if (!btAudioProc.running) {
+            btAudioProc.running = true;
+        }
+    }
+
     function loadSoundStatus() {
         if (!loadProcess.running) {
             loadProcess.running = true;
@@ -159,6 +185,14 @@ Item {
 
     Component.onCompleted: {
         loadSoundStatus();
+        loadBtAudio();
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            loadSoundStatus();
+            loadBtAudio();
+        }
     }
 
     // ────────────────────────────────────────────────────────────
@@ -192,17 +226,6 @@ Item {
                 color: NexaUI.NexaColors.surfaceContainer
                 border.width: NexaUI.NexaTokens.borderThin
                 border.color: NexaUI.NexaColors.border
-
-                // Specular liquid glass highlight
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: parent.border.width
-                    radius: Math.max(0, parent.radius - parent.border.width)
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: NexaUI.NexaColors.borderStrong }
-                        GradientStop { position: 0.25; color: "transparent" }
-                    }
-                }
 
                 Column {
                     id: hwCardContent
@@ -596,6 +619,347 @@ Item {
             }
 
             // ════════════════════════════════════════════════════════
+            // 1.5 10-BAND ACOUSTIC EQUALIZER PANEL
+            // ════════════════════════════════════════════════════════
+            EqualizerSection {
+                width: parent.width
+            }
+
+            // ════════════════════════════════════════════════════════
+            // 1.8 BLUETOOTH HI-FI AUDIO & CODEC PERSISTENCE
+            // ════════════════════════════════════════════════════════
+            Rectangle {
+                width: parent.width
+                implicitHeight: btHiFiContent.implicitHeight + 28
+                height: implicitHeight
+                radius: root.rad(14)
+                color: NexaUI.NexaColors.surfaceContainer
+                border.width: NexaUI.NexaTokens.borderThin
+                border.color: NexaUI.NexaColors.border
+
+                Column {
+                    id: btHiFiContent
+                    anchors {
+                        left: parent.left
+                        right: parent.right
+                        top: parent.top
+                        margins: 14
+                    }
+                    spacing: 14
+
+                    // Header row
+                    RowLayout {
+                        width: parent.width
+                        spacing: 10
+
+                        Rectangle {
+                            width: 34
+                            height: 34
+                            radius: root.rad(9)
+                            color: NexaUI.NexaColors.primaryContainer
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰂯"
+                                font.family: NexaUI.NexaTypography.familyIcon
+                                font.pixelSize: 18
+                                color: NexaUI.NexaColors.onPrimaryContainer
+                            }
+                        }
+
+                        Column {
+                            Layout.fillWidth: true
+                            spacing: 1
+
+                            StyledText {
+                                text: "Bluetooth Hi-Res Codec Persistence"
+                                font.pixelSize: 14
+                                font.weight: Font.Bold
+                                color: NexaUI.NexaColors.text
+                            }
+
+                            StyledText {
+                                text: "PipeWire & WirePlumber codec locker: preserves high-res A2DP (LDAC, aptX HD, AAC, SBC-XQ) on reconnect"
+                                font.pixelSize: 11
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+
+                        // Re-apply All Button
+                        ClickableRect {
+                            id: reapplyBtn
+                            implicitHeight: 30
+                            implicitWidth: reapplyRow.implicitWidth + 20
+                            radius: root.rad(8)
+                            color: reapplyBtn.hovered ? NexaUI.NexaColors.surfaceContainerHigh : NexaUI.NexaColors.surfaceContainer
+                            border.width: NexaUI.NexaTokens.borderThin
+                            border.color: NexaUI.NexaColors.border
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "bt-audio", "apply"])
+                                root.loadBtAudio()
+                                root.showToast("✓ High-res codecs re-applied")
+                            }
+
+                            Row {
+                                id: reapplyRow
+                                anchors.centerIn: parent
+                                spacing: 6
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "󰑐"
+                                    font.family: NexaUI.NexaTypography.familyIcon
+                                    font.pixelSize: 14
+                                    color: NexaUI.NexaColors.primary
+                                }
+
+                                StyledText {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "Re-apply All"
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                    color: NexaUI.NexaColors.text
+                                }
+                            }
+                        }
+                    }
+
+                    // Two columns: Left (Active Codec & Stream) | Right (Headset Mic Call Mode)
+                    Row {
+                        width: parent.width
+                        spacing: 12
+
+                        // ── Left: Active Audio Device & Codec Picker ────────────
+                        Rectangle {
+                            width: (parent.width - parent.spacing) / 2
+                            implicitHeight: Math.max(leftSubCol.implicitHeight + 20, rightSubCol.implicitHeight + 20)
+                            height: implicitHeight
+                            radius: root.rad(10)
+                            color: NexaUI.NexaColors.surfaceContainerLow
+                            border.width: NexaUI.NexaTokens.borderThin
+                            border.color: NexaUI.NexaColors.border
+
+                            Column {
+                                id: leftSubCol
+                                anchors {
+                                    left: parent.left
+                                    right: parent.right
+                                    top: parent.top
+                                    margins: 10
+                                }
+                                spacing: 8
+
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 8
+
+                                    Text {
+                                        text: "󰋋"
+                                        font.family: NexaUI.NexaTypography.familyIcon
+                                        font.pixelSize: 16
+                                        color: NexaUI.NexaColors.primary
+                                    }
+
+                                    StyledText {
+                                        text: "Active Codec & Stream"
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                        color: NexaUI.NexaColors.text
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Rectangle {
+                                        visible: root.hasBtAudio
+                                        height: 20
+                                        width: activeBadgeTxt.implicitWidth + 12
+                                        radius: root.rad(5)
+                                        color: NexaUI.NexaColors.primaryContainer
+
+                                        StyledText {
+                                            id: activeBadgeTxt
+                                            anchors.centerIn: parent
+                                            text: (root.firstBtCodec || "SBC").toUpperCase() + " ACTIVE"
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                            font.family: NexaUI.NexaTypography.familyMono
+                                            color: NexaUI.NexaColors.onPrimaryContainer
+                                        }
+                                    }
+                                }
+
+                                // Device Address & Offered Codecs (When Connected)
+                                Column {
+                                    width: parent.width
+                                    spacing: 6
+                                    visible: root.hasBtAudio
+
+                                    StyledText {
+                                        text: root.firstBtAddr || "Bluetooth Audio Headset"
+                                        font.pixelSize: 11
+                                        font.family: NexaUI.NexaTypography.familyMono
+                                        color: NexaUI.NexaColors.mutedText
+                                    }
+
+                                    Flow {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Repeater {
+                                            model: root.firstBtOfferedCodecs
+                                            delegate: ClickableRect {
+                                                id: codecChip
+                                                required property var modelData
+                                                readonly property bool isCur: (root.firstBtCodec || "").toLowerCase() === codecChip.modelData.toLowerCase()
+                                                width: chipTxt.implicitWidth + 14
+                                                height: 24
+                                                radius: root.rad(6)
+                                                color: isCur ? NexaUI.NexaColors.primary : (hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
+                                                border.width: 1
+                                                border.color: isCur ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "bt-audio", "set", root.firstBtAddr, codecChip.modelData])
+                                                    root.loadBtAudio()
+                                                    root.showToast("✓ Codec locked to: " + codecChip.modelData.toUpperCase())
+                                                }
+
+                                                StyledText {
+                                                    id: chipTxt
+                                                    anchors.centerIn: parent
+                                                    text: codecChip.modelData.toUpperCase()
+                                                    font.pixelSize: 10
+                                                    font.weight: isCur ? Font.Bold : Font.Normal
+                                                    color: isCur ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.text
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Empty Placeholder (When No Audio Device Connected)
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 10
+                                    visible: !root.hasBtAudio
+                                    height: 48
+
+                                    Text {
+                                        text: "󰂲"
+                                        font.family: NexaUI.NexaTypography.familyIcon
+                                        font.pixelSize: 22
+                                        color: NexaUI.NexaColors.mutedText
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 1
+
+                                        StyledText {
+                                            text: "No Bluetooth audio devices active"
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                            color: NexaUI.NexaColors.text
+                                        }
+                                        StyledText {
+                                            text: "Connect earbuds or headphones to lock high-res codecs"
+                                            font.pixelSize: 10
+                                            color: NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ── Right: Headset Microphone & Call Mode Policy ───────
+                        Rectangle {
+                            width: (parent.width - parent.spacing) / 2
+                            implicitHeight: Math.max(leftSubCol.implicitHeight + 20, rightSubCol.implicitHeight + 20)
+                            height: implicitHeight
+                            radius: root.rad(10)
+                            color: NexaUI.NexaColors.surfaceContainerLow
+                            border.width: NexaUI.NexaTokens.borderThin
+                            border.color: NexaUI.NexaColors.border
+
+                            Column {
+                                id: rightSubCol
+                                anchors {
+                                    left: parent.left
+                                    right: parent.right
+                                    top: parent.top
+                                    margins: 10
+                                }
+                                spacing: 8
+
+                                RowLayout {
+                                    width: parent.width
+
+                                    Text {
+                                        text: "󰍬"
+                                        font.family: NexaUI.NexaTypography.familyIcon
+                                        font.pixelSize: 16
+                                        color: NexaUI.NexaColors.primary
+                                    }
+
+                                    StyledText {
+                                        text: "Headset Mic Call Mode"
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                        color: NexaUI.NexaColors.text
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    NexaUI.NexaToggle {
+                                        checked: root.btAudioStatus ? root.btAudioStatus.mic_autoswitch : true
+                                        onToggled: {
+                                            const nextVal = !(root.btAudioStatus ? root.btAudioStatus.mic_autoswitch : true)
+                                            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "bt-audio", "mic", nextVal ? "on" : "off"])
+                                            root.loadBtAudio()
+                                            root.showToast("✓ Headset mic auto-switch: " + (nextVal ? "Enabled" : "Disabled"))
+                                        }
+                                    }
+                                }
+
+                                StyledText {
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    text: "Automatically engage 16kHz wideband mSBC speech during phone/voice calls; seamlessly revert to high-res stereo music when idle."
+                                    font.pixelSize: 10
+                                    color: NexaUI.NexaColors.mutedText
+                                }
+
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 6
+
+                                    Rectangle {
+                                        height: 18
+                                        width: micStatusBadge.implicitWidth + 10
+                                        radius: root.rad(4)
+                                        color: (root.btAudioStatus ? root.btAudioStatus.mic_autoswitch : true) ? Qt.rgba(0.2, 0.8, 0.4, 0.15) : NexaUI.NexaColors.surfaceContainerHigh
+                                        border.width: 1
+                                        border.color: (root.btAudioStatus ? root.btAudioStatus.mic_autoswitch : true) ? "#4ade80" : NexaUI.NexaColors.borderSubtle
+
+                                        StyledText {
+                                            id: micStatusBadge
+                                            anchors.centerIn: parent
+                                            text: (root.btAudioStatus ? root.btAudioStatus.mic_autoswitch : true) ? "WIDEBAND mSBC AUTO-SWITCH" : "PERMANENT STEREO (MIC OFF)"
+                                            font.pixelSize: 8
+                                            font.weight: Font.Bold
+                                            font.family: NexaUI.NexaTypography.familyMono
+                                            color: (root.btAudioStatus ? root.btAudioStatus.mic_autoswitch : true) ? "#4ade80" : NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ════════════════════════════════════════════════════════
             // 2. DESKTOP SOUND EFFECTS MASTER CARD
             // ════════════════════════════════════════════════════════
             Rectangle {
@@ -606,16 +970,6 @@ Item {
                 color: NexaUI.NexaColors.surfaceContainer
                 border.width: NexaUI.NexaTokens.borderThin
                 border.color: NexaUI.NexaColors.border
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: parent.border.width
-                    radius: Math.max(0, parent.radius - parent.border.width)
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: NexaUI.NexaColors.borderStrong }
-                        GradientStop { position: 0.25; color: "transparent" }
-                    }
-                }
 
                 Column {
                     id: effectsMasterContent
@@ -871,17 +1225,6 @@ Item {
                 border.width: NexaUI.NexaTokens.borderThin
                 border.color: NexaUI.NexaColors.border
                 clip: true
-
-                // Specular highlight
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: parent.border.width
-                    radius: Math.max(0, parent.radius - parent.border.width)
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: NexaUI.NexaColors.borderStrong }
-                        GradientStop { position: 0.2; color: "transparent" }
-                    }
-                }
 
                 Column {
                     id: soundItemsCol

@@ -1056,6 +1056,296 @@ Item {
                     }
                 }
             }
+
+            // ────────────────────────────────────────────────────────────
+            // 3D OPTICAL LIGHTING & PHYSICAL SHADOWS
+            // ────────────────────────────────────────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: opticsCol.implicitHeight + 28
+                radius: root.rad(14)
+                color: NexaUI.NexaColors.surfaceContainer
+                border.width: NexaUI.NexaTokens.borderThin
+                border.color: NexaUI.NexaColors.border
+
+                ColumnLayout {
+                    id: opticsCol
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    spacing: 14
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        ColumnLayout {
+                            spacing: 1
+                            Text {
+                                text: "3D Optical Lighting & Physical Shadows"
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: 13
+                                font.bold: true
+                                color: NexaUI.NexaColors.text
+                            }
+                            Text {
+                                readonly property bool is3D: NexaUI.NexaOptics.specularHighlight || NexaUI.NexaOptics.surface3DGradient || NexaUI.NexaOptics.contactShadow
+                                text: is3D ? "󱐋 Tactile 3D Glass Active (Convex Depth & GPU Shadows)" : "󰅖 3D Effects Disabled (Flat 2D UI)"
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: 10
+                                color: is3D ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        NexaUI.NexaToggle {
+                            readonly property bool is3D: NexaUI.NexaOptics.specularHighlight || NexaUI.NexaOptics.surface3DGradient || NexaUI.NexaOptics.contactShadow
+                            checked: is3D
+                            onToggled: (val) => {
+                                if (val) {
+                                    NexaUI.NexaOptics.saveOpticsConfig(true, 0.28, true, 1.0, true, 0.75);
+                                    root.showToast("3D optical lighting enabled");
+                                } else {
+                                    NexaUI.NexaOptics.saveOpticsConfig(false, 0.0, false, 0.0, false, 0.0);
+                                    root.showToast("3D optical lighting disabled");
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 14
+                        opacity: (NexaUI.NexaOptics.specularHighlight || NexaUI.NexaOptics.surface3DGradient || NexaUI.NexaOptics.contactShadow) ? 1.0 : 0.45
+                        enabled: (NexaUI.NexaOptics.specularHighlight || NexaUI.NexaOptics.surface3DGradient || NexaUI.NexaOptics.contactShadow)
+
+                        // 1. Top Specular Light Highlight
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: specCol.implicitHeight + 20
+                            radius: root.rad(10)
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.border
+
+                            ColumnLayout {
+                                id: specCol
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    ColumnLayout {
+                                        spacing: 1
+                                        Text {
+                                            text: "Top Specular Highlight"
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                            color: NexaUI.NexaColors.text
+                                        }
+                                        Text {
+                                            text: "1px overhead light reflection"
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 10
+                                            color: NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    NexaUI.NexaToggle {
+                                        checked: NexaUI.NexaOptics.specularHighlight
+                                        onToggled: (val) => {
+                                            NexaUI.NexaOptics.saveOpticsConfig(val, NexaUI.NexaOptics.specularIntensity, NexaUI.NexaOptics.surface3DGradient, NexaUI.NexaOptics.gradientIntensity, NexaUI.NexaOptics.contactShadow, NexaUI.NexaOptics.shadowBlurFactor);
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "Intensity"
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: 11
+                                        color: NexaUI.NexaColors.mutedText
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        text: Math.round(NexaUI.NexaOptics.specularIntensity * 100) + "%"
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: NexaUI.NexaColors.primary
+                                    }
+                                }
+
+                                NexaUI.NexaSlider {
+                                    Layout.fillWidth: true
+                                    sliderHeight: 24
+                                    from: 0.05
+                                    to: 0.60
+                                    stepSize: 0.01
+                                    value: NexaUI.NexaOptics.specularIntensity
+                                    enabled: NexaUI.NexaOptics.specularHighlight
+                                    onMoved: (val) => {
+                                        NexaUI.NexaOptics.saveOpticsConfig(NexaUI.NexaOptics.specularHighlight, val, NexaUI.NexaOptics.surface3DGradient, NexaUI.NexaOptics.gradientIntensity, NexaUI.NexaOptics.contactShadow, NexaUI.NexaOptics.shadowBlurFactor);
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2. 3D Surface Depth Gradient
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: gradCol.implicitHeight + 20
+                            radius: root.rad(10)
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.border
+
+                            ColumnLayout {
+                                id: gradCol
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    ColumnLayout {
+                                        spacing: 1
+                                        Text {
+                                            text: "3D Surface Depth Gradient"
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                            color: NexaUI.NexaColors.text
+                                        }
+                                        Text {
+                                            text: "Convex tactile depth vs flat color"
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 10
+                                            color: NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    NexaUI.NexaToggle {
+                                        checked: NexaUI.NexaOptics.surface3DGradient
+                                        onToggled: (val) => {
+                                            NexaUI.NexaOptics.saveOpticsConfig(NexaUI.NexaOptics.specularHighlight, NexaUI.NexaOptics.specularIntensity, val, NexaUI.NexaOptics.gradientIntensity, NexaUI.NexaOptics.contactShadow, NexaUI.NexaOptics.shadowBlurFactor);
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "Depth Amount"
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: 11
+                                        color: NexaUI.NexaColors.mutedText
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        text: Math.round(NexaUI.NexaOptics.gradientIntensity * 100) + "%"
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: NexaUI.NexaColors.primary
+                                    }
+                                }
+
+                                NexaUI.NexaSlider {
+                                    Layout.fillWidth: true
+                                    sliderHeight: 24
+                                    from: 0.10
+                                    to: 1.00
+                                    stepSize: 0.05
+                                    value: NexaUI.NexaOptics.gradientIntensity
+                                    enabled: NexaUI.NexaOptics.surface3DGradient
+                                    onMoved: (val) => {
+                                        NexaUI.NexaOptics.saveOpticsConfig(NexaUI.NexaOptics.specularHighlight, NexaUI.NexaOptics.specularIntensity, NexaUI.NexaOptics.surface3DGradient, val, NexaUI.NexaOptics.contactShadow, NexaUI.NexaOptics.shadowBlurFactor);
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Bottom Contact & Ambient Drop Shadow
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: shadCol.implicitHeight + 20
+                            radius: root.rad(10)
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.border
+
+                            ColumnLayout {
+                                id: shadCol
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    ColumnLayout {
+                                        spacing: 1
+                                        Text {
+                                            text: "Bottom Contact & Drop Shadow"
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                            color: NexaUI.NexaColors.text
+                                        }
+                                        Text {
+                                            text: "Physical grounding floating in 3D"
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 10
+                                            color: NexaUI.NexaColors.mutedText
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    NexaUI.NexaToggle {
+                                        checked: NexaUI.NexaOptics.contactShadow
+                                        onToggled: (val) => {
+                                            NexaUI.NexaOptics.saveOpticsConfig(NexaUI.NexaOptics.specularHighlight, NexaUI.NexaOptics.specularIntensity, NexaUI.NexaOptics.surface3DGradient, NexaUI.NexaOptics.gradientIntensity, val, NexaUI.NexaOptics.shadowBlurFactor);
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "Shadow Blur"
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: 11
+                                        color: NexaUI.NexaColors.mutedText
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        text: Math.round(NexaUI.NexaOptics.shadowBlurFactor * 100) + "%"
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: NexaUI.NexaColors.primary
+                                    }
+                                }
+
+                                NexaUI.NexaSlider {
+                                    Layout.fillWidth: true
+                                    sliderHeight: 24
+                                    from: 0.10
+                                    to: 1.00
+                                    stepSize: 0.05
+                                    value: NexaUI.NexaOptics.shadowBlurFactor
+                                    enabled: NexaUI.NexaOptics.contactShadow
+                                    onMoved: (val) => {
+                                        NexaUI.NexaOptics.saveOpticsConfig(NexaUI.NexaOptics.specularHighlight, NexaUI.NexaOptics.specularIntensity, NexaUI.NexaOptics.surface3DGradient, NexaUI.NexaOptics.gradientIntensity, NexaUI.NexaOptics.contactShadow, val);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

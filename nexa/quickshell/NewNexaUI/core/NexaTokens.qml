@@ -119,7 +119,10 @@ QtObject {
                     if (data.rounding !== undefined) root.windowRounding = data.rounding
                     if (data.nexa_rounding !== undefined) root.nexaRounding = data.nexa_rounding
                     else if (data.rounding !== undefined) root.nexaRounding = data.rounding
-                    if (data.border_size !== undefined) root.windowBorderSize = data.border_size
+                    if (data.border_size !== undefined) {
+                        root.windowBorderSize = data.border_size
+                        root.borderThin = Math.max(1, data.border_size)
+                    }
                     if (data.shadow_enabled !== undefined) root.windowGlow = data.shadow_enabled
                     if (data.dim_strength !== undefined) root.windowDim = data.dim_strength
                 }
@@ -178,20 +181,31 @@ QtObject {
     readonly property real opacityDisabled: 0.38
 
     // ============================================================
-    // BORDER WIDTHS
+    // BORDER & BUTTON STYLING (Live configurable & persisted)
     // ============================================================
-    readonly property int borderThin: 1
-    readonly property int borderMedium: 2
-    readonly property int borderThick: 3
+    property int borderThin: 1
+    property int borderMedium: 2
+    property int borderThick: 3
+    property real borderOpacity: 0.50
+    property int buttonRadius: -1
+    property int buttonBorderWidth: 1
 
     // ============================================================
-    // ISLAND GEOMETRY SCALE
+    // ISLAND GEOMETRY SCALE (Dynamic Island sizing)
     // ============================================================
     readonly property int barHeight: 44
-    readonly property int islandCompactHeight: 28
-    readonly property int islandCompactWidth: 170
-    readonly property int islandExpandedWidth: 420
-    readonly property int islandExpandedMinHeight: 120
+    property int islandCompactHeight: 28
+    property int islandCompactWidth: 170
+    property int islandExpandedWidth: 420
+    property int islandExpandedMinHeight: 120
+    property int islandBorderWidth: 1
+
+    // ============================================================
+    // SHELL SHADOWS & ELEVATION
+    // ============================================================
+    property bool shellShadowsEnabled: true
+    property int shellShadowRange: 20
+    property real shellShadowOpacity: 0.35
 
     // ============================================================
     // ELEVATION LEVELS
@@ -201,4 +215,31 @@ QtObject {
     readonly property int elevation2: 2
     readonly property int elevation3: 3
     readonly property int elevation4: 4
+
+    // ============================================================
+    // UI CONFIG WATCHER (~/.config/nexa/config/ui.json)
+    // ============================================================
+    property FileView _uiWatcher: FileView {
+        path: Quickshell.env("HOME") + "/.config/nexa/config/ui.json"
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const data = JSON.parse(text())
+                if (data) {
+                    if (data.shell_border_size !== undefined) root.borderThin = data.shell_border_size
+                    if (data.border_opacity !== undefined) root.borderOpacity = data.border_opacity
+                    if (data.button_radius !== undefined) root.buttonRadius = data.button_radius
+                    if (data.button_border_width !== undefined) root.buttonBorderWidth = data.button_border_width
+                    if (data.island_compact_width !== undefined) root.islandCompactWidth = data.island_compact_width
+                    if (data.island_compact_height !== undefined) root.islandCompactHeight = data.island_compact_height
+                    if (data.island_expanded_width !== undefined) root.islandExpandedWidth = data.island_expanded_width
+                    if (data.island_border_width !== undefined) root.islandBorderWidth = data.island_border_width
+                    if (data.shell_shadows_enabled !== undefined) root.shellShadowsEnabled = data.shell_shadows_enabled
+                    if (data.shell_shadow_range !== undefined) root.shellShadowRange = data.shell_shadow_range
+                    if (data.shell_shadow_opacity !== undefined) root.shellShadowOpacity = data.shell_shadow_opacity
+                }
+            } catch (e) {}
+        }
+    }
 }

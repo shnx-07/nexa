@@ -27,6 +27,10 @@ pub struct WallpaperEntry {
     pub size_bytes: u64,
     pub formatted_size: String,
     pub extension: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hue: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -412,6 +416,38 @@ fn get_scan_cache() -> &'static Mutex<HashMap<PathBuf, (SystemTime, Vec<Wallpape
     SCAN_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+pub fn hex_to_hue(hex: &str) -> i32 {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() < 6 {
+        return 99;
+    }
+    let r = u8::from_str_radix(&clean[0..2], 16).unwrap_or(0) as f32 / 255.0;
+    let g = u8::from_str_radix(&clean[2..4], 16).unwrap_or(0) as f32 / 255.0;
+    let b = u8::from_str_radix(&clean[4..6], 16).unwrap_or(0) as f32 / 255.0;
+
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+
+    if max == 0.0 || d < 0.08 {
+        return 99; // Grey / monochrome
+    }
+
+    let mut h = if (max - r).abs() < f32::EPSILON {
+        ((g - b) / d) % 6.0
+    } else if (max - g).abs() < f32::EPSILON {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } * 60.0;
+
+    if h < 0.0 {
+        h += 360.0;
+    }
+
+    (((h + 15.0) % 360.0) / 30.0).floor() as i32
+}
+
 pub fn scan_entries(custom_dir: Option<&Path>) -> Vec<WallpaperEntry> {
     let default_dir = wallpaper_dir();
     let directory = custom_dir.unwrap_or(&default_dir);
@@ -431,7 +467,15 @@ pub fn scan_entries(custom_dir: Option<&Path>) -> Vec<WallpaperEntry> {
 
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
-        Err(_) => return wallpapers,
+        Err(_) => {
+            if custom_dir.is_none() {
+                let slide = slideshow_dir();
+                if slide.exists() && slide != *directory {
+                    return scan_entries(Some(&slide));
+                }
+            }
+            return wallpapers;
+        }
     };
 
     let mut temp = Vec::new();
@@ -491,6 +535,13 @@ pub fn scan_entries(custom_dir: Option<&Path>) -> Vec<WallpaperEntry> {
         temp.push((kind, path, name, ext, size_bytes, formatted_size, width, height, aspect_ratio));
     }
 
+    if temp.is_empty() && custom_dir.is_none() {
+        let slide = slideshow_dir();
+        if slide.exists() && slide != *directory {
+            return scan_entries(Some(&slide));
+        }
+    }
+
     temp.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()));
 
     for (id, (kind, path, name, ext, size_bytes, formatted_size, width, height, aspect_ratio)) in
@@ -499,6 +550,15 @@ pub fn scan_entries(custom_dir: Option<&Path>) -> Vec<WallpaperEntry> {
         let thumb = ensure_thumbnail(&path, kind);
         let proxy = ensure_proxy(&path, kind);
         let proxy_str = proxy.map(|p| p.display().to_string()).unwrap_or_default();
+
+        let cached_info = crate::palette::cache::load_cached(&path);
+        let (primary_color, hue) = if let Some(info) = cached_info {
+            let pri = info.palette.primary.clone();
+            let h = hex_to_hue(&pri);
+            (Some(pri), Some(h))
+        } else {
+            (None, None)
+        };
 
         wallpapers.push(WallpaperEntry {
             id,
@@ -513,6 +573,8 @@ pub fn scan_entries(custom_dir: Option<&Path>) -> Vec<WallpaperEntry> {
             size_bytes,
             formatted_size,
             extension: ext,
+            primary_color,
+            hue,
         });
     }
 

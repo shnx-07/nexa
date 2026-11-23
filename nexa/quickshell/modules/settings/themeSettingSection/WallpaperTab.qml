@@ -29,6 +29,7 @@ RowLayout {
     signal setWarmthRequested(bool enabled)
     signal setGlassModeRequested(bool enabled)
     signal shuffleWallpaperRequested()
+    signal openGalleryRequested()
     signal applyRequested()
 
     // ── LEFT: WALLPAPER CONTROLS & DETAILS ────────────────────────────────────
@@ -241,6 +242,87 @@ RowLayout {
                         NexaUI.NexaToggle {
                             checked: root.warmthEnabled
                             onToggled: function(val) { root.setWarmthRequested(val); }
+                        }
+                    }
+                }
+            }
+
+            // Active Wallpaper & Quick Controls Card
+            NexaUI.NexaCard {
+                Layout.fillWidth: true
+                customHeight: 116
+                customRadius: NexaUI.NexaTokens.radiusMd
+                customColor: NexaUI.NexaColors.surfaceContainer
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: NexaUI.NexaTokens.spacingMd
+                    spacing: NexaUI.NexaTokens.spacingSm
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: NexaUI.NexaTokens.spacingMd
+
+                        Rectangle {
+                            width: 36; height: 36; radius: NexaUI.NexaTokens.radiusSm
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: NexaUI.NexaTokens.borderThin
+                            border.color: NexaUI.NexaColors.border
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰸉"
+                                font.family: NexaUI.NexaTypography.familyIcon
+                                font.pixelSize: 18
+                                color: NexaUI.NexaColors.primary
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                text: "Current Wallpaper"
+                                font.family: NexaUI.NexaTypography.familyBody
+                                font.pixelSize: NexaUI.NexaTypography.sizeSm
+                                font.weight: NexaUI.NexaTypography.weightSemiBold
+                                color: NexaUI.NexaColors.text
+                            }
+                            Text {
+                                text: {
+                                    if (!root.wallpaperSource || root.wallpaperSource.length === 0) return "Active desktop wallpaper"
+                                    const parts = root.wallpaperSource.split("/")
+                                    return parts[parts.length - 1]
+                                }
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: NexaUI.NexaTypography.sizeXs
+                                color: NexaUI.NexaColors.mutedText
+                                elide: Text.ElideMiddle
+                                Layout.fillWidth: true
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: NexaUI.NexaTokens.spacingSm
+
+                        NexaUI.NexaButton {
+                            Layout.fillWidth: true
+                            customHeight: 36
+                            variant: "outline"
+                            icon: "󰒝"
+                            text: "Next Wallpaper"
+                            onClicked: root.shuffleWallpaperRequested()
+                        }
+
+                        NexaUI.NexaButton {
+                            Layout.fillWidth: true
+                            customHeight: 36
+                            variant: "outline"
+                            icon: "󰹑"
+                            text: "Open Gallery"
+                            onClicked: root.openGalleryRequested()
                         }
                     }
                 }
