@@ -14,6 +14,8 @@ import "../services" as Services
 PanelWindow {
     id: root
 
+    signal requestCenterLauncher(string action)
+
 
     readonly property bool notificationActive:
         islandContent.notificationActive
@@ -711,10 +713,18 @@ PanelWindow {
         }
 
         function openSearch() {
+            if (!Services.BarConfig.isIslandMode) {
+                root.requestCenterLauncher("open")
+                return
+            }
             root.enterSpecialMode("search")
         }
 
         function toggleSearch() {
+            if (!Services.BarConfig.isIslandMode) {
+                root.requestCenterLauncher("toggle")
+                return
+            }
             if (root.specialMode === "search") {
                 root.closeIsland()
             } else {
@@ -739,10 +749,18 @@ PanelWindow {
         }
 
         function openAppLauncher() {
+            if (!Services.BarConfig.isIslandMode) {
+                root.requestCenterLauncher("open")
+                return
+            }
             root.enterSpecialMode("appLauncher")
         }
 
         function toggleAppLauncher() {
+            if (!Services.BarConfig.isIslandMode) {
+                root.requestCenterLauncher("toggle")
+                return
+            }
             if (root.specialMode === "appLauncher") {
                 root.closeIsland()
             } else {
@@ -801,6 +819,10 @@ PanelWindow {
         target: "appLauncher"
 
         function open() {
+            if (!Services.BarConfig.isIslandMode) {
+                root.requestCenterLauncher("open")
+                return
+            }
             root.specialMode = "appLauncher"
             root.full = true
             root.hovered = false
@@ -809,11 +831,19 @@ PanelWindow {
         }
 
         function close() {
+            if (!Services.BarConfig.isIslandMode) {
+                root.requestCenterLauncher("close")
+                return
+            }
             if (root.specialMode === "appLauncher")
                 root.closeIsland()
         }
 
         function toggle() {
+            if (!Services.BarConfig.isIslandMode) {
+                root.requestCenterLauncher("toggle")
+                return
+            }
             if (root.specialMode === "appLauncher") {
                 root.closeIsland()
             } else {

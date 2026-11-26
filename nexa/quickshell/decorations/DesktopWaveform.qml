@@ -7,85 +7,109 @@ import "../NewNexaUI" as NexaUI
 PanelWindow {
     id: root
 
-    // Sits in desktop bottom layer (behind active windows, above wallpaper)
     WlrLayershell.layer: WlrLayer.Bottom
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
+    mask: Region {}
 
     anchors {
         bottom: true
         left: true
         right: true
     }
-    implicitHeight: 150
+    implicitHeight: 220
 
+    property string style: "wave" // "bars", "wave", "orb"
     readonly property bool isPlaying: Services.Media.isPlaying
-    visible: isPlaying
+    visible: reveal > 0.005
 
-    Item {
-        id: container
+    property real reveal: isPlaying ? 1.0 : 0.0
+    Behavior on reveal {
+        NumberAnimation {
+            duration: NexaUI.NexaMotion.durationNormal
+            easing.type: NexaUI.NexaMotion.decelerateEasing
+        }
+    }
+
+    Canvas {
+        id: vizCanvas
         anchors.fill: parent
-        opacity: root.isPlaying ? 0.85 : 0.0
+        opacity: root.reveal * 0.85
 
-        Behavior on opacity {
-            NumberAnimation {
-                duration: 450
-                easing.type: Easing.OutCubic
-            }
+        readonly property var bars: Services.AudioVisualizer.bars || []
+        onBarsChanged: if (root.visible) requestPaint()
+
+        Timer {
+            interval: 16
+            repeat: true
+            running: root.visible && root.isPlaying
+            onTriggered: vizCanvas.requestPaint()
         }
 
-        Item {
-            anchors {
-                bottom: parent.bottom
-                bottomMargin: 16
-                horizontalCenter: parent.horizontalCenter
-            }
-            width: Math.min(parent.width - 60, 24 * 26)
-            height: 110
+        onPaint: {
+            const ctx = getContext("2d");
+            ctx.clearRect(0, 0, width, height);
+            const raw = vizCanvas.bars;
+            const n = raw ? raw.length : 0;
+            if (n === 0 || width <= 0 || height <= 0) return;
 
-            Row {
-                anchors.centerIn: parent
-                spacing: 5
+            const p = NexaUI.NexaColors.primary;
+            const s = NexaUI.NexaColors.secondary;
+            const pr = Math.round(p.r * 255), pg = Math.round(p.g * 255), pb = Math.round(p.b * 255);
+            const sr = Math.round(s.r * 255), sg = Math.round(s.g * 255), sb = Math.round(s.b * 255);
 
-                Repeater {
-                    model: 24
+            if (root.style === "wave") {
+                const count = Math.min(48, n);
+                const step = width / Math.max(1, count - 1);
+                const grad = ctx.createLinearGradient(0, height * 0.25, 0, height);
+                grad.addColorStop(0.0, "rgba(" + pr + "," + pg + "," + pb + ",0.55)");
+                grad.addColorStop(0.6, "rgba(" + sr + "," + sg + "," + sb + ",0.22)");
+                grad.addColorStop(1.0, "rgba(" + sr + "," + sg + "," + sb + ",0.0)");
 
-                    Rectangle {
-                        id: bar
-                        width: 12
-                        radius: 6
-
-                        // Direct hook into 60fps smoothed acoustic bars
-                        readonly property real rawVal: (Services.AudioVisualizer.bars && Services.AudioVisualizer.bars.length > index)
-                            ? Number(Services.AudioVisualizer.bars[index])
-                            : 0.0
-
-                        height: Math.max(4, Math.round(4 + rawVal * 95))
-                        anchors.bottom: parent.bottom
-
-                        // Dynamic Matugen Gradient
-                        gradient: Gradient {
-                            GradientStop {
-                                position: 0.0
-                                color: Qt.lighter(NexaUI.NexaColors.primary, 1.30)
-                            }
-                            GradientStop {
-                                position: 0.65
-                                color: NexaUI.NexaColors.primary
-                            }
-                            GradientStop {
-                                position: 1.0
-                                color: Qt.darker(NexaUI.NexaColors.primary, 1.20)
-                            }
-                        }
-
-                        Behavior on height {
-                            NumberAnimation {
-                                duration: 50
-                                easing.type: Easing.OutQuad
-                            }
-                        }
+                ctx.beginPath();
+                ctx.moveTo(0, height);
+                for (let i = 0; i < count; i++) {
+                    const v = Math.max(0, Math.min(1, Number(raw[i]) || 0));
+                    const x = i * step;
+                    const y = height - (8 + v * (height * 0.72));
+                    if (i === 0) {
+                        ctx.lineTo(x, y);
+                    } else {
+                        const prevV = Math.max(0, Math.min(1, Number(raw[i - 1]) || 0));
+                        const prevX = (i - 1) * step;
+                        const prevY = height - (8 + prevV * (height * 0.72));
+                        const cx = (prevX + x) * 0.5;
+                        ctx.bezierCurveTo(cx, prevY, cx, y, x, y);
                     }
+                }
+                ctx.lineTo(width, height);
+                ctx.closePath();
+                ctx.fillStyle = grad;
+                ctx.fill();
+
+                ctx.strokeStyle = "rgba(" + pr + "," + pg + "," + pb + ",0.85)";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            } else {
+                const count = Math.min(48, n);
+                const gap = 4;
+                const barW = Math.max(4, Math.min(14, (width - 80 - (count - 1) * gap) / count));
+                const totalW = count * barW + (count - 1) * gap;
+                const startX = (width - totalW) * 0.5;
+
+                const grad = ctx.createLinearGradient(0, height * 0.2, 0, height);
+                grad.addColorStop(0.0, "rgba(" + pr + "," + pg + "," + pb + ",0.95)");
+                grad.addColorStop(1.0, "rgba(" + sr + "," + sg + "," + sb + ",0.35)");
+                ctx.fillStyle = grad;
+
+                for (let i = 0; i < count; i++) {
+                    const v = Math.max(0, Math.min(1, Number(raw[i]) || 0));
+                    const bh = Math.max(4, 4 + v * (height * 0.75));
+                    const x = startX + i * (barW + gap);
+                    const y = height - bh;
+                    ctx.beginPath();
+                    ctx.roundedRect(x, y, barW, bh, barW / 2, barW / 2);
+                    ctx.fill();
                 }
             }
         }

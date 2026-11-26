@@ -51,11 +51,15 @@ Item {
     implicitWidth: 200
     implicitHeight: sliderHeight
 
+    readonly property string sliderStyle: Core.NexaTokens.sliderStyle || "bold"
+    readonly property bool isBold: sliderStyle === "bold"
+    readonly property int trackH: sliderStyle === "slim" ? 4 : (sliderStyle === "pill" ? 10 : (sliderStyle === "minimal" ? 2 : trackContainer.height))
+
     readonly property real normalizedValue:
         to <= from ? 0.0 : Math.max(0.0, Math.min(1.0, (value - from) / (to - from)))
 
     readonly property int effectiveRadius:
-        root.sliderRadius > 0 ? root.sliderRadius : Math.round((root.label.length > 0 ? 6 : root.sliderHeight) / 2)
+        !isBold ? Math.round(trackH / 2) : (root.sliderRadius > 0 ? root.sliderRadius : Math.round((root.label.length > 0 ? 6 : root.sliderHeight) / 2))
 
     function valueFromPosition(x, trackWidth) {
         const n = Math.max(0.0, Math.min(1.0, x / Math.max(1.0, trackWidth)))
@@ -103,12 +107,15 @@ Item {
 
             Rectangle {
                 id: trackBg
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                height: root.trackH
                 radius: root.effectiveRadius
                 color: root.trackColor
                 clip: true
 
-                border.width: Core.NexaTokens.borderThin
+                border.width: root.isBold ? Core.NexaTokens.borderThin : 0
                 border.color: mouseArea.containsMouse ? Core.NexaColors.primary : Core.NexaColors.border
 
                 scale: (mouseArea.pressed && root.interactive) ? 0.985 : (mouseArea.containsMouse ? 1.005 : 1.0)
@@ -285,6 +292,22 @@ Item {
                         ColorAnimation { duration: Core.NexaMotion.durationInstant }
                     }
                 }
+            }
+
+            // Thumb for Slim / Pill / Minimal slider styles
+            Rectangle {
+                id: sliderThumb
+                visible: !root.isBold
+                anchors.verticalCenter: trackBg.verticalCenter
+                width: root.sliderStyle === "pill" ? 18 : (root.sliderStyle === "minimal" ? 10 : 14)
+                height: root.sliderStyle === "pill" ? 12 : width
+                radius: height / 2
+                color: root.accentColor
+                border.width: root.sliderStyle === "minimal" ? 0 : 2
+                border.color: Core.NexaColors.surface
+                x: Math.max(0, Math.min(trackBg.width - width, Math.round(trackBg.width * root.normalizedValue - width / 2)))
+                scale: mouseArea.pressed ? 1.15 : (mouseArea.containsMouse ? 1.08 : 1.0)
+                Behavior on scale { NumberAnimation { duration: Core.NexaMotion.durationInstant } }
             }
 
             // Interactive MouseArea

@@ -36,6 +36,7 @@ Item {
 
     // Buttons & Controls
     property int btnRadius: NexaUI.NexaTokens.buttonRadius
+    property string sliderStyle: NexaUI.NexaTokens.sliderStyle || "bold"
     property int btnBorder: NexaUI.NexaTokens.buttonBorderWidth
     property string btnRadiusMode: {
         if (btnRadius === -1) return "auto";
@@ -77,6 +78,7 @@ Item {
         NexaUI.NexaTokens.islandExpandedWidth = root.islandExpWidth;
 
         NexaUI.NexaTokens.buttonRadius = root.btnRadius;
+        NexaUI.NexaTokens.sliderStyle = root.sliderStyle;
         NexaUI.NexaTokens.buttonBorderWidth = root.btnBorder;
 
         NexaUI.NexaTokens.nexaRounding = root.shellRadius;
@@ -101,6 +103,7 @@ Item {
             islandCompHeight: root.islandCompHeight,
             islandExpWidth: root.islandExpWidth,
             btnRadius: root.btnRadius,
+            sliderStyle: root.sliderStyle,
             btnBorder: root.btnBorder,
             shellRadius: root.shellRadius,
             shellBorder: root.shellBorder,
@@ -132,6 +135,7 @@ Item {
             family_display: root.fontDisplay,
             family_mono: root.fontMono,
             button_radius: root.btnRadius,
+            slider_style: root.sliderStyle,
             button_border_width: root.btnBorder,
             shell_border_size: root.shellBorder,
             border_opacity: root.borderOpacityVal,
@@ -332,6 +336,23 @@ Item {
                     unit: "px"
                     divider: true
                     onModified: v => { root.btnBorder = Math.round(v); root.notifyChange(); }
+                }
+
+                SettingRow {
+                    label: "Slider style"
+                    desc: "Visual style of sliders across all Nexa popups and settings"
+                    controlType: "seg"
+                    banded: true
+                    current: root.sliderStyle
+                    options: ["bold", "slim", "pill", "minimal"]
+                    labels: ({
+                        "bold": "Bold",
+                        "slim": "Slim",
+                        "pill": "Pill",
+                        "minimal": "Minimal"
+                    })
+                    divider: true
+                    onChose: k => { root.sliderStyle = k; root.notifyChange(); }
                 }
 
                 // Live Button Sample Preview

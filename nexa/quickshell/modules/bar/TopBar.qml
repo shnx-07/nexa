@@ -1,7 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
-
+import QtQuick.Shapes
 import Quickshell
+import Quickshell.Hyprland
 
 import "../../NewNexaUI" as NexaUI
 import "../../services" as Services
@@ -15,16 +16,38 @@ PanelWindow {
     id: root
 
     // ============================================================
-    // NEXA BAR (Supports Top, Bottom, Left, Right & Autohide)
+    // NEXA BAR (Supports Island, Full, Fit, Dock, Notch + 3 Lanes)
     // ============================================================
 
     readonly property string barPosition: Services.BarConfig.position || "top"
     readonly property bool isVertical: barPosition === "left" || barPosition === "right"
     readonly property bool isAutohide: Services.BarConfig.autohide || false
-    readonly property int effectiveSize: Services.BarConfig.height || NexaUI.NexaTokens.barHeight
+    readonly property string barForm: Services.BarConfig.form || "island"
+    readonly property bool isIslandMode: barForm === "island"
+    readonly property real scaleFactor: Services.BarConfig.barScale || 1.0
+    readonly property int baseSize: Services.BarConfig.height || NexaUI.NexaTokens.barHeight
+    readonly property int effectiveSize: Math.round(baseSize * scaleFactor)
+
+    readonly property color barAccent: {
+        if (Services.BarConfig.accentFollowsWallpaper) return NexaUI.NexaColors.primary;
+        const slot = Services.BarConfig.accentSlot;
+        if (slot === "secondary") return NexaUI.NexaColors.secondary;
+        if (slot === "tertiary") return NexaUI.NexaColors.tertiary;
+        if (slot === "error") return NexaUI.NexaColors.error;
+        if (slot === "info") return NexaUI.NexaColors.info;
+        if (slot === "success") return NexaUI.NexaColors.success;
+        if (slot === "warning") return NexaUI.NexaColors.warning;
+        if (slot === "text") return NexaUI.NexaColors.text;
+        return NexaUI.NexaColors.primary;
+    }
 
     property bool isHovered: false
     property bool isRevealed: !isAutohide || isHovered
+
+    SystemClock {
+        id: barClock
+        precision: SystemClock.Minutes
+    }
 
     Timer {
         id: hideTimer
@@ -37,9 +60,22 @@ PanelWindow {
         }
     }
 
-    // ------------------------------------------------------------
-    // Dynamic Window Anchors & Sizing
-    // ------------------------------------------------------------
+    ClockWeatherPopup {
+        id: clockPopup
+    }
+
+    NotificationPopup {
+        id: notifPopup
+    }
+
+    MusicPopup {
+        id: musicPopup
+    }
+
+    VolumePopup {
+        id: volumePopup
+    }
+
     anchors {
         top: barPosition !== "bottom"
         bottom: barPosition !== "top"
@@ -47,30 +83,30 @@ PanelWindow {
         right: barPosition !== "left"
     }
 
-    implicitHeight: isVertical ? 1 : Math.max(1, effectiveSize)
-    implicitWidth: isVertical ? Math.max(1, effectiveSize) : 1
+    readonly property int outerTopGap: isVertical ? Services.BarConfig.gapTop : (barPosition === "top" ? Services.BarConfig.gapTop : 0)
+    readonly property int outerBottomGap: isVertical ? Services.BarConfig.gapBottom : (barPosition === "bottom" ? Services.BarConfig.gapBottom : 0)
+    readonly property int outerLeftGap: !isVertical ? Services.BarConfig.gapLeft : (barPosition === "left" ? Services.BarConfig.gapLeft : 0)
+    readonly property int outerRightGap: !isVertical ? Services.BarConfig.gapRight : (barPosition === "right" ? Services.BarConfig.gapRight : 0)
+
+    implicitHeight: isVertical ? 1 : Math.max(1, effectiveSize + outerTopGap + outerBottomGap)
+    implicitWidth: isVertical ? Math.max(1, effectiveSize + outerLeftGap + outerRightGap) : 1
 
     color: "transparent"
-
-    // When autohide is enabled, ignore exclusion so Hyprland windows use full screen
     exclusionMode: isAutohide ? ExclusionMode.Ignore : ExclusionMode.Auto
 
     // ============================================================
-    // BAR SURFACE WITH SLIDE ANIMATION
+    // BAR SURFACE CONTAINER
     // ============================================================
-    Rectangle {
+    Item {
         id: surfaceContainer
         anchors.fill: parent
-        color: "transparent"
 
-        // Offset transitions for autohide
         y: {
             if (!root.isAutohide) return 0;
             if (root.barPosition === "top") return root.isRevealed ? 0 : -(root.implicitHeight - 2);
             if (root.barPosition === "bottom") return root.isRevealed ? 0 : (root.implicitHeight - 2);
             return 0;
         }
-
         x: {
             if (!root.isAutohide) return 0;
             if (root.barPosition === "left") return root.isRevealed ? 0 : -(root.implicitWidth - 2);
@@ -78,15 +114,9 @@ PanelWindow {
             return 0;
         }
 
-        Behavior on y {
-            NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
-        }
+        Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+        Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
 
-        Behavior on x {
-            NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
-        }
-
-        // Mouse hover tracking
         MouseArea {
             anchors.fill: parent
             hoverEnabled: true
@@ -102,305 +132,754 @@ PanelWindow {
             }
         }
 
-        // ========================================================
-        // ON-DEMAND BAR LAYOUT (Only active layout is instantiated)
-        // ========================================================
-        Loader {
-            anchors.fill: parent
-            active: !root.isVertical
-            visible: active
-            sourceComponent: horizontalLayoutComponent
+        // Outer Bar Shell Frame (handles Full / Fit / Dock / Notch / Island)
+        Item {
+            id: barShell
+            readonly property bool isFitForm: !root.isVertical && (root.barForm === "fit" || root.barForm === "dock" || root.barForm === "notch")
+            readonly property int notchShoulder: root.barForm === "notch" ? 16 : 0
+
+            anchors {
+                fill: parent
+                topMargin: (root.barForm === "dock" || root.barForm === "notch") && root.barPosition === "top" ? 0 : root.outerTopGap
+                bottomMargin: (root.barForm === "dock" || root.barForm === "notch") && root.barPosition === "bottom" ? 0 : root.outerBottomGap
+                leftMargin: isFitForm ? 0 : root.outerLeftGap
+                rightMargin: isFitForm ? 0 : root.outerRightGap
+            }
+
+            // Visible Bar Background Plate
+            Rectangle {
+                id: barBg
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: barShell.isFitForm
+                    ? Math.min(parent.width - root.outerLeftGap - root.outerRightGap - 16, Math.max(200, (hLoader.item ? hLoader.item.fitWidth : 300) + barShell.notchShoulder * 2))
+                    : parent.width
+
+                radius: {
+                    if (root.barForm === "full" || root.barForm === "island" || root.barForm === "notch") return 0;
+                    if (root.barForm === "dock") return Math.min(12, Services.BarConfig.cornerRadius);
+                    return Services.BarConfig.cornerRadius;
+                }
+
+                color: {
+                    if (root.isIslandMode || root.barForm === "notch") return "transparent";
+                    if (Services.BarConfig.frost) return NexaUI.NexaColors.alpha(NexaUI.NexaColors.surface, 0.78);
+                    return NexaUI.NexaColors.surface;
+                }
+
+                border.width: 0
+                border.color: "transparent"
+
+                // Flowing-shoulder Notch Shape (Ryoku BarSlot pattern)
+                Shape {
+                    id: notchShape
+                    visible: root.barForm === "notch" && !root.isVertical
+                    anchors.fill: parent
+                    antialiasing: true
+                    preferredRendererType: Shape.CurveRenderer
+
+                    readonly property real sw: barShell.notchShoulder
+                    readonly property real br: 9
+                    readonly property real k: 0.55228475
+                    readonly property real bodyLeft: sw
+                    readonly property real bodyRight: width - sw
+                    readonly property bool atTop: root.barPosition !== "bottom"
+
+                    ShapePath {
+                        strokeColor: Services.BarConfig.barBorder ? root.barAccent : "transparent"
+                        strokeWidth: Services.BarConfig.barBorder ? NexaUI.NexaTokens.borderThin : 0
+                        fillColor: Services.BarConfig.frost
+                            ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.surface, 0.78)
+                            : NexaUI.NexaColors.surface
+
+                        startX: 0
+                        startY: notchShape.atTop ? 0 : notchShape.height
+                        PathLine { x: notchShape.width; y: notchShape.atTop ? 0 : notchShape.height }
+                        PathCubic {
+                            x: notchShape.bodyRight - notchShape.br
+                            y: notchShape.atTop ? notchShape.height : 0
+                            control1X: notchShape.bodyRight + (1 - notchShape.k) * notchShape.sw
+                            control1Y: notchShape.atTop ? 0 : notchShape.height
+                            control2X: notchShape.bodyRight + (1 - notchShape.k) * notchShape.br
+                            control2Y: notchShape.atTop ? notchShape.height : 0
+                        }
+                        PathLine {
+                            x: notchShape.bodyLeft + notchShape.br
+                            y: notchShape.atTop ? notchShape.height : 0
+                        }
+                        PathCubic {
+                            x: 0
+                            y: notchShape.atTop ? 0 : notchShape.height
+                            control1X: notchShape.bodyLeft - (1 - notchShape.k) * notchShape.br
+                            control1Y: notchShape.atTop ? notchShape.height : 0
+                            control2X: notchShape.bodyLeft - (1 - notchShape.k) * notchShape.sw
+                            control2Y: notchShape.atTop ? 0 : notchShape.height
+                        }
+                    }
+                }
+
+                NexaUI.NexaShadow {
+                    targetItem: barBg
+                    elevation: (!root.isIslandMode && Services.BarConfig.depth) ? 2 : 0
+                    spread: 0.10
+                }
+
+                // Horizontal Layout
+                Loader {
+                    id: hLoader
+                    anchors.fill: parent
+                    active: !root.isVertical
+                    visible: active
+                    sourceComponent: horizontalLayoutComponent
+                }
+
+                // Vertical Layout
+                Loader {
+                    anchors.fill: parent
+                    active: root.isVertical
+                    visible: active
+                    sourceComponent: verticalLayoutComponent
+                }
+            }
+        }
+    }
+
+    // ── Reusable Pill Wrapper ──
+    component BarPill: Rectangle {
+        id: pillBody
+        default property alias content: pillRow.data
+        property int extraWidth: NexaUI.NexaTokens.spacingMd
+        property bool flatInContinuous: !root.isIslandMode
+        property bool interactive: false
+        readonly property alias hovered: pillMa.containsMouse
+        signal clicked()
+
+        implicitHeight: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
+        implicitWidth: Math.max(implicitHeight, pillRow.implicitWidth + (flatInContinuous ? Math.min(extraWidth, 12) : extraWidth))
+        width: implicitWidth
+        height: implicitHeight
+        radius: flatInContinuous ? Math.min(6, Services.BarConfig.cornerRadius) : (NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(height / 2, NexaUI.NexaTokens.radiusLg))
+        color: (interactive && pillMa.containsMouse)
+            ? NexaUI.NexaColors.surfaceContainerHigh
+            : (flatInContinuous ? "transparent" : NexaUI.NexaColors.surfaceContainer)
+        border.width: (Services.BarConfig.barBorder && !flatInContinuous) ? NexaUI.NexaTokens.borderThin : 0
+        border.color: NexaUI.NexaColors.border
+
+        Behavior on color { ColorAnimation { duration: NexaUI.NexaMotion.durationFast } }
+
+        RowLayout {
+            id: pillRow
+            anchors.centerIn: parent
+            spacing: 6
         }
 
-        Loader {
+        MouseArea {
+            id: pillMa
             anchors.fill: parent
-            active: root.isVertical
-            visible: active
-            sourceComponent: verticalLayoutComponent
+            z: -1
+            enabled: pillBody.interactive
+            hoverEnabled: pillBody.interactive
+            cursorShape: pillBody.interactive ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: pillBody.clicked()
+        }
+    }
+
+    // ── Dynamic Widget Renderer ──
+    component LaneWidgetItem: Item {
+        id: wItem
+        required property string wid
+        property bool showSep: false
+
+        readonly property bool isShown: Services.BarConfig.isWidgetShown(wid)
+        readonly property bool nonIslandOnly: wid === "notifications" || wid === "music" || wid === "volume"
+        visible: isShown && (!nonIslandOnly || !root.isIslandMode)
+        implicitWidth: visible && loader.item ? (loader.item.implicitWidth + (showSep ? 8 : 0)) : 0
+        implicitHeight: visible && loader.item ? loader.item.implicitHeight : 0
+        width: implicitWidth
+        height: implicitHeight
+        Layout.preferredWidth: implicitWidth
+        Layout.preferredHeight: implicitHeight
+
+        Loader {
+            id: loader
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+            width: item ? item.implicitWidth : 0
+            active: wItem.isShown && (!wItem.nonIslandOnly || !root.isIslandMode)
+            sourceComponent: {
+                switch (wItem.wid) {
+                    case "launcher":      return launcherComp;
+                    case "workspaces":    return workspacesComp;
+                    case "notifications": return notificationsComp;
+                    case "volume":        return volumeComp;
+                    case "clock":         return clockComp;
+                    case "music":         return musicComp;
+                    case "cpu":           return cpuComp;
+                    case "memory":        return memoryComp;
+                    case "battery":       return batteryComp;
+                    case "wifi":          return wifiComp;
+                    case "bluetooth":     return bluetoothComp;
+                    case "settings":      return settingsComp;
+                    case "power":         return powerComp;
+                    default:              return null;
+                }
+            }
         }
 
-        Component {
-            id: horizontalLayoutComponent
+        Rectangle {
+            visible: wItem.visible && wItem.showSep
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: 1
+            height: 12
+            color: NexaUI.NexaColors.border
+            opacity: 0.45
+        }
+    }
 
+    // ── Widget Components ──
+    Component {
+        id: launcherComp
+        BarPill {
+            extraWidth: 18
+            interactive: true
+            onClicked: Quickshell.execDetached([
+                "qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell",
+                "ipc", "call", "appLauncher", "toggle"
+            ])
+
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: Services.BarConfig.launcherLogoMode === "icon"
+                    ? Services.BarConfig.launcherLogoIcon
+                    : Services.BarConfig.launcherLogoText
+                font.family: Services.BarConfig.launcherLogoMode === "icon"
+                    ? NexaUI.NexaTypography.familyIcon
+                    : NexaUI.NexaTypography.familyMono
+                font.pixelSize: Services.BarConfig.launcherLogoMode === "icon" ? 15 : 11
+                font.weight: Font.Bold
+                font.letterSpacing: Services.BarConfig.launcherLogoMode === "icon" ? 0 : 1.5
+                color: root.barAccent
+            }
+        }
+    }
+
+    Component {
+        id: workspacesComp
+        WorkspaceModule.Workspace {}
+    }
+
+    Component {
+        id: clockComp
+        Item {
+            implicitWidth: clockRow.implicitWidth + 10
+            implicitHeight: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
+            width: implicitWidth
+            height: implicitHeight
+            Row {
+                id: clockRow
+                anchors.centerIn: parent
+                spacing: 6
+                Text {
+                    text: Services.Weather.available ? Services.Weather.glyph : "󰥔"
+                    font.family: NexaUI.NexaTypography.familyIcon
+                    font.pixelSize: 13
+                    color: root.barAccent
+                }
+                Text {
+                    text: Qt.formatDateTime(barClock.date, "hh:mm  ddd d")
+                    font.family: NexaUI.NexaTypography.familyMono
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    color: NexaUI.NexaColors.text
+                }
+                Text {
+                    visible: Services.Weather.available && Services.Weather.current !== null
+                    text: Services.Weather.current ? (Services.Weather.current.temp + "°") : ""
+                    font.family: NexaUI.NexaTypography.familyMono
+                    font.pixelSize: 11
+                    color: NexaUI.NexaColors.mutedText
+                }
+            }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: clockPopup.toggle()
+            }
+        }
+    }
+
+    Component {
+        id: notificationsComp
+        BarPill {
+            id: nPill
+            extraWidth: 14
+            interactive: true
+            onClicked: {
+                const pt = nPill.mapToItem(surfaceContainer, nPill.width / 2, nPill.height / 2);
+                notifPopup.toggle(pt.x, pt.y);
+            }
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: "󰂚"
+                font.family: NexaUI.NexaTypography.familyIcon
+                font.pixelSize: 13
+                color: notifPopup.unreadCount > 0 ? root.barAccent : NexaUI.NexaColors.text
+            }
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                visible: notifPopup.unreadCount > 0
+                text: String(notifPopup.unreadCount)
+                font.family: NexaUI.NexaTypography.familyMono
+                font.pixelSize: 10
+                font.weight: Font.Bold
+                color: root.barAccent
+            }
+        }
+    }
+
+    Component {
+        id: volumeComp
+        BarPill {
+            id: vPill
+            extraWidth: 14
+            interactive: true
+            onClicked: {
+                const pt = vPill.mapToItem(surfaceContainer, vPill.width / 2, vPill.height / 2);
+                volumePopup.toggle(pt.x, pt.y);
+            }
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: volumePopup.muted ? "󰝟" : "󰕾"
+                font.family: NexaUI.NexaTypography.familyIcon
+                font.pixelSize: 13
+                color: volumePopup.muted ? NexaUI.NexaColors.mutedText : root.barAccent
+            }
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: volumePopup.volumePct + "%"
+                font.family: NexaUI.NexaTypography.familyMono
+                font.pixelSize: 11
+                color: NexaUI.NexaColors.text
+            }
+        }
+    }
+
+    Component {
+        id: musicComp
+        BarPill {
+            id: mPill
+            extraWidth: 14
+            interactive: true
+            onClicked: {
+                const pt = mPill.mapToItem(surfaceContainer, mPill.width / 2, mPill.height / 2);
+                musicPopup.toggle(pt.x, pt.y);
+            }
+
+            Row {
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 6
+                visible: Services.Media.activePlayer !== null
+
+                Text {
+                    text: "\uE045"
+                    font.family: "Material Symbols Outlined"
+                    font.pixelSize: 13
+                    color: prevMa.containsMouse ? root.barAccent : NexaUI.NexaColors.mutedText
+                    MouseArea {
+                        id: prevMa; anchors.fill: parent; anchors.margins: -3; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: mouse => { mouse.accepted = true; Services.Media.previous(); }
+                    }
+                }
+                Text {
+                    text: Services.Media.isPlaying ? "\uE034" : "\uE037"
+                    font.family: "Material Symbols Outlined"
+                    font.pixelSize: 13
+                    color: root.barAccent
+                    MouseArea {
+                        id: playMa; anchors.fill: parent; anchors.margins: -3; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: mouse => { mouse.accepted = true; Services.Media.playPause(); }
+                    }
+                }
+                Text {
+                    text: "\uE044"
+                    font.family: "Material Symbols Outlined"
+                    font.pixelSize: 13
+                    color: nextMa.containsMouse ? root.barAccent : NexaUI.NexaColors.mutedText
+                    MouseArea {
+                        id: nextMa; anchors.fill: parent; anchors.margins: -3; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: mouse => { mouse.accepted = true; Services.Media.next(); }
+                    }
+                }
+            }
+
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                visible: Services.Media.activePlayer === null
+                text: "󰎈"
+                font.family: NexaUI.NexaTypography.familyIcon
+                font.pixelSize: 13
+                color: NexaUI.NexaColors.text
+            }
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                visible: !!(Services.Media.activePlayer && Services.Media.title && Services.Media.title !== "")
+                text: (Services.Media.title && Services.Media.title.length > 18)
+                    ? Services.Media.title.substring(0, 17) + "…"
+                    : (Services.Media.title || "")
+                font.family: NexaUI.NexaTypography.familyBody
+                font.pixelSize: 11
+                color: Services.Media.isPlaying ? root.barAccent : NexaUI.NexaColors.text
+            }
+        }
+    }
+
+    Component {
+        id: cpuComp
+        BarPill {
+            extraWidth: 14
+            Text {
+                text: "󰍛 " + Math.round(Services.SystemState.cpuUsage || 0) + "%"
+                font.family: NexaUI.NexaTypography.familyMono
+                font.pixelSize: 11
+                color: NexaUI.NexaColors.text
+            }
+        }
+    }
+
+    Component {
+        id: memoryComp
+        BarPill {
+            extraWidth: 14
+            Text {
+                text: "󰘚 " + Math.round(Services.SystemState.ramUsage || 0) + "%"
+                font.family: NexaUI.NexaTypography.familyMono
+                font.pixelSize: 11
+                color: NexaUI.NexaColors.text
+            }
+        }
+    }
+
+    Component {
+        id: batteryComp
+        BarPill { BatteryModule.Battery {} }
+    }
+
+    Component {
+        id: wifiComp
+        BarPill { extraWidth: 0; NetworkModule.Wifi {} }
+    }
+
+    Component {
+        id: bluetoothComp
+        BarPill { extraWidth: 0; NetworkModule.Bluetooth {} }
+    }
+
+    Component {
+        id: settingsComp
+        BarPill {
+            extraWidth: 0
+            implicitWidth: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
+            Item {
+                implicitWidth: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
+                implicitHeight: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
+                NexaUI.NexaButton {
+                    anchors.fill: parent
+                    variant: "icon"
+                    icon: "󰒓"
+                    iconColor: NexaUI.NexaColors.text
+                    onClicked: Quickshell.execDetached([
+                        "qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell",
+                        "ipc", "call", "settings", "toggle"
+                    ])
+                }
+            }
+        }
+    }
+
+    Component {
+        id: powerComp
+        BarPill {
+            extraWidth: 0
+            implicitWidth: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
+            PowerModule.Power {}
+        }
+    }
+
+    // ── Horizontal 3-Lane Layout (Ryoku BarSlot pattern) ──
+    Component {
+        id: horizontalLayoutComponent
+
+        Item {
+            id: hContent
+            anchors.fill: parent
+            readonly property bool compactFit: !root.isIslandMode && (root.barForm === "fit" || root.barForm === "dock" || root.barForm === "notch")
+            readonly property int fitPadding: root.barForm === "notch" ? 26 : 10
+            readonly property int rowInset: NexaUI.NexaTokens.spacingMd
+            readonly property int fitRegionGap: 16
+            readonly property int fitWidth: Math.ceil(
+                2 * fitPadding
+                + leftRowItem.implicitWidth
+                + (centerRowItem.visible && centerRowItem.width > 0 ? centerRowItem.width + fitRegionGap : 0)
+                + (rightRowItem.implicitWidth > 0 ? rightRowItem.implicitWidth + fitRegionGap : 0)
+            )
+
+            readonly property var pillRuns: {
+                const runs = [{ s: 0, e: 0, x: leftRowItem.x, width: leftRowItem.implicitWidth }];
+                if (root.isIslandMode) {
+                    const iw = Math.max(120, NexaUI.NexaTokens.islandTargetWidth || 180) + 16;
+                    runs.push({ s: 1, e: 1, x: Math.round((hContent.width - iw) / 2), width: iw });
+                } else if (centerRowItem.visible && centerRowItem.width > 0) {
+                    runs.push({ s: 1, e: 1, x: centerRowItem.x, width: centerRowItem.width });
+                }
+                runs.push({ s: 2, e: 2, x: rightRowItem.x, width: rightRowItem.implicitWidth });
+                return runs;
+            }
+            function runLeftEdge(idx) {
+                for (let i = 0; i < pillRuns.length; i++) if (pillRuns[i].s === idx) return pillRuns[i].x;
+                return 0;
+            }
+            function runRightEdge(idx) {
+                for (let i = 0; i < pillRuns.length; i++) if (pillRuns[i].e === idx) return pillRuns[i].x + pillRuns[i].width;
+                return 0;
+            }
+
+            // Constellation Rail (hidden when music plays; otherwise obeys user's Decorations settings)
             Item {
                 anchors.fill: parent
-
-            // LEFT SECTION: Workspaces & Current App
-            RowLayout {
-                id: leftSection
-                anchors {
-                    left: parent.left
-                    leftMargin: NexaUI.NexaTokens.spacingMd
-                    verticalCenter: parent.verticalCenter
-                }
-                spacing: NexaUI.NexaTokens.spacingSm
-                visible: Services.BarConfig.showWorkspaces
-
-                WorkspaceModule.Workspace {
-                    id: workspaceSection
+                visible: !hContent.compactFit && !Services.Media.isPlaying
+                ConstellationRailModule.ConstellationRail {
+                    id: constellationRail
+                    anchors.fill: parent
+                    leftMargin: leftRowItem.width + NexaUI.NexaTokens.spacingLg
+                    rightMargin: Math.max(150, rightRowItem.width + NexaUI.NexaTokens.spacingLg)
                 }
             }
 
-            // CENTER DECORATION: Constellation Rail
-            ConstellationRailModule.ConstellationRail {
-                id: constellationRail
+            // LEFT LANE
+            Row {
+                id: leftRowItem
+                anchors.verticalCenter: parent.verticalCenter
+                x: hContent.compactFit ? hContent.fitPadding : hContent.rowInset
+                spacing: 10
+                Repeater {
+                    id: leftRep
+                    model: Services.BarConfig.lanes.left || []
+                    delegate: LaneWidgetItem {
+                        required property string modelData
+                        required property int index
+                        wid: modelData
+                        showSep: !root.isIslandMode && index < leftRep.count - 1 && (modelData === "launcher" || modelData === "workspaces" || modelData === "notifications")
+                    }
+                }
+            }
+
+            // Divider 1 (Fit/Dock only)
+            Rectangle {
+                visible: hContent.compactFit && leftRowItem.implicitWidth > 0 && centerRowItem.visible && centerRowItem.width > 0
+                anchors.verticalCenter: parent.verticalCenter
+                x: leftRowItem.x + leftRowItem.implicitWidth + Math.floor(hContent.fitRegionGap / 2)
+                width: 1
+                height: 14
+                color: NexaUI.NexaColors.border
+                opacity: 0.45
+            }
+
+            // Ryoku Gap Animation (ParticleStream — active only when music is playing)
+            ParticleStream {
                 anchors.fill: parent
-                leftMargin: leftSection.width + NexaUI.NexaTokens.spacingLg
-                rightMargin: Math.max(150, rightSection.width + NexaUI.NexaTokens.spacingLg)
-            }
-
-            // RIGHT SECTION: Music, Battery, Network, Power
-            RowLayout {
-                id: rightSection
-                anchors {
-                    right: parent.right
-                    rightMargin: NexaUI.NexaTokens.spacingMd
-                    verticalCenter: parent.verticalCenter
-                }
-                spacing: NexaUI.NexaTokens.spacingXs
-
-                component BarPill: Item {
-                    id: pillRoot
-                    default property alias content: pillRow.data
-                    property int contentSpacing: 0
-                    property int extraWidth: NexaUI.NexaTokens.spacingMd
-
-                    implicitHeight: NexaUI.NexaTokens.controlHeightSm
-                    implicitWidth: pillRow.implicitWidth + extraWidth
-
-                    // GPU-Accelerated Nexa Drop Shadow for Top Bar Pills
-                    NexaUI.NexaShadow {
-                        id: pillShadow
-                        targetItem: pillBody
-                        elevation: 0
-                    }
-
-                    Rectangle {
-                        id: pillBody
-                        anchors.fill: parent
-                        radius: NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(height / 2, NexaUI.NexaTokens.radiusLg)
-                        color: NexaUI.NexaColors.surfaceContainer
-                        border.width: NexaUI.NexaTokens.borderThin
-                        border.color: NexaUI.NexaColors.border
-
-                        Behavior on color {
-                            ColorAnimation { duration: NexaUI.NexaMotion.durationFast }
-                        }
-
-                        // Apple Tactile 4-stop Depth Micro-Gradient
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: pillBody.radius
-                            antialiasing: true
-                            visible: NexaUI.NexaOptics.surface3DGradient && NexaUI.NexaOptics.gradientIntensity > 0.01
-                            opacity: NexaUI.NexaOptics.gradientIntensity
-                            gradient: Gradient {
-                                GradientStop { position: 0.00; color: Qt.rgba(1, 1, 1, 0.045) }
-                                GradientStop { position: 0.40; color: Qt.rgba(1, 1, 1, 0.010) }
-                                GradientStop { position: 0.70; color: Qt.rgba(0, 0, 0, 0.000) }
-                                GradientStop { position: 1.00; color: Qt.rgba(0, 0, 0, 0.120) }
-                            }
-                        }
-
-                        // Apple Top Chamfer Specular Highlight
-                        Rectangle {
-                            anchors.top: parent.top
-                            anchors.topMargin: 1
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: pillBody.radius > 0 ? Math.max(0, parent.width - pillBody.radius * 1.6) : parent.width
-                            height: 1
-                            visible: NexaUI.NexaOptics.specularHighlight && NexaUI.NexaOptics.specularIntensity > 0.01
-                            opacity: Math.min(1.0, NexaUI.NexaOptics.specularIntensity / 0.28)
-                            z: 1
-                            gradient: Gradient {
-                                orientation: Gradient.Horizontal
-                                GradientStop { position: 0.0; color: "transparent" }
-                                GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.30) }
-                                GradientStop { position: 1.0; color: "transparent" }
-                            }
-                        }
-
-                        // Apple Bottom Chamfer Ambient Shadow Line
-                        Rectangle {
-                            anchors.bottom: parent.bottom
-                            anchors.bottomMargin: 1
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: pillBody.radius > 0 ? Math.max(0, parent.width - pillBody.radius * 1.6) : parent.width
-                            height: 1
-                            visible: NexaUI.NexaOptics.contactShadow && NexaUI.NexaOptics.shadowBlurFactor > 0.01
-                            opacity: Math.min(1.0, NexaUI.NexaOptics.shadowBlurFactor)
-                            z: 1
-                            gradient: Gradient {
-                                orientation: Gradient.Horizontal
-                                GradientStop { position: 0.0; color: "transparent" }
-                                GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, 0.45) }
-                                GradientStop { position: 1.0; color: "transparent" }
-                            }
-                        }
-
-                        Row {
-                            id: pillRow
-                            anchors.centerIn: parent
-                            spacing: contentSpacing
-                            z: 2
-                        }
-                    }
-                }
-
-                BarPill {
-                    id: batteryPill
-                    visible: Services.BarConfig.showBattery
-                    BatteryModule.Battery {}
-                }
-
-                BarPill {
-                    id: wifiPill
-                    visible: Services.BarConfig.showNetwork
-                    extraWidth: 0
-                    NetworkModule.Wifi {}
-                }
-
-                BarPill {
-                    id: bluetoothPill
-                    visible: Services.BarConfig.showNetwork
-                    extraWidth: 0
-                    NetworkModule.Bluetooth {}
-                }
-
-                BarPill {
-                    id: settingsPill
-                    visible: Services.BarConfig.showSettings
-                    extraWidth: 0
-                    implicitWidth: NexaUI.NexaTokens.controlHeightSm
-
-                    Item {
-                        implicitWidth: NexaUI.NexaTokens.controlHeightSm
-                        implicitHeight: NexaUI.NexaTokens.controlHeightSm
-
-                        NexaUI.NexaButton {
-                            anchors.fill: parent
-                            variant: "icon"
-                            icon: "󰒓"
-                            iconColor: NexaUI.NexaColors.text
-                            onClicked: {
-                                Quickshell.execDetached([
-                                    "qs",
-                                    "-p",
-                                    Quickshell.env("HOME") + "/.config/nexa/quickshell",
-                                    "ipc",
-                                    "call",
-                                    "settings",
-                                    "toggle"
-                                ])
-                            }
-                        }
-                    }
-                }
-
-                BarPill {
-                    id: powerPill
-                    visible: Services.BarConfig.showPower
-                    extraWidth: 0
-                    implicitWidth: NexaUI.NexaTokens.controlHeightSm
-                    PowerModule.Power {}
+                active: !hContent.compactFit && Services.BarConfig.motion !== "off" && Services.Media.isPlaying
+                visible: active
+                layout: hContent
+                theme: ({
+                    seal: root.barAccent,
+                    colorsPath: "",
+                    themeNamePath: "",
+                    lastAppliedName: ""
+                })
+                mode: {
+                    const m = Services.BarConfig.motion;
+                    if (m === "stream") return 1;
+                    if (m === "surge") return 2;
+                    if (m === "bolt") return 3;
+                    if (m === "bolt2") return 4;
+                    if (m === "reactor") return 7;
+                    if (m === "quotes") return 8;
+                    return 1;
                 }
             }
-        }
 
-        }
-
-        Component {
-            id: verticalLayoutComponent
-
+            // CENTER LANE (Active when NOT in Island mode)
             Item {
-                anchors.fill: parent
+                id: centerRowItem
+                visible: !root.isIslandMode
+                anchors.verticalCenter: parent.verticalCenter
+                width: centerFlow.implicitWidth
+                height: centerFlow.implicitHeight
+                x: hContent.compactFit
+                    ? leftRowItem.x + leftRowItem.implicitWidth + (leftRowItem.implicitWidth > 0 ? hContent.fitRegionGap : 0)
+                    : Math.round((hContent.width - width) / 2)
 
-            ColumnLayout {
-                anchors {
-                    top: parent.top
-                    topMargin: NexaUI.NexaTokens.spacingMd
-                    horizontalCenter: parent.horizontalCenter
-                }
-                spacing: NexaUI.NexaTokens.spacingSm
-                visible: Services.BarConfig.showWorkspaces
-
-                WorkspaceModule.Workspace {
-                    id: verticalWorkspaceSection
-                }
-            }
-
-            ColumnLayout {
-                anchors {
-                    bottom: parent.bottom
-                    bottomMargin: NexaUI.NexaTokens.spacingMd
-                    horizontalCenter: parent.horizontalCenter
-                }
-                spacing: NexaUI.NexaTokens.spacingXs
-
-                component VerticalBarPill: Rectangle {
-                    width: NexaUI.NexaTokens.controlHeightSm
-                    height: NexaUI.NexaTokens.controlHeightSm
-                    radius: NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(width / 2, NexaUI.NexaTokens.radiusLg)
-                    color: NexaUI.NexaColors.surfaceContainer
-                    border.width: NexaUI.NexaTokens.borderThin
-                    border.color: NexaUI.NexaColors.border
-                }
-
-                VerticalBarPill {
-                    visible: Services.BarConfig.showBattery
-
-                    BatteryModule.Battery {
-                        anchors.centerIn: parent
-                    }
-                }
-
-                VerticalBarPill {
-                    visible: Services.BarConfig.showNetwork
-
-                    NetworkModule.Wifi {
-                        anchors.centerIn: parent
-                    }
-                }
-
-                VerticalBarPill {
-                    visible: Services.BarConfig.showNetwork
-
-                    NetworkModule.Bluetooth {
-                        anchors.centerIn: parent
-                    }
-                }
-
-                VerticalBarPill {
-                    visible: Services.BarConfig.showSettings
-
-                    NexaUI.NexaButton {
-                        anchors.fill: parent
-                        variant: "icon"
-                        icon: "󰒓"
-                        iconColor: NexaUI.NexaColors.text
-                        onClicked: {
-                            Quickshell.execDetached([
-                                "qs",
-                                "-p",
-                                Quickshell.env("HOME") + "/.config/nexa/quickshell",
-                                "ipc",
-                                "call",
-                                "settings",
-                                "toggle"
-                            ])
+                Row {
+                    id: centerFlow
+                    spacing: 6
+                    Repeater {
+                        model: Services.BarConfig.lanes.center || []
+                        delegate: LaneWidgetItem {
+                            required property string modelData
+                            wid: modelData
                         }
                     }
                 }
+            }
 
-                VerticalBarPill {
-                    visible: Services.BarConfig.showPower
+            // Divider 2 (Fit/Dock only)
+            Rectangle {
+                visible: hContent.compactFit && rightRowItem.implicitWidth > 0 && (centerRowItem.visible && centerRowItem.width > 0 || leftRowItem.implicitWidth > 0)
+                anchors.verticalCenter: parent.verticalCenter
+                x: (centerRowItem.visible && centerRowItem.width > 0
+                    ? centerRowItem.x + centerRowItem.width
+                    : leftRowItem.x + leftRowItem.implicitWidth) + Math.floor(hContent.fitRegionGap / 2)
+                width: 1
+                height: 14
+                color: NexaUI.NexaColors.border
+                opacity: 0.45
+            }
 
-                    PowerModule.Power {
-                        anchors.centerIn: parent
+            // RIGHT LANE
+            Row {
+                id: rightRowItem
+                anchors.verticalCenter: parent.verticalCenter
+                x: hContent.compactFit
+                    ? (centerRowItem.visible && centerRowItem.width > 0
+                        ? centerRowItem.x + centerRowItem.width + hContent.fitRegionGap
+                        : leftRowItem.x + leftRowItem.implicitWidth + (leftRowItem.implicitWidth > 0 ? hContent.fitRegionGap : 0))
+                    : (hContent.width - hContent.rowInset - implicitWidth)
+                spacing: 6
+                Repeater {
+                    id: rightRep
+                    model: Services.BarConfig.lanes.right || []
+                    delegate: LaneWidgetItem {
+                        required property string modelData
+                        required property int index
+                        wid: modelData
+                        showSep: !root.isIslandMode && index < rightRep.count - 1 && (modelData === "music" || modelData === "wifi")
                     }
                 }
             }
         }
     }
+
+    // ── Vertical Layout (Left / Right Edge) ──
+    Component {
+        id: verticalLayoutComponent
+
+        Item {
+            anchors.fill: parent
+
+            Column {
+                anchors {
+                    top: parent.top
+                    topMargin: NexaUI.NexaTokens.spacingMd
+                    horizontalCenter: parent.horizontalCenter
+                }
+                spacing: 10
+
+                // Launcher Mark
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 30; height: 30; radius: 6
+                    color: vLaunchMa.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : "transparent"
+                    Text {
+                        anchors.centerIn: parent
+                        text: Services.BarConfig.launcherLogoMode === "icon"
+                            ? Services.BarConfig.launcherLogoIcon
+                            : Services.BarConfig.launcherLogoText.substring(0, 2)
+                        font.family: Services.BarConfig.launcherLogoMode === "icon" ? NexaUI.NexaTypography.familyIcon : NexaUI.NexaTypography.familyMono
+                        font.pixelSize: 13; font.weight: Font.Bold; color: root.barAccent
+                    }
+                    MouseArea {
+                        id: vLaunchMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: Quickshell.execDetached(["qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell", "ipc", "call", "appLauncher", "toggle"])
+                    }
+                }
+            }
+
+            // Vertical Clock (Centered in Middle)
+            Rectangle {
+                anchors.centerIn: parent
+                width: 34; height: 38; radius: 6
+                color: vClkMa.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : "transparent"
+                Column {
+                    anchors.centerIn: parent; spacing: 0
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: Qt.formatDateTime(barClock.date, "hh"); font.family: NexaUI.NexaTypography.familyMono; font.pixelSize: 11; font.weight: Font.Bold; color: NexaUI.NexaColors.text }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: Qt.formatDateTime(barClock.date, "mm"); font.family: NexaUI.NexaTypography.familyMono; font.pixelSize: 11; color: root.barAccent }
+                }
+                MouseArea { id: vClkMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: clockPopup.toggle() }
+            }
+
+            Column {
+                anchors {
+                    bottom: parent.bottom
+                    bottomMargin: NexaUI.NexaTokens.spacingMd
+                    horizontalCenter: parent.horizontalCenter
+                }
+                spacing: 8
+
+                component VerticalBarPill: Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 30
+                    height: 30
+                    radius: 6
+                    color: NexaUI.NexaColors.surfaceContainer
+                    border.width: Services.BarConfig.barBorder ? NexaUI.NexaTokens.borderThin : 0
+                    border.color: NexaUI.NexaColors.border
+                }
+
+                VerticalBarPill {
+                    id: vNotifPill
+                    visible: !root.isIslandMode
+                    Text { anchors.centerIn: parent; text: "󰂚"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: notifPopup.unreadCount > 0 ? root.barAccent : NexaUI.NexaColors.text }
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: { const pt = vNotifPill.mapToItem(surfaceContainer, vNotifPill.width / 2, vNotifPill.height / 2); notifPopup.toggle(pt.x, pt.y); }
+                    }
+                }
+                VerticalBarPill {
+                    id: vVolPill
+                    visible: !root.isIslandMode
+                    Text { anchors.centerIn: parent; text: volumePopup.muted ? "󰝟" : "󰕾"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: root.barAccent }
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: { const pt = vVolPill.mapToItem(surfaceContainer, vVolPill.width / 2, vVolPill.height / 2); volumePopup.toggle(pt.x, pt.y); }
+                    }
+                }
+                VerticalBarPill {
+                    id: vMusicPill
+                    visible: !root.isIslandMode
+                    Text { anchors.centerIn: parent; text: "󰎈"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: Services.Media.playing ? root.barAccent : NexaUI.NexaColors.text }
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: { const pt = vMusicPill.mapToItem(surfaceContainer, vMusicPill.width / 2, vMusicPill.height / 2); musicPopup.toggle(pt.x, pt.y); }
+                    }
+                }
+                VerticalBarPill { visible: Services.BarConfig.showNetwork; NetworkModule.Wifi { anchors.centerIn: parent } }
+                VerticalBarPill { visible: Services.BarConfig.showNetwork; NetworkModule.Bluetooth { anchors.centerIn: parent } }
+                VerticalBarPill {
+                    visible: Services.BarConfig.showSettings
+                    NexaUI.NexaButton {
+                        anchors.fill: parent
+                        variant: "icon"
+                        icon: "󰒓"
+                        iconColor: NexaUI.NexaColors.text
+                        onClicked: Quickshell.execDetached([
+                            "qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell",
+                            "ipc", "call", "settings", "toggle"
+                        ])
+                    }
+                }
+                VerticalBarPill { visible: Services.BarConfig.showPower; PowerModule.Power { anchors.centerIn: parent } }
+            }
+        }
     }
 }

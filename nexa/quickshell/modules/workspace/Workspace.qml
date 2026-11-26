@@ -61,8 +61,13 @@ RowLayout {
     }
 
     readonly property var workspaceSlots: {
+        const mode = Services.BarConfig.workspaceCountMode || "5"
+        if (mode === "active") {
+            return [root.focusedWorkspaceId]
+        }
+        const limit = (mode === "10") ? 10 : root.maxWorkspace
         const slots = []
-        for (let i = 1; i <= root.maxWorkspace; ++i) {
+        for (let i = 1; i <= limit; ++i) {
             slots.push(i)
         }
         return slots
@@ -198,13 +203,8 @@ RowLayout {
 
         implicitWidth: workspaceRow.implicitWidth + 16
         implicitHeight: NexaUI.NexaTokens.controlHeightSm
-
-        Behavior on implicitWidth {
-            NumberAnimation {
-                duration: NexaUI.NexaMotion.durationNormal
-                easing.type: Easing.OutCubic
-            }
-        }
+        Layout.preferredWidth: implicitWidth
+        Layout.preferredHeight: implicitHeight
 
         NexaUI.NexaShadow {
             id: wsShadow
@@ -213,16 +213,16 @@ RowLayout {
         }
 
         radius: NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(height / 2, NexaUI.NexaTokens.radiusLg)
-        color: NexaUI.NexaColors.surfaceContainer
-        border.width: NexaUI.NexaTokens.borderThin
-        border.color: NexaUI.NexaColors.border
+        color: "transparent"
+        border.width: 0
+        border.color: "transparent"
 
         // Apple Tactile 4-stop Depth Micro-Gradient
         Rectangle {
             anchors.fill: parent
             radius: workspaceContainer.radius
             antialiasing: true
-            visible: NexaUI.NexaOptics.surface3DGradient && NexaUI.NexaOptics.gradientIntensity > 0.01
+            visible: false
             opacity: NexaUI.NexaOptics.gradientIntensity
             gradient: Gradient {
                 GradientStop { position: 0.00; color: Qt.rgba(1, 1, 1, 0.045) }
@@ -347,22 +347,16 @@ RowLayout {
                                     return Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.30)
                                 }
                             } else {
-                                if (workspaceButton.active) {
-                                    return NexaUI.NexaColors.primary
-                                } else if (workspaceButton.occupied) {
+                                if (mouse.containsMouse) {
                                     return NexaUI.NexaColors.surfaceContainerHigh
-                                } else if (mouse.containsMouse) {
-                                    return NexaUI.NexaColors.surfaceContainer
                                 } else {
                                     return "transparent"
                                 }
                             }
                         }
 
-                        border.width: isDots ? 0 : 1
-                        border.color: (!isDots && workspaceButton.occupied && !workspaceButton.active)
-                            ? NexaUI.NexaColors.border
-                            : "transparent"
+                        border.width: 0
+                        border.color: "transparent"
 
                         scale: mouse.pressed ? 0.92 : 1.0
 
@@ -393,14 +387,14 @@ RowLayout {
                             visible: !isDots
                             text: root.getWorkspaceLabel(workspaceButton.wsId)
                             font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: 11
+                            font.pixelSize: 13
                             font.weight: workspaceButton.active ? Font.Bold : Font.Medium
-                            opacity: isDots ? 0.0 : (workspaceButton.active ? 1.0 : (workspaceButton.occupied ? 0.9 : 0.45))
+                            opacity: isDots ? 0.0 : (workspaceButton.active ? 1.0 : (workspaceButton.occupied ? 0.85 : 0.40))
                             scale: 1.0
 
                             color: {
                                 if (workspaceButton.active) {
-                                    return NexaUI.NexaColors.onPrimary
+                                    return NexaUI.NexaColors.primary
                                 } else if (workspaceButton.occupied) {
                                     return NexaUI.NexaColors.text
                                 } else {

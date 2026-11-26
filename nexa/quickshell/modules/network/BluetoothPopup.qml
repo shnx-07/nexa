@@ -187,7 +187,7 @@ PanelWindow {
             id: cardSurface
             anchors.fill: parent
             anchors.topMargin: 6
-            radius: 10
+            radius: NexaUI.NexaTokens.radiusLg
             color: root.bg
             border.color: root.cardBorder
             border.width: 1

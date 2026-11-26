@@ -71,13 +71,13 @@ QtObject {
         }
     }
 
-    // Dynamic Scaled Durations (Auto-scales with animationSpeed setting)
+    // Dynamic Scaled Durations (Auto-scales with animationSpeed setting, 0 when disabled)
     readonly property real effectiveSpeed: Math.max(0.2, root.animationSpeed)
-    readonly property int durationInstant: Math.max(16, Math.round(100 / effectiveSpeed))
-    readonly property int durationFast: Math.max(30, Math.round(200 / effectiveSpeed))
-    readonly property int durationNormal: Math.max(50, Math.round(320 / effectiveSpeed))
-    readonly property int durationSlow: Math.max(80, Math.round(480 / effectiveSpeed))
-    readonly property int durationLayout: Math.max(100, Math.round(550 / effectiveSpeed))
+    readonly property int durationInstant: root.enabled ? Math.max(16, Math.round(100 / effectiveSpeed)) : 0
+    readonly property int durationFast: root.enabled ? Math.max(30, Math.round(200 / effectiveSpeed)) : 0
+    readonly property int durationNormal: root.enabled ? Math.max(50, Math.round(320 / effectiveSpeed)) : 0
+    readonly property int durationSlow: root.enabled ? Math.max(80, Math.round(480 / effectiveSpeed)) : 0
+    readonly property int durationLayout: root.enabled ? Math.max(100, Math.round(550 / effectiveSpeed)) : 0
 
     // Motion Spring Shortcuts
     readonly property real effectiveSpring: root.springStiffness

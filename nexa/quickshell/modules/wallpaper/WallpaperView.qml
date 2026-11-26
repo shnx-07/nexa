@@ -684,6 +684,17 @@ PanelWindow {
         // ============================================================
         // TOP MASTHEAD & FILTER STRIP (Unified across Carousel and Grid)
         // ============================================================
+        Rectangle {
+            anchors { top: parent.top; left: parent.left; right: parent.right }
+            height: 132
+            z: 590
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.55) }
+                GradientStop { position: 0.65; color: Qt.rgba(0, 0, 0, 0.22) }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+
         Item {
             id: mastheadArea
             anchors { top: parent.top; left: parent.left; right: parent.right; topMargin: 16; leftMargin: 24; rightMargin: 24 }
@@ -1546,6 +1557,16 @@ PanelWindow {
         // ============================================================
         // FLOATING BOTTOM CONTROLS DOCK (Applied to both Carousel & Grid)
         // ============================================================
+        Rectangle {
+            anchors { bottom: parent.bottom; left: parent.left; right: parent.right }
+            height: 96
+            z: 490
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.50) }
+            }
+        }
+
         Row {
             id: bottomControlsRow
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 20 }

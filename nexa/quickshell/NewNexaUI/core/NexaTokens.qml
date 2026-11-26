@@ -189,6 +189,7 @@ QtObject {
     property real borderOpacity: 0.50
     property int buttonRadius: -1
     property int buttonBorderWidth: 1
+    property string sliderStyle: "bold" // "bold", "slim", "pill", "minimal"
 
     // ============================================================
     // ISLAND GEOMETRY SCALE (Dynamic Island sizing)
@@ -231,6 +232,7 @@ QtObject {
                     if (data.border_opacity !== undefined) root.borderOpacity = data.border_opacity
                     if (data.button_radius !== undefined) root.buttonRadius = data.button_radius
                     if (data.button_border_width !== undefined) root.buttonBorderWidth = data.button_border_width
+                    if (data.slider_style !== undefined) root.sliderStyle = data.slider_style
                     if (data.island_compact_width !== undefined) root.islandCompactWidth = data.island_compact_width
                     if (data.island_compact_height !== undefined) root.islandCompactHeight = data.island_compact_height
                     if (data.island_expanded_width !== undefined) root.islandExpandedWidth = data.island_expanded_width

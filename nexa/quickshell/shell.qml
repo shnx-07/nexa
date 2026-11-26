@@ -132,7 +132,22 @@ ShellRoot {
 
     TopBar {}
 
-    Island {}
+    Island {
+        id: dynamicIsland
+        visible: Services.BarConfig.isIslandMode
+        onRequestCenterLauncher: function(action) {
+            if (!centerLauncherLoader.item) return
+            if (action === "open") centerLauncherLoader.item.openLauncher()
+            else if (action === "close") centerLauncherLoader.item.closeLauncher()
+            else centerLauncherLoader.item.toggleLauncher()
+        }
+    }
+
+    Loader {
+        id: centerLauncherLoader
+        active: !Services.BarConfig.isIslandMode
+        source: "modules/appLauncher/AppLauncherCenter.qml"
+    }
 
     Loader {
         id: wallpaperLoader

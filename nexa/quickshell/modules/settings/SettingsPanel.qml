@@ -260,6 +260,7 @@ Item {
                             case "decorations": return decorNavBtn;
                             case "motion": return motionNavBtn;
                             case "lock": return lockNavBtn;
+                            case "windows": return windowsNavBtn;
                             case "system": return systemNavBtn;
                             default: return profileNavBtn;
                         }
@@ -270,11 +271,9 @@ Item {
 
                     Behavior on y {
                         enabled: NexaUI.NexaMotion.enabled
-                        SpringAnimation {
-                            spring: NexaUI.NexaMotion.navSpringStiffness * 3.5
-                            damping: NexaUI.NexaMotion.navSpringDamping
-                            mass: NexaUI.NexaMotion.springMass
-                            epsilon: 0.25
+                        NumberAnimation {
+                            duration: NexaUI.NexaMotion.durationFast
+                            easing.type: NexaUI.NexaMotion.decelerateEasing
                         }
                     }
                 }

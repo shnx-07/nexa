@@ -1,0 +1,330 @@
+import QtQuick
+import QtQuick.Layouts
+import Qt5Compat.GraphicalEffects
+import Quickshell
+import Quickshell.Wayland
+import "../../NewNexaUI" as NexaUI
+import "../../services" as Services
+
+PanelWindow {
+    id: root
+
+    anchors { top: true; bottom: true; left: true; right: true }
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.namespace: "nexa-music-popup"
+    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    color: "transparent"
+
+    property bool open: false
+    property real anchorX: -1
+    property real anchorY: -1
+    function toggle(ax, ay) {
+        if (!open) {
+            anchorX = (ax !== undefined && ax >= 0) ? ax : -1;
+            anchorY = (ay !== undefined && ay >= 0) ? ay : -1;
+        }
+        open = !open;
+        if (open) card.forceActiveFocus();
+    }
+    function close() { open = false; }
+
+    function formatTime(secs) {
+        if (!secs || secs < 0 || !isFinite(secs)) return "0:00";
+        const s = Math.floor(secs);
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return m + ":" + (r < 10 ? "0" + r : String(r));
+    }
+
+    property real reveal: open ? 1 : 0
+    Behavior on reveal { NumberAnimation { duration: root.open ? NexaUI.NexaMotion.durationFast : NexaUI.NexaMotion.durationInstant; easing.type: root.open ? NexaUI.NexaMotion.decelerateEasing : NexaUI.NexaMotion.accelerationEasing } }
+    visible: reveal > 0.001
+
+    readonly property int barOffset: (Services.BarConfig.height || 44) + Services.BarConfig.gapTop + 8
+    readonly property var player: Services.Media.activePlayer
+    readonly property real trackPos: player ? (player.position || 0) : 0
+    readonly property real trackLen: player ? (player.length || 0) : 0
+    readonly property string playerName: player ? (player.identity || "Player") : "No Player"
+
+    MouseArea { anchors.fill: parent; onClicked: root.close() }
+
+    PopupCaret {
+        cardItem: card
+        edge: Services.BarConfig.position
+        anchorX: root.anchorX
+        anchorY: root.anchorY
+    }
+
+    Rectangle {
+        id: card
+        width: 520
+        height: 240
+        radius: NexaUI.NexaTokens.radiusLg
+        color: NexaUI.NexaColors.surface
+        border.width: NexaUI.NexaTokens.borderThin
+        border.color: NexaUI.NexaColors.activeBorder
+        opacity: root.reveal
+        focus: root.open
+
+        x: Services.BarConfig.position === "left"
+            ? (Services.BarConfig.height + Services.BarConfig.gapLeft + 8)
+            : (Services.BarConfig.position === "right"
+                ? parent.width - width - Services.BarConfig.height - Services.BarConfig.gapRight - 8
+                : (root.anchorX >= 0
+                    ? Math.max(12, Math.min(parent.width - width - 12, Math.round(root.anchorX - width / 2)))
+                    : Math.round((parent.width - width) / 2)))
+        y: (Services.BarConfig.position === "left" || Services.BarConfig.position === "right")
+            ? (root.anchorY >= 0
+                ? Math.max(12, Math.min(parent.height - height - 12, Math.round(root.anchorY - height / 2)))
+                : Math.round((parent.height - height) / 2))
+            : (Services.BarConfig.position === "bottom"
+                ? parent.height - root.barOffset - height
+                : root.barOffset)
+
+        NexaUI.NexaShadow { targetItem: card; elevation: 3; spread: 0.12 }
+        Keys.onEscapePressed: root.close()
+        MouseArea { anchors.fill: parent; onClicked: {} }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 12
+
+            // Header
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: "NOW PLAYING"
+                    font.family: NexaUI.NexaTypography.familyMono
+                    font.pixelSize: 12
+                    font.letterSpacing: 2.5
+                    font.weight: Font.Medium
+                    color: NexaUI.NexaColors.text
+                    Layout.fillWidth: true
+                }
+                Text {
+                    visible: root.player !== null
+                    text: root.playerName
+                    font.family: NexaUI.NexaTypography.familyMono
+                    font.pixelSize: 11
+                    color: NexaUI.NexaColors.mutedText
+                    rightPadding: 8
+                }
+                Text {
+                    text: "✕"
+                    font.family: NexaUI.NexaTypography.familyMono
+                    font.pixelSize: 13
+                    color: closeMa.containsMouse ? NexaUI.NexaColors.text : NexaUI.NexaColors.mutedText
+                    MouseArea { id: closeMa; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.close() }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: NexaUI.NexaColors.border; opacity: 0.35 }
+
+            // Body
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 22
+
+                // Vinyl / Album Disc with animated circular waveform ring
+                Item {
+                    width: 132; height: 132
+                    Layout.alignment: Qt.AlignVCenter
+
+                    // Circular dotted waveform ring
+                    Repeater {
+                        id: waveRing
+                        model: 36
+                        delegate: Rectangle {
+                            required property int index
+                            readonly property real angle: (index / 36) * Math.PI * 2
+                            readonly property real pulse: Services.Media.isPlaying
+                                ? (0.4 + 0.6 * Math.abs(Math.sin(waveTick * 0.18 + index * 0.55)))
+                                : 0.25
+                            width: 3 + (Services.Media.isPlaying ? pulse * 2.5 : 0)
+                            height: 3 + (Services.Media.isPlaying ? pulse * 2.5 : 0)
+                            radius: width / 2
+                            color: NexaUI.NexaColors.primary
+                            opacity: 0.35 + pulse * 0.55
+                            x: 66 + Math.cos(angle) * 62 - width / 2
+                            y: 66 + Math.sin(angle) * 62 - height / 2
+                        }
+                    }
+
+                    property int waveTick: 0
+                    Timer {
+                        interval: 60
+                        repeat: true
+                        running: root.visible && Services.Media.isPlaying
+                        onTriggered: parent.waveTick++
+                    }
+
+                    Item {
+                        id: vinylDisc
+                        anchors.centerIn: parent
+                        width: 112; height: 112
+
+                        RotationAnimation on rotation {
+                            from: 0; to: 360
+                            duration: 18000
+                            loops: Animation.Infinite
+                            running: root.visible && Services.Media.isPlaying
+                        }
+
+                        Rectangle {
+                            id: discFallback
+                            anchors.fill: parent
+                            radius: 56
+                            color: NexaUI.NexaColors.surfaceContainerLowest
+                        }
+
+                        Image {
+                            id: albumImg
+                            anchors.fill: parent
+                            source: Services.Media.artUrl || ""
+                            fillMode: Image.PreserveAspectCrop
+                            visible: false
+                        }
+
+                        Rectangle {
+                            id: discMask
+                            anchors.fill: parent
+                            radius: 56
+                            visible: false
+                        }
+
+                        OpacityMask {
+                            anchors.fill: parent
+                            source: albumImg
+                            maskSource: discMask
+                            visible: albumImg.status === Image.Ready
+                        }
+
+                        // Subtle vinyl grooves
+                        Repeater {
+                            model: [48, 38, 28]
+                            delegate: Rectangle {
+                                required property int modelData
+                                anchors.centerIn: parent
+                                width: modelData * 2; height: modelData * 2; radius: modelData
+                                color: "transparent"
+                                border.width: 1
+                                border.color: Qt.rgba(0, 0, 0, 0.28)
+                            }
+                        }
+
+                        // Center spindle
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 28; height: 28; radius: 14
+                            color: NexaUI.NexaColors.surface
+                            border.width: 1.5; border.color: NexaUI.NexaColors.border
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 8; height: 8; radius: 4
+                                color: NexaUI.NexaColors.surfaceContainerHigh
+                            }
+                        }
+                    }
+                }
+
+                // Track info + progress + controls
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: (root.player && Services.Media.title) ? Services.Media.title : "No song playing"
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.pixelSize: 16
+                        font.weight: Font.Medium
+                        color: NexaUI.NexaColors.text
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: (root.player && Services.Media.artist) ? Services.Media.artist : "no active player"
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.pixelSize: 12
+                        color: NexaUI.NexaColors.mutedText
+                        elide: Text.ElideRight
+                    }
+
+                    // Source chip
+                    Row {
+                        visible: root.player !== null
+                        spacing: 6
+                        Rectangle {
+                            height: 22
+                            width: chipText.implicitWidth + 16
+                            radius: NexaUI.NexaTokens.radiusSm
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.borderSubtle
+                            Text {
+                                id: chipText
+                                anchors.centerIn: parent
+                                text: "via " + root.playerName
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 10
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+                    }
+
+                    // Progress bar
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        visible: root.player !== null
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 4
+                            radius: 2
+                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            Rectangle {
+                                width: root.trackLen > 0 ? Math.min(parent.width, parent.width * (root.trackPos / root.trackLen)) : 0
+                                height: parent.height
+                                radius: 2
+                                color: NexaUI.NexaColors.primary
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: root.formatTime(root.trackPos)
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 10
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                text: root.formatTime(root.trackLen)
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 10
+                                color: NexaUI.NexaColors.mutedText
+                            }
+                        }
+                    }
+
+                    // Transport buttons
+                    Row {
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: root.player !== null
+                        spacing: 10
+                        NexaUI.NexaButton { customHeight: 30; variant: "outline"; text: "󰒮"; onClicked: Services.Media.previous() }
+                        NexaUI.NexaButton { customHeight: 32; variant: "filled";  text: Services.Media.isPlaying ? "󰏤" : "󰐊"; onClicked: Services.Media.playPause() }
+                        NexaUI.NexaButton { customHeight: 30; variant: "outline"; text: "󰒭"; onClicked: Services.Media.next() }
+                    }
+                }
+            }
+        }
+    }
+}

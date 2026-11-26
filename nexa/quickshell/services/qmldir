@@ -7,3 +7,4 @@ singleton BarConfig 1.0 BarConfig.qml
 singleton SystemState 1.0 SystemState.qml
 singleton AudioVisualizer 1.0 AudioVisualizer.qml
 singleton Sddm 1.0 Sddm.qml
+singleton Weather 1.0 Weather.qml

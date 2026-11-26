@@ -94,10 +94,10 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         height: 60
-        radius: 12
+        radius: NexaUI.NexaTokens.radiusMd
         color: NexaUI.NexaColors.surfaceContainer
         border.width: 1
-        border.color: NexaUI.NexaColors.outlineVariant
+        border.color: NexaUI.NexaColors.borderSubtle
 
         RowLayout {
             anchors.fill: parent
@@ -113,7 +113,7 @@ ColumnLayout {
                     font.family: NexaUI.NexaTypography.familyBody
                     font.pixelSize: 15
                     font.bold: true
-                    color: NexaUI.NexaColors.onSurface
+                    color: NexaUI.NexaColors.text
                 }
 
                 Text {
@@ -122,7 +122,7 @@ ColumnLayout {
                         : (root.eqRunning ? "Active · " + root.activePreset : "Starting audio graph...")
                     font.family: NexaUI.NexaTypography.familyBody
                     font.pixelSize: 12
-                    color: root.eqOn ? NexaUI.NexaColors.primary : NexaUI.NexaColors.onSurfaceVariant
+                    color: root.eqOn ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
                 }
             }
 
@@ -133,13 +133,13 @@ ColumnLayout {
                 radius: 13
                 color: root.eqOn ? NexaUI.NexaColors.primary : NexaUI.NexaColors.surfaceContainerHigh
                 border.width: 1
-                border.color: NexaUI.NexaColors.outline
+                border.color: NexaUI.NexaColors.border
 
                 Rectangle {
                     width: 20
                     height: 20
                     radius: 10
-                    color: root.eqOn ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.outline
+                    color: root.eqOn ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.border
                     anchors.verticalCenter: parent.verticalCenter
                     x: root.eqOn ? parent.width - width - 3 : 3
 
@@ -177,7 +177,7 @@ ColumnLayout {
                 border.width: 1
                 border.color: active
                     ? NexaUI.NexaColors.primary
-                    : NexaUI.NexaColors.outlineVariant
+                    : NexaUI.NexaColors.borderSubtle
 
                 Text {
                     id: chipText
@@ -187,8 +187,8 @@ ColumnLayout {
                     font.pixelSize: 12
                     font.bold: presetChip.active
                     color: presetChip.active
-                        ? NexaUI.NexaColors.onPrimaryContainer
-                        : NexaUI.NexaColors.onSurface
+                        ? NexaUI.NexaColors.text
+                        : NexaUI.NexaColors.text
                 }
 
                 MouseArea {
@@ -209,7 +209,7 @@ ColumnLayout {
         radius: 14
         color: NexaUI.NexaColors.surfaceContainerLow
         border.width: 1
-        border.color: NexaUI.NexaColors.outlineVariant
+        border.color: NexaUI.NexaColors.borderSubtle
 
         RowLayout {
             anchors.fill: parent
@@ -237,7 +237,7 @@ ColumnLayout {
                             text: (bandCol.gainVal > 0 ? "+" : "") + bandCol.gainVal
                             font.family: NexaUI.NexaTypography.familyBody
                             font.pixelSize: 10
-                            color: bandCol.gainVal !== 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.onSurfaceVariant
+                            color: bandCol.gainVal !== 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
                         }
 
                         // Slider Track
@@ -258,7 +258,7 @@ ColumnLayout {
                                     anchors.centerIn: parent
                                     width: 10
                                     height: 1
-                                    color: NexaUI.NexaColors.outline
+                                    color: NexaUI.NexaColors.border
                                 }
                             }
 
@@ -268,7 +268,7 @@ ColumnLayout {
                                 width: 14
                                 height: 14
                                 radius: 7
-                                color: bandCol.gainVal !== 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.onSurfaceVariant
+                                color: bandCol.gainVal !== 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
                                 border.width: 2
                                 border.color: NexaUI.NexaColors.surface
                                 anchors.horizontalCenter: parent.horizontalCenter
@@ -315,7 +315,7 @@ ColumnLayout {
                             text: root.bandFrequencies[index]
                             font.family: NexaUI.NexaTypography.familyBody
                             font.pixelSize: 11
-                            color: NexaUI.NexaColors.onSurface
+                            color: NexaUI.NexaColors.text
                         }
                     }
                 }

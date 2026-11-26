@@ -707,19 +707,69 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     if (root.wifiDevice) root.wifiDevice.scannerEnabled = true
-                                    Quickshell.execDetached(["nmcli", "device", "wifi", "rescan"])
+                                    wifiScanProc.rescanFirst = true
+                                    wifiScanProc.running = false
+                                    wifiScanProc.running = true
                                     wifiInfoProc.running = false
                                     wifiInfoProc.running = true
                                 }
 
                                 StyledText {
                                     anchors.centerIn: parent
-                                    text: "RESCAN"
+                                    text: wifiScanProc.running ? "SCANNING…" : "RESCAN"
                                     font.pixelSize: 9
                                     font.family: NexaUI.NexaTypography.familyMono
                                     font.letterSpacing: 1.0
                                     font.weight: Font.Bold
                                     color: NexaUI.NexaColors.text
+                                }
+                            }
+
+                            Process {
+                                id: wifiScanProc
+                                property bool rescanFirst: false
+                                command: [
+                                    "bash", "-c",
+                                    (rescanFirst ? "nmcli device wifi rescan 2>/dev/null; " : "") +
+                                    "nmcli -t -f SSID,SIGNAL,SECURITY dev wifi list 2>/dev/null"
+                                ]
+                                stdout: StdioCollector {
+                                    onStreamFinished: {
+                                        wifiScanProc.rescanFirst = false;
+                                        const lines = text.trim().split("\n");
+                                        const seen = {};
+                                        const out = [];
+                                        for (let i = 0; i < lines.length; i++) {
+                                            const parts = lines[i].split(":");
+                                            if (parts.length < 3) continue;
+                                            const ssid = parts[0].trim();
+                                            const sig = parseInt(parts[1], 10) || 0;
+                                            const sec = parts.slice(2).join(":").trim();
+                                            if (!ssid || seen[ssid]) continue;
+                                            seen[ssid] = true;
+                                            out.push({
+                                                ssid: ssid,
+                                                strength: sig,
+                                                signalStrength: sig / 100.0,
+                                                secured: sec !== "" && sec !== "--"
+                                            });
+                                        }
+                                        out.sort((a, b) => b.signalStrength - a.signalStrength);
+                                        if (out.length > 0) wifiApRepeater.scannedList = out;
+                                    }
+                                }
+                            }
+
+                            Timer {
+                                interval: 8000
+                                repeat: true
+                                triggeredOnStart: true
+                                running: root.visible && root.activeSubTab === "wifi" && root.wifiEnabled
+                                onTriggered: {
+                                    if (!wifiScanProc.running) {
+                                        wifiScanProc.rescanFirst = false;
+                                        wifiScanProc.running = true;
+                                    }
                                 }
                             }
                         }
@@ -791,81 +841,200 @@ Item {
                             }
                         }
 
-                        // List of Wi-Fi Access Points from Quickshell.Networking
+                        // List of Wi-Fi Access Points from nmcli / Quickshell.Networking
                         Repeater {
-                            model: (root.wifiDevice && root.wifiDevice.accessPoints) ? root.wifiDevice.accessPoints.values : []
+                            id: wifiApRepeater
+                            property var scannedList: []
+                            model: scannedList.length > 0
+                                ? scannedList
+                                : ((root.wifiDevice && root.wifiDevice.accessPoints) ? root.wifiDevice.accessPoints.values : [])
 
                             delegate: Rectangle {
                                 id: apCard
                                 required property var modelData
+                                property bool showPw: false
                                 width: parent.width
-                                height: 48
+                                height: showPw ? 92 : 48
                                 radius: root.rad(6)
                                 color: apMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
                                 border.width: 1
                                 border.color: NexaUI.NexaColors.borderSubtle
                                 visible: apCard.modelData && apCard.modelData.ssid !== "" && apCard.modelData.ssid !== root.wifiSsid
 
-                                RowLayout {
+                                Column {
                                     anchors.fill: parent
                                     anchors.leftMargin: 14
                                     anchors.rightMargin: 14
-                                    spacing: 12
+                                    anchors.topMargin: 10
+                                    spacing: 8
 
-                                    Text {
-                                        text: apCard.modelData.secured ? "󰌾" : "󰌿"
-                                        font.family: NexaUI.NexaTypography.familyIcon
-                                        font.pixelSize: 14
-                                        color: NexaUI.NexaColors.mutedText
-                                    }
+                                    Item {
+                                        width: parent.width
+                                        height: 28
 
-                                    StyledText {
-                                        Layout.fillWidth: true
-                                        text: apCard.modelData.ssid
-                                        font.pixelSize: 12
-                                        font.weight: Font.Medium
-                                        color: NexaUI.NexaColors.text
-                                        elide: Text.ElideRight
-                                    }
+                                        Text {
+                                            id: apLockIcon
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: apCard.modelData.secured ? "󰌾" : "󰌿"
+                                            font.family: NexaUI.NexaTypography.familyIcon
+                                            font.pixelSize: 14
+                                            color: NexaUI.NexaColors.mutedText
+                                        }
 
-                                    // Signal bars indicator
-                                    Row {
-                                        spacing: 2
-                                        Layout.alignment: Qt.AlignVCenter
-                                        Repeater {
-                                            model: 4
-                                            Rectangle {
-                                                required property int index
-                                                width: 3
-                                                height: 4 + index * 3
-                                                radius: 1
-                                                color: (apCard.modelData.strength / 25 > index) 
-                                                    ? NexaUI.NexaColors.text 
-                                                    : NexaUI.NexaColors.borderSubtle
+                                        StyledText {
+                                            anchors.left: apLockIcon.right
+                                            anchors.leftMargin: 12
+                                            anchors.right: apRightRow.left
+                                            anchors.rightMargin: 12
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: apCard.modelData.ssid
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                            color: NexaUI.NexaColors.text
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Row {
+                                            id: apRightRow
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 10
+
+                                            // Signal bars indicator
+                                            Row {
+                                                spacing: 2
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                Repeater {
+                                                    model: 4
+                                                    Rectangle {
+                                                        required property int index
+                                                        width: 3
+                                                        height: 4 + index * 3
+                                                        radius: 1
+                                                        color: ((apCard.modelData.strength || 0) / 25 > index)
+                                                            ? NexaUI.NexaColors.text
+                                                            : NexaUI.NexaColors.borderSubtle
+                                                    }
+                                                }
+                                            }
+
+                                            ClickableRect {
+                                                width: 64
+                                                height: 26
+                                                radius: root.rad(4)
+                                                color: NexaUI.NexaColors.surfaceContainer
+                                                border.width: 1
+                                                border.color: NexaUI.NexaColors.borderSubtle
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: Quickshell.execDetached(["nmcli", "connection", "delete", "id", apCard.modelData.ssid])
+
+                                                StyledText {
+                                                    anchors.centerIn: parent
+                                                    text: "Forget"
+                                                    font.pixelSize: 10
+                                                    color: NexaUI.NexaColors.mutedText
+                                                }
+                                            }
+
+                                            ClickableRect {
+                                                width: 72
+                                                height: 26
+                                                radius: root.rad(4)
+                                                color: NexaUI.NexaColors.primary
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    if (apCard.modelData.secured && !apCard.showPw) {
+                                                        apCard.showPw = true;
+                                                        pwInput.forceActiveFocus();
+                                                    } else {
+                                                        Quickshell.execDetached(["nmcli", "device", "wifi", "connect", apCard.modelData.ssid]);
+                                                        wifiInfoProc.running = false;
+                                                        wifiInfoProc.running = true;
+                                                    }
+                                                }
+
+                                                StyledText {
+                                                    anchors.centerIn: parent
+                                                    text: "Connect"
+                                                    font.pixelSize: 10
+                                                    font.weight: Font.DemiBold
+                                                    color: NexaUI.NexaColors.onPrimary
+                                                }
                                             }
                                         }
                                     }
 
-                                    ClickableRect {
-                                        implicitWidth: 72
-                                        implicitHeight: 26
-                                        radius: root.rad(4)
-                                        color: NexaUI.NexaColors.surfaceContainerHighest
-                                        border.width: 1
-                                        border.color: NexaUI.NexaColors.borderSubtle
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            Quickshell.execDetached(["nmcli", "device", "wifi", "connect", apCard.modelData.ssid])
-                                            wifiInfoProc.running = false
-                                            wifiInfoProc.running = true
+                                    // Inline password prompt for secured networks
+                                    Row {
+                                        width: parent.width
+                                        height: 30
+                                        spacing: 8
+                                        visible: apCard.showPw
+
+                                        Rectangle {
+                                            width: parent.width - 140
+                                            height: 28
+                                            radius: root.rad(4)
+                                            color: NexaUI.NexaColors.surfaceContainer
+                                            border.width: 1
+                                            border.color: pwInput.activeFocus ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+
+                                            TextInput {
+                                                id: pwInput
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 8
+                                                anchors.rightMargin: 8
+                                                verticalAlignment: TextInput.AlignVCenter
+                                                echoMode: TextInput.Password
+                                                color: NexaUI.NexaColors.text
+                                                font.pixelSize: 11
+                                                font.family: NexaUI.NexaTypography.familyMono
+                                                onAccepted: joinBtn.clicked()
+                                            }
+
+                                            StyledText {
+                                                anchors.left: parent.left
+                                                anchors.leftMargin: 8
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Enter Wi-Fi password..."
+                                                font.pixelSize: 11
+                                                color: NexaUI.NexaColors.mutedText
+                                                visible: pwInput.text.length === 0
+                                            }
                                         }
 
-                                        StyledText {
-                                            anchors.centerIn: parent
-                                            text: "Connect"
-                                            font.pixelSize: 10
-                                            font.weight: Font.Medium
-                                            color: NexaUI.NexaColors.text
+                                        ClickableRect {
+                                            id: joinBtn
+                                            width: 64
+                                            height: 28
+                                            radius: root.rad(4)
+                                            color: NexaUI.NexaColors.primary
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (pwInput.text.length > 0) {
+                                                    Quickshell.execDetached(["nmcli", "device", "wifi", "connect", apCard.modelData.ssid, "password", pwInput.text]);
+                                                } else {
+                                                    Quickshell.execDetached(["nmcli", "device", "wifi", "connect", apCard.modelData.ssid]);
+                                                }
+                                                apCard.showPw = false;
+                                                pwInput.text = "";
+                                                wifiInfoProc.running = false;
+                                                wifiInfoProc.running = true;
+                                            }
+                                            StyledText { anchors.centerIn: parent; text: "Join"; font.pixelSize: 10; font.weight: Font.DemiBold; color: NexaUI.NexaColors.onPrimary }
+                                        }
+
+                                        ClickableRect {
+                                            width: 60
+                                            height: 28
+                                            radius: root.rad(4)
+                                            color: NexaUI.NexaColors.surfaceContainer
+                                            border.width: 1
+                                            border.color: NexaUI.NexaColors.borderSubtle
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: { apCard.showPw = false; pwInput.text = ""; }
+                                            StyledText { anchors.centerIn: parent; text: "Cancel"; font.pixelSize: 10; color: NexaUI.NexaColors.mutedText }
                                         }
                                     }
                                 }
@@ -1135,12 +1304,15 @@ Item {
                         spacing: 16
                         visible: root.activeSubTab === "bluetooth"
 
-                        RowLayout {
+                        Item {
                             width: parent.width
-                            spacing: 16
+                            height: 44
 
-                            ColumnLayout {
-                                Layout.fillWidth: true
+                            Column {
+                                anchors.left: parent.left
+                                anchors.right: btAdapterToggle.left
+                                anchors.rightMargin: 16
+                                anchors.verticalCenter: parent.verticalCenter
                                 spacing: 2
 
                                 StyledText {
@@ -1158,6 +1330,9 @@ Item {
                             }
 
                             NexaUI.NexaToggle {
+                                id: btAdapterToggle
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
                                 checked: root.btEnabled
                                 onToggled: function(val) {
                                     if (root.btAdapter) root.btAdapter.enabled = val
@@ -1222,61 +1397,104 @@ Item {
                                 border.width: 1
                                 border.color: btDevCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
 
-                                RowLayout {
+                                Item {
                                     anchors.fill: parent
                                     anchors.leftMargin: 16
                                     anchors.rightMargin: 16
-                                    spacing: 12
 
                                     Text {
+                                        id: btDevIcon
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
                                         text: "󰂯"
                                         font.family: NexaUI.NexaTypography.familyIcon
                                         font.pixelSize: 18
                                         color: btDevCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
                                     }
 
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
+                                    Column {
+                                        anchors.left: btDevIcon.right
+                                        anchors.leftMargin: 12
+                                        anchors.right: btDevActions.left
+                                        anchors.rightMargin: 12
+                                        anchors.verticalCenter: parent.verticalCenter
                                         spacing: 2
 
                                         StyledText {
+                                            width: parent.width
                                             text: btDevCard.modelData.name || btDevCard.modelData.address
                                             font.pixelSize: 13
                                             font.weight: Font.DemiBold
                                             color: NexaUI.NexaColors.text
+                                            elide: Text.ElideRight
                                         }
 
                                         StyledText {
+                                            width: parent.width
                                             text: btDevCard.modelData.connected ? "Connected" : (btDevCard.modelData.paired ? "Paired" : "Available")
                                             font.pixelSize: 11
                                             color: btDevCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
                                         }
                                     }
 
-                                    ClickableRect {
-                                        implicitWidth: 84
-                                        implicitHeight: 28
-                                        radius: root.rad(4)
-                                        color: btDevCard.modelData.connected 
-                                            ? NexaUI.NexaColors.surfaceContainerHighest 
-                                            : NexaUI.NexaColors.primary
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (btDevCard.modelData.connected) {
-                                                if (btDevCard.modelData.disconnect) btDevCard.modelData.disconnect()
-                                                else Quickshell.execDetached(["bluetoothctl", "disconnect", btDevCard.modelData.address])
-                                            } else {
-                                                if (btDevCard.modelData.connect) btDevCard.modelData.connect()
-                                                else Quickshell.execDetached(["bluetoothctl", "connect", btDevCard.modelData.address])
+                                    Row {
+                                        id: btDevActions
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 8
+
+                                        ClickableRect {
+                                            visible: btDevCard.modelData.paired && !btDevCard.modelData.connected
+                                            width: 68
+                                            height: 28
+                                            radius: root.rad(4)
+                                            color: NexaUI.NexaColors.surfaceContainer
+                                            border.width: 1
+                                            border.color: NexaUI.NexaColors.borderSubtle
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                const addr = btDevCard.modelData.address;
+                                                if (addr) Quickshell.execDetached(["bluetoothctl", "remove", addr]);
+                                            }
+                                            StyledText {
+                                                anchors.centerIn: parent
+                                                text: "Forget"
+                                                font.pixelSize: 11
+                                                color: NexaUI.NexaColors.mutedText
                                             }
                                         }
 
-                                        StyledText {
-                                            anchors.centerIn: parent
-                                            text: btDevCard.modelData.connected ? "Disconnect" : "Connect"
-                                            font.pixelSize: 11
-                                            font.weight: Font.DemiBold
-                                            color: btDevCard.modelData.connected ? NexaUI.NexaColors.text : NexaUI.NexaColors.onPrimary
+                                        ClickableRect {
+                                            width: 88
+                                            height: 28
+                                            radius: root.rad(4)
+                                            color: btDevCard.modelData.connected
+                                                ? NexaUI.NexaColors.surfaceContainerHighest
+                                                : NexaUI.NexaColors.primary
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                const dev = btDevCard.modelData;
+                                                const addr = dev.address;
+                                                if (dev.connected) {
+                                                    if (dev.disconnect) dev.disconnect();
+                                                    if (addr) Quickshell.execDetached(["bluetoothctl", "disconnect", addr]);
+                                                } else {
+                                                    if (!dev.paired && addr) {
+                                                        Quickshell.execDetached(["bash", "-c", "bluetoothctl pair '" + addr + "' && bluetoothctl trust '" + addr + "' && bluetoothctl connect '" + addr + "'"]);
+                                                    } else {
+                                                        if (dev.connect) dev.connect();
+                                                        if (addr) Quickshell.execDetached(["bluetoothctl", "connect", addr]);
+                                                    }
+                                                }
+                                            }
+
+                                            StyledText {
+                                                anchors.centerIn: parent
+                                                text: btDevCard.modelData.connected ? "Disconnect" : "Connect"
+                                                font.pixelSize: 11
+                                                font.weight: Font.DemiBold
+                                                color: btDevCard.modelData.connected ? NexaUI.NexaColors.text : NexaUI.NexaColors.onPrimary
+                                            }
                                         }
                                     }
                                 }
@@ -1685,12 +1903,15 @@ Item {
                         }
 
                         // Hotspot Master Header
-                        RowLayout {
+                        Item {
                             width: parent.width
-                            spacing: 16
+                            height: 44
 
-                            ColumnLayout {
-                                Layout.fillWidth: true
+                            Column {
+                                anchors.left: parent.left
+                                anchors.right: hsTopToggle.left
+                                anchors.rightMargin: 16
+                                anchors.verticalCenter: parent.verticalCenter
                                 spacing: 2
 
                                 StyledText {
@@ -1710,6 +1931,9 @@ Item {
                             }
 
                             NexaUI.NexaToggle {
+                                id: hsTopToggle
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
                                 checked: hotspotSubTab.hotspotActive
                                 onToggled: function(val) {
                                     hotspotSubTab.toggleHotspot(val)
@@ -1733,26 +1957,6 @@ Item {
                                 anchors.top: parent.top
                                 anchors.margins: 16
                                 spacing: 14
-
-                                // Toggle Switch Row
-                                RowLayout {
-                                    width: parent.width
-                                    spacing: 12
-
-                                    Column {
-                                        Layout.fillWidth: true
-                                        spacing: 2
-                                        StyledText { text: "Hotspot Broadcast"; font.pixelSize: 13; font.weight: Font.Bold; color: NexaUI.NexaColors.text }
-                                        StyledText { text: "Share your internet connection with other devices via Wi-Fi"; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
-                                    }
-
-                                    NexaUI.NexaToggle {
-                                        checked: hotspotSubTab.hotspotActive
-                                        onToggled: chk => hotspotSubTab.toggleHotspot(chk)
-                                    }
-                                }
-
-                                Rectangle { width: parent.width; height: 1; color: NexaUI.NexaColors.borderSubtle }
 
                                 // Network Name (SSID)
                                 Column {

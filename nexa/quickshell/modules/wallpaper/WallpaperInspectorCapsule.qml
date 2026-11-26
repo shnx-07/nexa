@@ -16,7 +16,7 @@ Rectangle {
 
     property string copiedNotification: ""
 
-    height: 38
+    height: 40
     radius: NexaUI.NexaTokens.radiusPill
     color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
     border.width: NexaUI.NexaTokens.borderThin

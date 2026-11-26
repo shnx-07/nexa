@@ -772,13 +772,11 @@ Singleton {
         target: NexaUI.NexaColors
 
         function onPrimaryChanged() {
-            root._checkColorInvalidation();
             if (root.enabled)
                 syncTimer.restart();
         }
 
         function onTertiaryChanged() {
-            root._checkColorInvalidation();
             if (root.enabled)
                 syncTimer.restart();
         }

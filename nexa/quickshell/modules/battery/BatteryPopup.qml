@@ -118,10 +118,10 @@ PanelWindow {
         opacity: root.visible ? 1.0 : 0.0
 
         Behavior on y {
-            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: NexaUI.NexaMotion.durationFast; easing.type: NexaUI.NexaMotion.decelerateEasing }
         }
         Behavior on opacity {
-            NumberAnimation { duration: 140 }
+            NumberAnimation { duration: NexaUI.NexaMotion.durationInstant }
         }
 
         // Top pointer caret
@@ -155,7 +155,7 @@ PanelWindow {
             id: cardSurface
             anchors.fill: parent
             anchors.topMargin: 6
-            radius: 10
+            radius: NexaUI.NexaTokens.radiusLg
             color: root.bg
             border.color: root.cardBorder
             border.width: 1
