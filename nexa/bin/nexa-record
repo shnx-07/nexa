@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+STATE_DIR="$HOME/.cache/nexa"
+STATUS_FILE="$STATE_DIR/recorder-status.json"
+SOCK="/tmp/nexa-gsr.sock"
+PID_FILE="/tmp/nexa-gsr.pid"
+mkdir -p "$STATE_DIR"
+
+write_status() {
+  local rec="$1" paused="$2" started="$3" out="$4"
+  printf '{"recording":%s,"paused":%s,"startedAt":%s,"output":"%s"}\n' \
+    "$rec" "$paused" "$started" "$out" > "$STATUS_FILE"
+}
+
+cmd="${1:-status}"
+shift || true
+
+case "$cmd" in
+  start)
+    if pgrep -x gpu-screen-recorder >/dev/null 2>&1; then
+      exec "$0" stop
+    fi
+    region=""
+    with_audio=0
+    with_mic=0
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --region) region="${2:-}"; shift 2 ;;
+        --with-desktop-audio) with_audio=1; shift ;;
+        --with-microphone-audio) with_mic=1; shift ;;
+        *) shift ;;
+      esac
+    done
+
+    cfg="$HOME/.config/nexa/config/recorder.json"
+    fps=60; fmode=cfr; qual=very_high; codec=h264; enc=gpu; cursor=yes
+    cr=limited; keyint=2; cont=mp4; acodec=opus; dir="$HOME/Videos/Recordings"
+    if [[ -f "$cfg" ]]; then
+      fps=$(jq -r '.framerate // 60' "$cfg" 2>/dev/null)
+      fmode=$(jq -r '.framerateMode // "cfr"' "$cfg" 2>/dev/null)
+      qual=$(jq -r '.quality // "very_high"' "$cfg" 2>/dev/null)
+      codec=$(jq -r '.codec // "h264"' "$cfg" 2>/dev/null)
+      enc=$(jq -r '.encoder // "gpu"' "$cfg" 2>/dev/null)
+      sc=$(jq -r '.showCursor // true' "$cfg" 2>/dev/null)
+      [[ "$sc" == "false" ]] && cursor=no
+      cr=$(jq -r '.colorRange // "limited"' "$cfg" 2>/dev/null)
+      keyint=$(jq -r '.keyframeInterval // 2' "$cfg" 2>/dev/null)
+      cont=$(jq -r '.container // "mp4"' "$cfg" 2>/dev/null)
+      acodec=$(jq -r '.audioCodec // "opus"' "$cfg" 2>/dev/null)
+      sd=$(jq -r '.saveDir // empty' "$cfg" 2>/dev/null)
+      [[ -n "$sd" ]] && dir="$sd"
+    fi
+
+    mkdir -p "$dir"
+    out="$dir/recording_$(date +%Y-%m-%d_%H-%M-%S).$cont"
+    rm -f "$SOCK"
+
+    target=(-w screen)
+    [[ -n "$region" ]] && target=(-w region -region "$region")
+
+    audio_args=()
+    [[ "$with_audio" == "1" ]] && audio_args+=(-a default_output)
+    [[ "$with_mic" == "1" ]] && audio_args+=(-a default_input)
+
+    started=$(date +%s)
+    write_status true false "$started" "$out"
+
+    (
+      gpu-screen-recorder "${target[@]}" \
+        -f "$fps" -fm "$fmode" -k "$codec" -q "$qual" \
+        -cursor "$cursor" -c "$cont" -ac "$acodec" -cr "$cr" \
+        -keyint "$keyint" -encoder "$enc" -fallback-cpu-encoding yes \
+        "${audio_args[@]}" -v no -ipc "$SOCK" -o "$out" &
+      gsr_pid=$!
+      echo "$gsr_pid" > "$PID_FILE"
+      wait "$gsr_pid" || true
+      rm -f "$PID_FILE" "$SOCK"
+      write_status false false 0 "$out"
+      [[ -f "$out" ]] && notify-send -a nexa "Recording saved" "$out"
+    ) >/dev/null 2>&1 &
+    ;;
+  stop)
+    if command -v gsr-cli >/dev/null 2>&1 && gsr-cli -ipc "$SOCK" status >/dev/null 2>&1; then
+      gsr-cli -ipc "$SOCK" stop || true
+    elif [[ -f "$PID_FILE" ]]; then
+      kill -INT "$(cat "$PID_FILE")" 2>/dev/null || true
+    else
+      pkill -SIGINT -x gpu-screen-recorder 2>/dev/null || true
+    fi
+    write_status false false 0 ""
+    ;;
+  pause)
+    command -v gsr-cli >/dev/null 2>&1 && gsr-cli -ipc "$SOCK" pause >/dev/null 2>&1 || true
+    if [[ -f "$STATUS_FILE" ]]; then
+      tmp=$(jq '.paused = true' "$STATUS_FILE" 2>/dev/null) && printf '%s\n' "$tmp" > "$STATUS_FILE"
+    fi
+    ;;
+  resume)
+    command -v gsr-cli >/dev/null 2>&1 && gsr-cli -ipc "$SOCK" resume >/dev/null 2>&1 || true
+    if [[ -f "$STATUS_FILE" ]]; then
+      tmp=$(jq '.paused = false' "$STATUS_FILE" 2>/dev/null) && printf '%s\n' "$tmp" > "$STATUS_FILE"
+    fi
+    ;;
+  *)
+    cat "$STATUS_FILE" 2>/dev/null || echo '{"recording":false,"paused":false,"startedAt":0,"output":""}'
+    ;;
+esac

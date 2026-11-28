@@ -213,9 +213,9 @@ RowLayout {
         }
 
         radius: NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(height / 2, NexaUI.NexaTokens.radiusLg)
-        color: "transparent"
-        border.width: 0
-        border.color: "transparent"
+        color: Services.BarConfig.isIslandMode ? NexaUI.NexaColors.surfaceContainer : "transparent"
+        border.width: (Services.BarConfig.isIslandMode && Services.BarConfig.barBorder) ? NexaUI.NexaTokens.borderThin : 0
+        border.color: Services.BarConfig.isIslandMode ? NexaUI.NexaColors.border : "transparent"
 
         // Apple Tactile 4-stop Depth Micro-Gradient
         Rectangle {
@@ -461,9 +461,9 @@ RowLayout {
         }
 
         radius: NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(height / 2, NexaUI.NexaTokens.radiusLg)
-        color: NexaUI.NexaColors.surfaceContainer
-        border.width: NexaUI.NexaTokens.borderThin
-        border.color: NexaUI.NexaColors.border
+        color: Services.BarConfig.isIslandMode ? NexaUI.NexaColors.surfaceContainer : "transparent"
+        border.width: (Services.BarConfig.isIslandMode && Services.BarConfig.barBorder) ? NexaUI.NexaTokens.borderThin : 0
+        border.color: Services.BarConfig.isIslandMode ? NexaUI.NexaColors.border : "transparent"
 
         // Apple Tactile 4-stop Depth Micro-Gradient
         Rectangle {

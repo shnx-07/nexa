@@ -7,7 +7,6 @@ import Quickshell.Wayland
 import Quickshell.Networking
 import Quickshell.Bluetooth
 import Quickshell.Services.Pipewire
-import Ryoku.Blobs
 import "../../services" as Services
 import "../../NewNexaUI" as NexaUI
 
@@ -101,7 +100,6 @@ PanelWindow {
         Services.SystemState.volume = intVal
         if (pwSink && pwSink.audio) pwSink.audio.volume = clamped
         Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "set", intVal.toString()])
-        Quickshell.execDetached(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", clamped.toFixed(2)])
     }
 
     function toggleMute() {
@@ -109,15 +107,13 @@ PanelWindow {
         Services.SystemState.muted = root.isMuted
         if (pwSink && pwSink.audio) pwSink.audio.muted = root.isMuted
         Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "toggle-mute"])
-        Quickshell.execDetached(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
     }
 
     function toggleMicMute() {
         root.isMicMuted = !root.isMicMuted
         Services.SystemState.inputMuted = root.isMicMuted
         if (pwSource && pwSource.audio) pwSource.audio.muted = root.isMicMuted
-        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "mic-toggle-mute"])
-        Quickshell.execDetached(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"])
+        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "input-toggle-mute"])
     }
 
     // ────────────────────────────────────────────────────────────
@@ -128,7 +124,7 @@ PanelWindow {
         let clamped = Math.max(1, Math.min(100, Math.round(pct)))
         root.brightnessLevel = clamped
         Services.SystemState.brightness = clamped
-        Quickshell.execDetached(["brightnessctl", "set", clamped + "%"])
+        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "brightness", "set", clamped.toString()])
     }
 
     // ────────────────────────────────────────────────────────────

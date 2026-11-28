@@ -9,6 +9,10 @@ import "modules/lockscreen" as LockScreenModule
 import "modules/nightlight" as NightLightModule
 import "modules/wallpaper" as WallpaperModule
 import "decorations" as DecorationsModule
+import "modules/dock" as DockModule
+import "modules/desktopWidgets" as DesktopWidgetsModule
+import "modules/recorder" as RecorderModule
+import "modules/search" as SearchModule
 import "services" as Services
 import "NewNexaUI" as NexaUI
 
@@ -31,6 +35,10 @@ ShellRoot {
         isLocked: lockScreen.locked
     }
     DecorationsModule.DesktopWaveform {}
+    DockModule.Dock {}
+    DesktopWidgetsModule.DesktopWidgets {}
+    RecorderModule.RecordPill {}
+    SearchModule.SearchCenter {}
 
     Process {
         id: notificationDaemonStartup
@@ -59,7 +67,9 @@ ShellRoot {
         ]
 
         running: true
-        onExited: daemonRestartTimer.restart()
+        onExited: (exitCode) => {
+            if (exitCode !== 0) daemonRestartTimer.restart()
+        }
     }
 
     Timer {

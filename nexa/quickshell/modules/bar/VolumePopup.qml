@@ -16,18 +16,30 @@ PanelWindow {
     WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     color: "transparent"
 
+    readonly property string nexadPath: Services.SystemState.nexadPath
+
     property bool open: false
     property real anchorX: -1
     property real anchorY: -1
-    property int volumePct: 85
-    property bool muted: false
-    property bool micMuted: false
+    property int volumePct: Services.SystemState.volume !== undefined ? Services.SystemState.volume : 85
+    property bool muted: Services.SystemState.muted || false
+    property bool micMuted: Services.SystemState.inputMuted || false
     property bool boostEnabled: false
     property string sinkName: "Default Audio Output"
     property string sourceName: "Default Microphone"
 
+    Connections {
+        target: Services.SystemState
+        function onVolumeChanged() {
+            if (!root.boostEnabled || root.volumePct <= 100)
+                root.volumePct = Services.SystemState.volume;
+        }
+        function onMutedChanged() { root.muted = Services.SystemState.muted; }
+        function onInputMutedChanged() { root.micMuted = Services.SystemState.inputMuted; }
+    }
+
     function refresh() {
-        if (!volProc.running) volProc.running = true;
+        Services.SystemState.sync();
     }
 
     function toggle(ax, ay) {
@@ -45,45 +57,22 @@ PanelWindow {
     function close() { open = false; }
 
     function setVol(pct) {
-        volumePct = Math.max(0, Math.min(boostEnabled ? 150 : 100, pct));
-        Quickshell.execDetached(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", (volumePct / 100.0).toFixed(2)]);
+        volumePct = Math.max(0, Math.min(boostEnabled ? 150 : 100, Math.round(pct)));
+        if (volumePct <= 100) {
+            Quickshell.execDetached([nexadPath, "audio", "set", String(volumePct)]);
+        } else {
+            Quickshell.execDetached(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", (volumePct / 100.0).toFixed(2)]);
+        }
     }
 
     function toggleMute() {
         muted = !muted;
-        Quickshell.execDetached(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
+        Quickshell.execDetached([nexadPath, "audio", "toggle-mute"]);
     }
 
     function toggleMicMute() {
         micMuted = !micMuted;
-        Quickshell.execDetached(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]);
-    }
-
-    Component.onCompleted: refresh()
-
-    Timer {
-        interval: 2500
-        repeat: true
-        running: !Services.BarConfig.isIslandMode
-        onTriggered: root.refresh()
-    }
-
-    Process {
-        id: volProc
-        command: ["bash", "-c", "wpctl get-volume @DEFAULT_AUDIO_SINK@; wpctl get-volume @DEFAULT_AUDIO_SOURCE@"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const lines = text.trim().split("\n");
-                if (lines.length >= 1) {
-                    const m = lines[0].match(/Volume:\s*([0-9.]+)/);
-                    if (m) root.volumePct = Math.round(parseFloat(m[1]) * 100);
-                    root.muted = lines[0].indexOf("[MUTED]") >= 0;
-                }
-                if (lines.length >= 2) {
-                    root.micMuted = lines[1].indexOf("[MUTED]") >= 0;
-                }
-            }
-        }
+        Quickshell.execDetached([nexadPath, "audio", "input-toggle-mute"]);
     }
 
     property real reveal: open ? 1 : 0

@@ -9,8 +9,8 @@ QtObject {
     // ============================================================
     // FONT FAMILIES (Live configurable & persisted)
     // ============================================================
-    property string familyBody: "Inter, sans-serif"
-    property string familyDisplay: "Outfit, Inter, sans-serif"
+    property string familyBody: "Space Grotesk, Inter, sans-serif"
+    property string familyDisplay: "Fraunces, Outfit, serif"
     property string familyRounded: "Comfortaa, sans-serif"
     property string familyMono: "JetBrains Mono, monospace"
     readonly property string familyIcon: "Symbols Nerd Font Mono"

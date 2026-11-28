@@ -960,22 +960,22 @@ Item {
     onNotifCChanged: {
         var prev = lastNotifC
         lastNotifC = notifC
-        if (armed7 && active && reactorMode7 && !dnd7 && prev >= 0 && notifC > prev) notifFetch.running = true
+        if (armed7 && active && reactorMode7 && !dnd7 && prev >= 0 && notifC > prev) notifFile.reload()
     }
-    Process {
-        id: notifFetch
-        command: ["bash", "-c", "makoctl list -j 2>/dev/null | jq -c '.[0] // empty' 2>/dev/null"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                var d
-                try { d = JSON.parse(this.text) } catch (e) { return }
-                if (!d) return
-                var e0 = d.length !== undefined ? d[0] : d
-                if (!e0) return
-                var s0 = e0.summary || "", b0 = e0.body || ""
-                var msg = s0 && b0 && b0 !== s0 ? s0 + " - " + b0 : (s0 || b0)
-                root.pushText(msg, e0.app_name || "NOTIFY", 1, "long")
-            }
+    FileView {
+        id: notifFile
+        path: Quickshell.env("HOME") + "/.cache/nexa/notifications.json"
+        printErrors: false
+        onLoaded: {
+            var d
+            try { d = JSON.parse(notifFile.text()) } catch (e) { return }
+            var list = Array.isArray(d) ? d : (d && Array.isArray(d.notifications) ? d.notifications : null)
+            if (!list || list.length === 0) return
+            var e0 = list[0]
+            if (!e0) return
+            var s0 = e0.summary || "", b0 = e0.body || ""
+            var msg = s0 && b0 && b0 !== s0 ? s0 + " - " + b0 : (s0 || b0)
+            if (msg) root.pushText(msg, e0.app_name || e0.appName || "NOTIFY", 1, "long")
         }
     }
 
@@ -1062,9 +1062,8 @@ Item {
         id: pacTail
         running: root.active && root.reactorMode7 && root.ownsGlobalHelpers7
         command: ["bash", "-c",
-            "manager=$(ryoku-host pkgmgr 2>/dev/null); " +
-            "if [ \"$manager\" != pacman ]; then " +
-            "echo 'ParticleStream: native package log has no supported event stream; package-change animation disabled' >&2; exec sleep infinity; fi; " +
+            "if [ ! -f /etc/arch-release ] || [ ! -r /var/log/pacman.log ]; then " +
+            "exec sleep infinity; fi; " +
             "exec tail -n 0 -F /var/log/pacman.log 2>/dev/null"]
         property int pkgN: 0
         onRunningChanged: if (!running) pkgN = 0

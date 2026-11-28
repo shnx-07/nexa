@@ -8,3 +8,6 @@ singleton SystemState 1.0 SystemState.qml
 singleton AudioVisualizer 1.0 AudioVisualizer.qml
 singleton Sddm 1.0 Sddm.qml
 singleton Weather 1.0 Weather.qml
+singleton DockConfig 1.0 DockConfig.qml
+singleton WidgetsConfig 1.0 WidgetsConfig.qml
+singleton RecorderConfig 1.0 RecorderConfig.qml

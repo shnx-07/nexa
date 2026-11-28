@@ -60,20 +60,90 @@ PanelWindow {
         }
     }
 
-    ClockWeatherPopup {
+    Loader {
+        id: clockPopupLoader
+        active: false
+        source: "ClockWeatherPopup.qml"
+        property bool pendingToggle: false
+        onLoaded: {
+            if (pendingToggle && item) {
+                pendingToggle = false;
+                item.toggle();
+            }
+        }
+    }
+    QtObject {
         id: clockPopup
+        function toggle() {
+            if (!clockPopupLoader.active) {
+                clockPopupLoader.pendingToggle = true;
+                clockPopupLoader.active = true;
+            } else if (clockPopupLoader.item) {
+                clockPopupLoader.item.toggle();
+            }
+        }
     }
 
     NotificationPopup {
         id: notifPopup
     }
 
-    MusicPopup {
+    Loader {
+        id: musicPopupLoader
+        active: false
+        source: "MusicPopup.qml"
+        property bool pendingToggle: false
+        property real pendingX: -1
+        property real pendingY: -1
+        onLoaded: {
+            if (pendingToggle && item) {
+                pendingToggle = false;
+                item.toggle(pendingX, pendingY);
+            }
+        }
+    }
+    QtObject {
         id: musicPopup
+        function toggle(ax, ay) {
+            if (!musicPopupLoader.active) {
+                musicPopupLoader.pendingX = ax !== undefined ? ax : -1;
+                musicPopupLoader.pendingY = ay !== undefined ? ay : -1;
+                musicPopupLoader.pendingToggle = true;
+                musicPopupLoader.active = true;
+            } else if (musicPopupLoader.item) {
+                musicPopupLoader.item.toggle(ax, ay);
+            }
+        }
     }
 
-    VolumePopup {
+    Loader {
+        id: volumePopupLoader
+        active: false
+        source: "VolumePopup.qml"
+        property bool pendingToggle: false
+        property real pendingX: -1
+        property real pendingY: -1
+        onLoaded: {
+            if (pendingToggle && item) {
+                pendingToggle = false;
+                item.toggle(pendingX, pendingY);
+            }
+        }
+    }
+    QtObject {
         id: volumePopup
+        readonly property bool muted: Services.SystemState.muted || false
+        readonly property int volumePct: Services.SystemState.volume !== undefined ? Services.SystemState.volume : 85
+        function toggle(ax, ay) {
+            if (!volumePopupLoader.active) {
+                volumePopupLoader.pendingX = ax !== undefined ? ax : -1;
+                volumePopupLoader.pendingY = ay !== undefined ? ay : -1;
+                volumePopupLoader.pendingToggle = true;
+                volumePopupLoader.active = true;
+            } else if (volumePopupLoader.item) {
+                volumePopupLoader.item.toggle(ax, ay);
+            }
+        }
     }
 
     anchors {

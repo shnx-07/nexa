@@ -714,7 +714,7 @@ PanelWindow {
 
         function openSearch() {
             if (!Services.BarConfig.isIslandMode) {
-                root.requestCenterLauncher("open")
+                Quickshell.execDetached(["qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell", "ipc", "call", "searchCenter", "open"])
                 return
             }
             root.enterSpecialMode("search")
@@ -722,7 +722,7 @@ PanelWindow {
 
         function toggleSearch() {
             if (!Services.BarConfig.isIslandMode) {
-                root.requestCenterLauncher("toggle")
+                Quickshell.execDetached(["qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell", "ipc", "call", "searchCenter", "toggle"])
                 return
             }
             if (root.specialMode === "search") {

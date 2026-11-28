@@ -281,8 +281,14 @@ pub fn restart_hypridle() -> Result<(), String> {
     // Detach from parent process group
     cmd.process_group(0);
 
-    cmd.spawn()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("Failed to start hypridle daemon: {e}"))?;
+
+    // Reap hypridle on exit so long-lived callers (e.g. power watch) never accumulate <defunct> zombies
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
 
     Ok(())
 }

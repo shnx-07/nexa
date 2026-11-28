@@ -231,9 +231,13 @@ Item {
             spacing: 24
 
             // ── Left Sidebar Navigation ───────────────────────────────────────
-            Item {
+            Flickable {
                 width: 230
                 height: parent.height
+                clip: true
+                contentWidth: width
+                contentHeight: navCol.implicitHeight + 16
+                boundsBehavior: Flickable.StopAtBounds
 
                 // Fluid Selection Indicator Pill (Slides across tabs with harmonic spring)
                 Rectangle {
@@ -257,6 +261,9 @@ Item {
                             case "display": return displayNavBtn;
                             case "power": return powerNavBtn;
                             case "bars": return barsNavBtn;
+                            case "dock": return dockNavBtn;
+                            case "widgets": return widgetsNavBtn;
+                            case "recording": return recordingNavBtn;
                             case "decorations": return decorNavBtn;
                             case "motion": return motionNavBtn;
                             case "lock": return lockNavBtn;
@@ -280,7 +287,7 @@ Item {
 
                 Column {
                     id: navCol
-                    anchors.fill: parent
+                    width: parent.width
                     spacing: 8
 
                     // App Header / Brand
@@ -350,7 +357,7 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "profile"
-                        icon: ""
+                        icon: ""
                         text: "Profile"
                         onClicked: root.tab = "profile"
                         z: 1
@@ -367,7 +374,7 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "connections"
-                        icon: "󰖩"
+                        icon: ""
                         text: "Connections"
                         onClicked: root.tab = "connections"
                         z: 1
@@ -384,7 +391,7 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "performance"
-                        icon: "󰍛"
+                        icon: ""
                         text: "Performance"
                         onClicked: root.tab = "performance"
                         z: 1
@@ -401,7 +408,7 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "sound"
-                        icon: "󰕾"
+                        icon: ""
                         text: "Sound & Audio"
                         onClicked: root.tab = "sound"
                         z: 1
@@ -418,7 +425,7 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "display"
-                        icon: "󰍹"
+                        icon: ""
                         text: "Display"
                         onClicked: root.tab = "display"
                         z: 1
@@ -435,15 +442,15 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "power"
-                        icon: "󱐋"
+                        icon: ""
                         text: "Power & Sleep"
                         onClicked: root.tab = "power"
                         z: 1
                     }
 
-                    // Nav Option 3: Bars
+                    // Nav Option: Recording
                     NexaUI.NexaButton {
-                        id: barsNavBtn
+                        id: recordingNavBtn
                         anchors.left: parent.left
                         anchors.leftMargin: 6
                         width: parent.width - 26
@@ -451,10 +458,10 @@ Item {
                         customRadius: root.rad(10)
                         variant: "ghost"
                         alignment: "left"
-                        selected: root.tab === "bars"
-                        icon: "󰈺"
-                        text: "Bars"
-                        onClicked: root.tab = "bars"
+                        selected: root.tab === "recording"
+                        icon: ""
+                        text: "Recording"
+                        onClicked: root.tab = "recording"
                         z: 1
                     }
 
@@ -472,6 +479,57 @@ Item {
 
                     Item { width: 1; height: 4 }
 
+                    // Nav Option: Bars
+                    NexaUI.NexaButton {
+                        id: barsNavBtn
+                        anchors.left: parent.left
+                        anchors.leftMargin: 6
+                        width: parent.width - 26
+                        customHeight: 42
+                        customRadius: root.rad(10)
+                        variant: "ghost"
+                        alignment: "left"
+                        selected: root.tab === "bars"
+                        icon: ""
+                        text: "Bars"
+                        onClicked: root.tab = "bars"
+                        z: 1
+                    }
+
+                    // Nav Option: Dock
+                    NexaUI.NexaButton {
+                        id: dockNavBtn
+                        anchors.left: parent.left
+                        anchors.leftMargin: 6
+                        width: parent.width - 26
+                        customHeight: 42
+                        customRadius: root.rad(10)
+                        variant: "ghost"
+                        alignment: "left"
+                        selected: root.tab === "dock"
+                        icon: ""
+                        text: "Dock"
+                        onClicked: root.tab = "dock"
+                        z: 1
+                    }
+
+                    // Nav Option: Desktop Widgets
+                    NexaUI.NexaButton {
+                        id: widgetsNavBtn
+                        anchors.left: parent.left
+                        anchors.leftMargin: 6
+                        width: parent.width - 26
+                        customHeight: 42
+                        customRadius: root.rad(10)
+                        variant: "ghost"
+                        alignment: "left"
+                        selected: root.tab === "widgets"
+                        icon: ""
+                        text: "Widgets"
+                        onClicked: root.tab = "widgets"
+                        z: 1
+                    }
+
                     // Nav Option: Decorations
                     NexaUI.NexaButton {
                         id: decorNavBtn
@@ -483,7 +541,7 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "decorations"
-                        icon: ""
+                        icon: ""
                         text: "Decorations"
                         onClicked: root.tab = "decorations"
                         z: 1
@@ -500,7 +558,7 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "motion"
-                        icon: "󰏢"
+                        icon: ""
                         text: "Motion & Physics"
                         onClicked: root.tab = "motion"
                         z: 1
@@ -517,7 +575,7 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "lock"
-                        icon: "󰌾"
+                        icon: ""
                         text: "Lock Screen"
                         onClicked: root.tab = "lock"
                         z: 1
@@ -534,7 +592,7 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "windows"
-                        icon: "󰖲"
+                        icon: ""
                         text: "Window Manager"
                         onClicked: root.tab = "windows"
                         z: 1
@@ -551,7 +609,7 @@ Item {
                         variant: "ghost"
                         alignment: "left"
                         selected: root.tab === "system"
-                        icon: "󰏘"
+                        icon: ""
                         text: "System Themes"
                         onClicked: root.tab = "system"
                         z: 1
@@ -594,7 +652,10 @@ Item {
                                 if (root.tab === "sound") return "Sound & Audio";
                                 if (root.tab === "display") return "Display Settings";
                                 if (root.tab === "power") return "Power & Sleep Settings";
+                                if (root.tab === "recording") return "Recording & Snipping";
                                 if (root.tab === "bars") return "Bars & Panels";
+                                if (root.tab === "dock") return "Dock";
+                                if (root.tab === "widgets") return "Desktop Widgets";
                                 if (root.tab === "decorations") return "Bar Decorations";
                                 if (root.tab === "motion") return "Motion & Physics";
                                 if (root.tab === "windows") return "Window Manager";
@@ -614,7 +675,10 @@ Item {
                                 if (root.tab === "sound") return "Hardware output, microphone monitor & desktop acoustic effects";
                                 if (root.tab === "display") return "Display layout, resolution & scaling";
                                 if (root.tab === "power") return "Battery, screen backlight timeouts & sleep behaviors";
+                                if (root.tab === "recording") return "Screen recorder quality, encoder, audio & snipping tool";
                                 if (root.tab === "bars") return "Status bar layout, components & appearance";
+                                if (root.tab === "dock") return "Application dock layout, auto-hide & icon styling";
+                                if (root.tab === "widgets") return "Desktop clock, calendar & waveform widgets";
                                 if (root.tab === "decorations") return "Ambient horizon rail, constellation beads & music soundwave effects";
                                 if (root.tab === "motion") return "Harmonic spring physics, momentum and interactive timings";
                                 if (root.tab === "windows") return "Hyprland layout, look, and borders";
@@ -761,6 +825,9 @@ Item {
                             if (root.tab === "display") return displayTabComponent;
                             if (root.tab === "power") return powerTabComponent;
                             if (root.tab === "bars") return barsTabComponent;
+                            if (root.tab === "dock") return dockTabComponent;
+                            if (root.tab === "widgets") return widgetsTabComponent;
+                            if (root.tab === "recording") return recordingTabComponent;
                             if (root.tab === "decorations") return decorationsTabComponent;
                             if (root.tab === "motion") return motionTabComponent;
                             if (root.tab === "windows") return windowManagerTabComponent;
@@ -835,6 +902,21 @@ Item {
         BarsSettings {
             onRequestClose: root.close()
         }
+    }
+
+    Component {
+        id: dockTabComponent
+        DockSettings {}
+    }
+
+    Component {
+        id: widgetsTabComponent
+        WidgetsSettings {}
+    }
+
+    Component {
+        id: recordingTabComponent
+        RecordingSettings {}
     }
 
     Component {

@@ -14,3 +14,6 @@ ShellThemeSettings 1.0 ShellThemeSettings.qml
 
 
 
+DockSettings 1.0 DockSettings.qml
+WidgetsSettings 1.0 WidgetsSettings.qml
+RecordingSettings 1.0 RecordingSettings.qml

@@ -21,9 +21,25 @@ PanelWindow {
 
     property string style: "wave" // "bars", "wave", "orb"
     readonly property bool isPlaying: Services.Media.isPlaying
+    property bool waveformActive: isPlaying
+    onIsPlayingChanged: {
+        if (isPlaying) {
+            stopDelayTimer.stop();
+            waveformActive = true;
+        } else {
+            stopDelayTimer.restart();
+        }
+    }
+    Timer {
+        id: stopDelayTimer
+        interval: 3000
+        repeat: false
+        onTriggered: root.waveformActive = false
+    }
+
     visible: reveal > 0.005
 
-    property real reveal: isPlaying ? 1.0 : 0.0
+    property real reveal: waveformActive ? 1.0 : 0.0
     Behavior on reveal {
         NumberAnimation {
             duration: NexaUI.NexaMotion.durationNormal
@@ -38,13 +54,6 @@ PanelWindow {
 
         readonly property var bars: Services.AudioVisualizer.bars || []
         onBarsChanged: if (root.visible) requestPaint()
-
-        Timer {
-            interval: 16
-            repeat: true
-            running: root.visible && root.isPlaying
-            onTriggered: vizCanvas.requestPaint()
-        }
 
         onPaint: {
             const ctx = getContext("2d");

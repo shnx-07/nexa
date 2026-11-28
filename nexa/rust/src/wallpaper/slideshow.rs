@@ -378,6 +378,10 @@ pub fn is_screen_locked() -> bool {
 }
 
 pub fn run_daemon() -> ! {
+    let Some(_lock) = crate::core::fs_utils::try_acquire_lock("slideshow-daemon") else {
+        eprintln!("[NEXA Slideshow Daemon] Another instance is already running; exiting.");
+        std::process::exit(0);
+    };
     eprintln!("[NEXA Slideshow Daemon] Started background scheduler");
     loop {
         std::thread::sleep(std::time::Duration::from_secs(5));

@@ -120,19 +120,26 @@ pub fn keylock_watch() {
     let mut handle = stdout.lock();
 
     loop {
-        sleep(Duration::from_millis(50));
+        sleep(Duration::from_millis(100));
+
+        // Exit cleanly if parent Quickshell died/reloaded (reparented to PID 1)
+        if unsafe { libc::getppid() } == 1 {
+            break;
+        }
 
         let caps = read_led_state("capslock");
         if caps != last_caps {
-            let _ = writeln!(handle, "CAPS:{}", caps);
-            let _ = handle.flush();
+            if writeln!(handle, "CAPS:{}", caps).is_err() || handle.flush().is_err() {
+                break;
+            }
             last_caps = caps;
         }
 
         let num = read_led_state("numlock");
         if num != last_num {
-            let _ = writeln!(handle, "NUM:{}", num);
-            let _ = handle.flush();
+            if writeln!(handle, "NUM:{}", num).is_err() || handle.flush().is_err() {
+                break;
+            }
             last_num = num;
         }
     }

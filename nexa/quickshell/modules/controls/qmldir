@@ -1,2 +1,4 @@
 module ControlsModule
 ControlsWindow 1.0 ControlsWindow.qml
+SystemMonitor 1.0 SystemMonitor.qml
+SystemGraph 1.0 SystemGraph.qml
