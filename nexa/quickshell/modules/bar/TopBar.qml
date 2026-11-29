@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Shapes
 import Quickshell
+import Quickshell.Io
 import Quickshell.Hyprland
 
 import "../../NewNexaUI" as NexaUI
@@ -144,6 +145,40 @@ PanelWindow {
                 volumePopupLoader.item.toggle(ax, ay);
             }
         }
+    }
+
+    Loader {
+        id: powerPopupLoader
+        active: false
+        source: "../power/PowerPopup.qml"
+        property bool pendingToggle: false
+        property real pendingX: -1
+        property real pendingY: -1
+        onLoaded: {
+            if (pendingToggle && item) {
+                pendingToggle = false;
+                item.toggle(pendingX, pendingY);
+            }
+        }
+    }
+    QtObject {
+        id: powerPopup
+        function toggle(ax, ay) {
+            if (!powerPopupLoader.active) {
+                powerPopupLoader.pendingX = ax !== undefined ? ax : -1;
+                powerPopupLoader.pendingY = ay !== undefined ? ay : -1;
+                powerPopupLoader.pendingToggle = true;
+                powerPopupLoader.active = true;
+            } else if (powerPopupLoader.item) {
+                powerPopupLoader.item.toggle(ax, ay);
+            }
+        }
+    }
+
+    IpcHandler {
+        target: "powerPopup"
+        function toggle() { powerPopup.toggle(-1, -1); }
+        function open() { powerPopup.toggle(-1, -1); }
     }
 
     anchors {
@@ -415,7 +450,7 @@ PanelWindow {
             interactive: true
             onClicked: Quickshell.execDetached([
                 "qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell",
-                "ipc", "call", "appLauncher", "toggle"
+                "ipc", "call", "controls", "toggle"
             ])
 
             Text {
@@ -670,9 +705,18 @@ PanelWindow {
     Component {
         id: powerComp
         BarPill {
+            id: pPill
             extraWidth: 0
             implicitWidth: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
-            PowerModule.Power {}
+            PowerModule.Power {
+                handleClickLocally: root.isIslandMode
+                onTriggered: {
+                    if (!root.isIslandMode) {
+                        const pt = pPill.mapToItem(surfaceContainer, pPill.width / 2, pPill.height / 2);
+                        powerPopup.toggle(pt.x, pt.y);
+                    }
+                }
+            }
         }
     }
 
@@ -714,10 +758,10 @@ PanelWindow {
                 return 0;
             }
 
-            // Constellation Rail (hidden when music plays; otherwise obeys user's Decorations settings)
+            // Constellation Rail (shown when gap animation is not active; obeys user's Decorations settings)
             Item {
                 anchors.fill: parent
-                visible: !hContent.compactFit && !Services.Media.isPlaying
+                visible: !hContent.compactFit && !(Services.BarConfig.motion !== "off" && (Services.Media.isPlaying || Services.BarConfig.driftWhenSilent))
                 ConstellationRailModule.ConstellationRail {
                     id: constellationRail
                     anchors.fill: parent
@@ -755,10 +799,10 @@ PanelWindow {
                 opacity: 0.45
             }
 
-            // Ryoku Gap Animation (ParticleStream — active only when music is playing)
+            // Ryoku Gap Animation (ParticleStream — active when motion != "off" and either music is playing or driftWhenSilent is on)
             ParticleStream {
                 anchors.fill: parent
-                active: !hContent.compactFit && Services.BarConfig.motion !== "off" && Services.Media.isPlaying
+                active: !hContent.compactFit && Services.BarConfig.motion !== "off" && (Services.Media.isPlaying || Services.BarConfig.driftWhenSilent)
                 visible: active
                 layout: hContent
                 theme: ({
@@ -870,7 +914,7 @@ PanelWindow {
                     }
                     MouseArea {
                         id: vLaunchMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: Quickshell.execDetached(["qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell", "ipc", "call", "appLauncher", "toggle"])
+                        onClicked: Quickshell.execDetached(["qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell", "ipc", "call", "controls", "toggle"])
                     }
                 }
             }

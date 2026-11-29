@@ -124,7 +124,6 @@ hl.bind(MOD .. " + M", hl.dsp.exec_cmd(nexad .. " hypr scratchpad music"))
 -- Controls / Quick Management Center (SUPER + C / SUPER + N)
 hl.bind(MOD .. " + C", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
 hl.bind(MOD .. " + N", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
-hl.bind(MOD .. " + grave", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
 
 -- Settings Hub (SUPER + ,)
 hl.bind(MOD .. " + comma", hl.dsp.exec_cmd(nexad .. " qs settings toggleWindow"))
@@ -144,7 +143,7 @@ hl.bind("SUPER + W", hl.dsp.global("nexa:wallpaper"))
 hl.bind(MOD .. " + SPACE", hl.dsp.exec_cmd(nexad .. " island search"))
 
 -- Application Launcher (Modal)
-hl.bind(MOD .. " + A", hl.dsp.exec_cmd(nexad .. " qs appLauncher toggle"))
+hl.bind(MOD .. " + SHIFT + SPACE", hl.dsp.exec_cmd(nexad .. " qs appLauncher toggle"))
 
 -- Screenshot & Snipping Tools
 hl.bind(MOD .. " + X", hl.dsp.exec_cmd(nexad .. " screenshot capture"))
@@ -169,6 +168,7 @@ hl.bind(MOD .. " + SHIFT + X", hl.dsp.window.kill())
 -- Window State
 hl.bind(MOD .. " + F", hl.dsp.window.fullscreen(mode == 1))
 hl.bind(MOD .. " + T", hl.dsp.window.float({ action = "toggle" }))
+hl.bind(MOD .. " + A", function() hl.dispatch(hl.dsp.window.float({ action = "toggle" })); hl.dispatch(hl.dsp.window.resize({ x = 1000, y = 660, exact = true })); hl.dispatch(hl.dsp.window.center()) end)
 hl.bind(MOD .. " + P", hl.dsp.window.pseudo())
 
 -- Mouse Drag & Resize

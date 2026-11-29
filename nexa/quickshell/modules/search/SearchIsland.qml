@@ -126,9 +126,21 @@ Item {
     readonly property string nexadPath:
         Quickshell.shellDir + "/../rust/target/release/nexad"
 
+    Timer {
+        id: focusRetryTimer
+        interval: 60
+        repeat: false
+        onTriggered: {
+            if (root.visible && !searchInput.activeFocus) {
+                searchInput.forceActiveFocus()
+            }
+        }
+    }
+
     function activate() {
         searchInput.forceActiveFocus()
         searchInput.selectAll()
+        focusRetryTimer.restart()
     }
 
     function setQuery(text) {

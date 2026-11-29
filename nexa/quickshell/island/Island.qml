@@ -737,10 +737,18 @@ PanelWindow {
         }
 
         function openPower() {
+            if (!Services.BarConfig.isIslandMode) {
+                Quickshell.execDetached(["qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell", "ipc", "call", "powerPopup", "open"])
+                return
+            }
             root.enterSpecialMode("power")
         }
 
         function togglePower() {
+            if (!Services.BarConfig.isIslandMode) {
+                Quickshell.execDetached(["qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell", "ipc", "call", "powerPopup", "toggle"])
+                return
+            }
             if (root.specialMode === "power") {
                 root.closeIsland()
             } else {

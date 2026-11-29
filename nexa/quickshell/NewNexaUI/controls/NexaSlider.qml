@@ -216,7 +216,7 @@ Item {
                     height: parent.height
                     anchors.left: parent.left
                     anchors.leftMargin: 10
-                    visible: root.icon !== "" && root.iconPosition === "left"
+                    visible: root.icon !== "" && root.iconPosition === "left" && root.isBold
                     z: 3
 
                     Text {
@@ -248,7 +248,7 @@ Item {
                     height: parent.height
                     anchors.right: parent.right
                     anchors.rightMargin: 10
-                    visible: root.icon !== "" && root.iconPosition === "right"
+                    visible: root.icon !== "" && root.iconPosition === "right" && root.isBold
                     z: 3
 
                     Text {
@@ -279,7 +279,7 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: (root.icon !== "" && root.iconPosition === "right") ? 42 : 14
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: root.showValue
+                    visible: root.showValue && root.isBold
                     z: 3
 
                     text: root.valuePrefix + (root.valueDecimals > 0 ? root.value.toFixed(root.valueDecimals) : Math.round(root.value)) + root.valueSuffix

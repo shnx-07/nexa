@@ -187,8 +187,8 @@ pub fn save_motion_config(cfg: &MotionConfig) -> Result<(), String> {
     Ok(())
 }
 
-/// Applies a named animation profile to Hyprland on the fly via Lua `eval`.
-pub fn set_profile(name: &str) -> Result<(), String> {
+/// Returns the Lua snippet for a named animation profile.
+fn profile_script(name: &str) -> Result<&'static str, String> {
     let script = match name {
         "fluid" | "apple" => {
             r#"
@@ -248,9 +248,9 @@ pub fn set_profile(name: &str) -> Result<(), String> {
             hl.animation({ leaf = "workspaces", enabled = true, speed = 4.8, bezier = "nexa_slidefade", style = "slidefade 20%" })
             hl.animation({ leaf = "workspacesIn", enabled = true, speed = 4.8, bezier = "nexa_slidefade", style = "slidefade 20%" })
             hl.animation({ leaf = "workspacesOut", enabled = true, speed = 4.8, bezier = "nexa_slidefade", style = "slidefade 20%" })
-            hl.animation({ leaf = "windows", enabled = true, speed = 3.2, bezier = "nexa_slidefade", style = "slidefade 15%" })
-            hl.animation({ leaf = "windowsIn", enabled = true, speed = 3.2, bezier = "nexa_slidefade", style = "slidefade 15%" })
-            hl.animation({ leaf = "windowsOut", enabled = true, speed = 2.4, bezier = "nexa_slidefade", style = "slidefade 15%" })
+            hl.animation({ leaf = "windows", enabled = true, speed = 3.2, bezier = "nexa_slidefade", style = "slide" })
+            hl.animation({ leaf = "windowsIn", enabled = true, speed = 3.2, bezier = "nexa_slidefade", style = "slide" })
+            hl.animation({ leaf = "windowsOut", enabled = true, speed = 2.4, bezier = "nexa_slidefade", style = "slide" })
             hl.animation({ leaf = "windowsMove", enabled = true, speed = 4.5, bezier = "nexa_slidefade" })
             hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 4.5, bezier = "nexa_slidefade", style = "slidefadevert 25%" })
             hl.animation({ leaf = "layers", enabled = true, speed = 3.5, bezier = "nexa_slidefade", style = "slide" })
@@ -363,6 +363,12 @@ pub fn set_profile(name: &str) -> Result<(), String> {
         }
         other => return Err(format!("Unknown animation profile: '{other}'. Run 'nexad hypr animations list' to view available profiles.")),
     };
+    Ok(script)
+}
+
+/// Applies a named animation profile to Hyprland on the fly via Lua `eval`.
+pub fn set_profile(name: &str) -> Result<(), String> {
+    let script = profile_script(name)?;
 
     let clean_script: String = script
         .lines()
@@ -499,6 +505,19 @@ pub fn persist_animations_lua(cfg: &MotionConfig) -> Result<(), String> {
     lua.push_str("hl.curve(\"nexa_slidefade\", { type = \"bezier\", points = { { 0.16, 1.0 }, { 0.3, 1.0 } } })\n");
     lua.push_str("hl.curve(\"nexa_gentle\", { type = \"bezier\", points = { { 0.25, 1.0 }, { 0.5, 1.0 } } })\n");
     lua.push_str("hl.curve(\"nexa_pop\", { type = \"bezier\", points = { { 0.34, 1.56 }, { 0.64, 1.0 } } })\n\n");
+
+    // Active Compositor Animation Profile
+    if let Ok(prof_script) = profile_script(&cfg.hypr_animation_profile) {
+        lua.push_str(&format!("-- Active Profile: {}\n", cfg.hypr_animation_profile));
+        for line in prof_script.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                lua.push_str(trimmed);
+                lua.push('\n');
+            }
+        }
+        lua.push('\n');
+    }
 
     // User Custom Curves
     if !cfg.curves.is_empty() {

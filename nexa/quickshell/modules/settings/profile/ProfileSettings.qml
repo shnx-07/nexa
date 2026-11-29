@@ -69,9 +69,15 @@ Item {
 
     function setAvatarPreset(presetId) {
         activeAvatarPreset = presetId;
-        const script = Quickshell.env("HOME") + "/.config/nexa/scripts/nexa-avatar.sh";
-        Quickshell.execDetached(["bash", script, "set", presetId]);
-        reloadTimer.restart();
+        const nexad = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad";
+        Quickshell.execDetached([nexad, "system", "avatar", "set", presetId]);
+        for (let i = 0; i < avatarPresets.length; i++) {
+            if (avatarPresets[i].id === presetId) {
+                root.avatarUrl = "file://" + Quickshell.env("HOME") + "/.config/nexa/config/avatars/" + avatarPresets[i].file;
+                root.avatarLoaded = true;
+                break;
+            }
+        }
     }
 
     function lockNow() {
@@ -128,13 +134,40 @@ Item {
         }
     }
 
-    // ── Avatar Path Finder ────────────────────────────────────────────────────
+    // ── Avatar Path Finder & Live Watcher ─────────────────────────────────────
+    FileView {
+        id: avatarStateFile
+        path: Quickshell.env("HOME") + "/.config/nexa/config/avatar.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const d = JSON.parse(text() || "{}");
+                if (d.path) {
+                    const ver = d.updated ? ("?v=" + d.updated) : "";
+                    root.avatarUrl = "file://" + d.path + ver;
+                    root.avatarLoaded = true;
+                }
+                if (d.preset) {
+                    root.activeAvatarPreset = d.preset;
+                }
+            } catch (_) {}
+        }
+    }
+
     Process {
         id: avatarFinder
-        command: [Quickshell.env("HOME") + "/.config/nexa/scripts/nexa-avatar.sh", "get"]
+        command: [
+            Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad",
+            "system",
+            "avatar",
+            "get"
+        ]
         running: false
         stdout: StdioCollector {
             onStreamFinished: {
+                if (root.avatarLoaded) return;
                 const p = text.trim();
                 if (p.length > 0) {
                     root.avatarUrl = "file://" + p;
@@ -149,15 +182,6 @@ Item {
                     }
                 }
             }
-        }
-    }
-
-    Timer {
-        id: reloadTimer
-        interval: 350
-        onTriggered: {
-            avatarFinder.running = false;
-            avatarFinder.running = true;
         }
     }
 
@@ -220,9 +244,11 @@ Item {
                                 id: avatarImg
                                 anchors.fill: parent
                                 source: root.avatarUrl
+                                sourceSize: Qt.size(192, 192)
+                                asynchronous: true
+                                cache: true
                                 fillMode: Image.PreserveAspectCrop
                                 visible: root.avatarLoaded && avatarImg.status === Image.Ready
-                                cache: false
                             }
 
                             Text {
@@ -353,6 +379,8 @@ Item {
                                         anchors.fill: parent
                                         anchors.margins: 5
                                         source: "file://" + Quickshell.env("HOME") + "/.config/nexa/config/avatars/" + presetChip.modelData.file
+                                        sourceSize: Qt.size(64, 64)
+                                        asynchronous: true
                                         fillMode: Image.PreserveAspectFit
                                         smooth: true
                                     }

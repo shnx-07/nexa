@@ -12,9 +12,21 @@ Item {
     required property Item  layout   // island: exposes pillRuns, runRightEdge(), runLeftEdge()
     property bool active: false
 
+    readonly property real _rawAudioEnergy: {
+        if (!Services.Media.isPlaying) return 0.0;
+        const bars = Services.AudioVisualizer.bars || [];
+        if (bars.length === 0) return 0.25;
+        let sum = 0.0;
+        for (let i = 0; i < bars.length; i++) sum += (bars[i] || 0.0);
+        return Math.min(1.0, (sum / bars.length) * 1.6);
+    }
+    property real _smoothAudioEnergy: 0.0
+    Behavior on _smoothAudioEnergy { NumberAnimation { duration: 65; easing.type: Easing.OutQuad } }
+    on_RawAudioEnergyChanged: _smoothAudioEnergy = _rawAudioEnergy
+
     readonly property var audioBars: ({
         active: Services.Media.isPlaying,
-        energy: Services.Media.isPlaying ? 0.65 : 0.0,
+        energy: _smoothAudioEnergy,
         setActive: function(o, v) {}
     })
     readonly property var perf: ({
@@ -2089,7 +2101,7 @@ Item {
                     var waveI    = charging ? charge : (1 - dw)           // swells, then collapses into the bolt
 
                     // ── charged field: two overlapping wave lines that swell as they charge ──
-                    var baseAmp = Math.min(height * 0.30, 6.0)
+                    var baseAmp = Math.min(height * 0.38, 6.0 * (0.55 + aud * 1.15))
                     var amp     = (0.22 + 0.78 * waveI) * baseAmp          // original swell toward discharge
                     var stepw   = Math.max(2, Math.round(gw / 120))        // original smooth sampling
                     var waveT   = now / 1300                               // original drift, just slowed down
@@ -2106,16 +2118,16 @@ Item {
                             else        ctx.lineTo(wx, wy)
                         }
                         // original wave look: faint wide glow, then a crisp thin core
-                        ctx.globalAlpha = (0.05 + waveI * 0.16) * ww
+                        ctx.globalAlpha = (0.05 + waveI * 0.16) * ww * (0.65 + aud * 0.65)
                         ctx.strokeStyle = seal; ctx.lineWidth = 2.6; ctx.stroke()
-                        ctx.globalAlpha = (0.22 + waveI * 0.55) * ww
+                        ctx.globalAlpha = (0.22 + waveI * 0.55) * ww * (0.65 + aud * 0.65)
                         ctx.strokeStyle = seal; ctx.lineWidth = 1.0; ctx.stroke()
                     }
 
                     // ── discharge: the stored charge releases as a bright arc + flash ──
                     if (!charging) {
                         var segs = Math.max(4, Math.min(14, Math.round(gw / 26)))
-                        var boltAmp = Math.min(height * 0.26, 4.6)
+                        var boltAmp = Math.min(height * 0.36, 4.6 * (0.65 + aud * 1.10))
                         var strikeEnv = function(t, start, end, power) {
                             if (t < start || t > end) return 0
                             var u = (t - start) / (end - start)
@@ -2177,7 +2189,8 @@ Item {
                     // life, no rails, no orbs. Every several seconds the gap
                     // breaks down and ONE full bolt arcs across as the payoff,
                     // flickering twice before it dies.
-                    var aS  = Math.min(height * 0.30, 5.5)
+                    var aS  = Math.min(height * 0.42, 5.5 + aud * 4.5)
+                    var sparkProb = Math.min(0.85, 0.32 + aud * 0.50)
 
                     // ── micro sparks: short-lived arcs at random edge spots ──
                     // time is sliced into slots; each slot rolls a few spark
@@ -2187,11 +2200,11 @@ Item {
                     // pre-arm full rate for a spark igniting in the slot just
                     // ahead, so its onset is never caught late from a watch frame
                     for (var la4 = 0; la4 < 2; la4++)
-                        if (hash(Math.floor((now + root.paceLead) / 300) * 77.7 + g * 13.3 + la4 * 311.1) <= 0.32)
+                        if (hash(Math.floor((now + root.paceLead) / 300) * 77.7 + g * 13.3 + la4 * 311.1) <= sparkProb)
                             paceBusy = true
                     for (var sk = 0; sk < 2; sk++) {
                         var sps = slot * 77.7 + g * 13.3 + sk * 311.1
-                        if (hash(sps) > 0.32) continue        // most slots stay quiet
+                        if (hash(sps) > sparkProb) continue   // most slots stay quiet
                         var life = 1 - sIn                    // quick fade within the slot
                         if (life <= 0) continue
                         paceBusy = true   // a live spark flickers fast this frame
@@ -2199,14 +2212,14 @@ Item {
                         var ex0  = left ? x1 : x2
                         var dir  = left ? 1 : -1
                         var ey0  = cy + (hash(sps + 2) - 0.5) * height * 0.45
-                        var sln  = 4 + hash(sps + 3) * 6      // 4..10 px reach
+                        var sln  = 4 + hash(sps + 3) * (6 + aud * 10)
                         ctx.lineJoin = "round"
                         ctx.beginPath(); ctx.moveTo(ex0, ey0)
                         for (var sj = 1; sj <= 3; sj++) {
                             ctx.lineTo(ex0 + dir * sln * (sj / 3),
-                                       ey0 + (hash(sps + 4 + sj) - 0.5) * 4)
+                                       ey0 + (hash(sps + 4 + sj) - 0.5) * (4 + aud * 4))
                         }
-                        var fl4 = 0.6 + 0.4 * Math.sin(now / 23 + sps)
+                        var fl4 = (0.6 + 0.4 * Math.sin(now / 23 + sps)) * (0.65 + aud * 0.55)
                         ctx.globalAlpha = 0.30 * life * fl4; ctx.strokeStyle = seal;      ctx.lineWidth = 1.6; ctx.stroke()
                         ctx.globalAlpha = 0.75 * life * fl4; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 0.7; ctx.stroke()
                         // tiny hot point on the electrode

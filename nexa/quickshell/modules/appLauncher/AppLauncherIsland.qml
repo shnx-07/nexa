@@ -47,6 +47,21 @@ Item {
     // PUBLIC ACTIVATION & FOCUS
     // ============================================================
 
+    function focusSearch() {
+        searchInput.forceActiveFocus()
+    }
+
+    Timer {
+        id: focusRetryTimer
+        interval: 60
+        repeat: false
+        onTriggered: {
+            if (root.visible && !searchInput.activeFocus) {
+                searchInput.forceActiveFocus()
+            }
+        }
+    }
+
     function activate() {
         selectedCategoryId = "all"
         selectedCategoryName = "All"
@@ -61,9 +76,8 @@ Item {
             "list"
         ])
 
-        Qt.callLater(function() {
-            searchInput.forceActiveFocus()
-        })
+        Qt.callLater(focusSearch)
+        focusRetryTimer.restart()
     }
 
     onVisibleChanged: {
@@ -345,6 +359,7 @@ Item {
                     TextInput {
                         id: searchInput
                         anchors.fill: parent
+                        focus: true
                         verticalAlignment: Text.AlignVCenter
                         color: NexaUI.NexaColors.text
                         selectionColor: NexaUI.NexaColors.primary

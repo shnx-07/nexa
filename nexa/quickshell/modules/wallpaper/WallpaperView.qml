@@ -36,11 +36,34 @@ PanelWindow {
     property int currentIndex: 0
     property string currentWallpaperPath: ""
     property string currentLockWallpaperPath: ""
-    property string viewMode: "carousel" // "carousel" | "grid"
+    property string viewMode: "carousel" // "carousel" | "ryoku" | "grid"
     property string searchQuery: ""
     property int hueFilter: -1
     property string sortMode: "Newest"
     property string currentFolder: ""
+    property bool userSelectedFolder: false
+    property string themeMode: "dark"
+    property string themeStyle: "wallpaperFull"
+
+    function syncFolderToCurrentWallpaper() {
+        if (root.userSelectedFolder || !root.currentWallpaperPath) return false;
+        const inSlideshow = root.currentWallpaperPath === root.slideshowFolder || root.currentWallpaperPath.startsWith(root.slideshowFolder + "/");
+        const targetFolder = inSlideshow ? root.slideshowFolder : "";
+        if (root.currentFolder !== targetFolder) {
+            root.currentFolder = targetFolder;
+            return true;
+        }
+        return false;
+    }
+
+    function setThemeMode(mode) {
+        const next = String(mode).toLowerCase() === "light" ? "light" : "dark";
+        const styleToUse = root.themeStyle === "wallpaperAccents" ? "wallpaperAccents" : "wallpaperFull";
+        if (root.themeMode === next && (root.themeStyle === "wallpaperFull" || root.themeStyle === "wallpaperAccents")) return;
+        root.themeMode = next;
+        root.themeStyle = styleToUse;
+        Quickshell.execDetached([nexad, "theme", "apply-style", styleToUse, next]);
+    }
 
     // Slideshow state
     property bool slideshowEnabled: false
@@ -55,11 +78,20 @@ PanelWindow {
         root.visible = false;
     }
 
-    function toggleViewMode() {
-        root.viewMode = root.viewMode === "carousel" ? "grid" : "carousel";
-        if (root.viewMode === "carousel") {
+    function setViewMode(mode) {
+        if (mode !== "carousel" && mode !== "ryoku" && mode !== "grid") return;
+        root.viewMode = mode;
+        viewStateFile.setText(JSON.stringify({ viewMode: mode }, null, 2));
+        if (root.viewMode !== "grid") {
             carouselList.forceActiveFocus();
         }
+    }
+
+    function toggleViewMode() {
+        const order = ["carousel", "ryoku", "grid"];
+        const idx = order.indexOf(root.viewMode);
+        const next = order[(idx + 1) % order.length];
+        root.setViewMode(next);
     }
 
     Shortcut {
@@ -93,14 +125,14 @@ PanelWindow {
     Shortcut {
         sequence: "Left"
         context: Qt.ApplicationShortcut
-        enabled: root.visible && root.viewMode === "carousel" && !searchInput.activeFocus
+        enabled: root.visible && root.viewMode !== "grid" && !searchInput.activeFocus
         onActivated: root.stepIndex(-1)
     }
 
     Shortcut {
         sequence: "Right"
         context: Qt.ApplicationShortcut
-        enabled: root.visible && root.viewMode === "carousel" && !searchInput.activeFocus
+        enabled: root.visible && root.viewMode !== "grid" && !searchInput.activeFocus
         onActivated: root.stepIndex(1)
     }
 
@@ -135,12 +167,17 @@ PanelWindow {
         card_width: 400, card_height: 420, selected_width: 600, selected_height: 450,
         side_width: 200, item_spacing: 10, skew_factor: -0.35, media_center_offset: 0.32
     })
-    readonly property real selectedWidth: layoutMetrics.selected_width || 600
-    readonly property real selectedHeight: layoutMetrics.selected_height || 450
-    readonly property real sideWidth: layoutMetrics.side_width || 200
-    readonly property real cardHeight: layoutMetrics.card_height || 420
-    readonly property real itemSpacing: layoutMetrics.item_spacing || 10
-    readonly property real skewFactor: layoutMetrics.skew_factor || -0.35
+    property var ryokuMetrics: ({
+        card_width: 220, card_height: 390, selected_width: 900, selected_height: 390,
+        side_width: 220, item_spacing: 14, skew_factor: -0.305, media_center_offset: 0.32
+    })
+    readonly property var activeMetrics: root.viewMode === "ryoku" ? root.ryokuMetrics : root.layoutMetrics
+    readonly property real selectedWidth: activeMetrics.selected_width || 600
+    readonly property real selectedHeight: activeMetrics.selected_height || 450
+    readonly property real sideWidth: activeMetrics.side_width || 200
+    readonly property real cardHeight: activeMetrics.card_height || 420
+    readonly property real itemSpacing: activeMetrics.item_spacing || 10
+    readonly property real skewFactor: activeMetrics.skew_factor || -0.35
 
     Process {
         id: layoutProcess
@@ -152,6 +189,7 @@ PanelWindow {
                 try {
                     const parsed = JSON.parse(this.text.trim());
                     if (parsed.carousel) root.layoutMetrics = parsed.carousel;
+                    if (parsed.ryoku) root.ryokuMetrics = parsed.ryoku;
                 } catch (e) {}
             }
         }
@@ -184,7 +222,12 @@ PanelWindow {
         onFileChanged: wallpaperConfView.reload()
         onLoaded: {
             const m = text().match(/WALLPAPER=(.+)/);
-            if (m && m[1]) root.currentWallpaperPath = m[1].replace(/^["']|["']$/g, "").trim();
+            if (m && m[1]) {
+                root.currentWallpaperPath = m[1].replace(/^["']|["']$/g, "").trim();
+                if (root.syncFolderToCurrentWallpaper()) {
+                    root.reload();
+                }
+            }
         }
     }
 
@@ -196,6 +239,39 @@ PanelWindow {
         onLoaded: {
             const m = text().match(/WALLPAPER=(.+)/);
             if (m && m[1]) root.currentLockWallpaperPath = m[1].replace(/^["']|["']$/g, "").trim();
+        }
+    }
+
+    FileView {
+        id: themeConfView
+        path: homeDir + "/.config/nexa/config/theme.conf"
+        watchChanges: true
+        onFileChanged: themeConfView.reload()
+        onLoaded: {
+            const m = text().match(/MODE=(.+)/);
+            if (m && m[1]) {
+                const parsed = m[1].replace(/^["']|["']$/g, "").trim().toLowerCase();
+                if (parsed === "light" || parsed === "dark") root.themeMode = parsed;
+            }
+            const s = text().match(/STYLE=(.+)/);
+            if (s && s[1]) {
+                root.themeStyle = s[1].replace(/^["']|["']$/g, "").trim();
+            }
+        }
+    }
+
+    FileView {
+        id: viewStateFile
+        path: homeDir + "/.config/nexa/config/wallpaper_view.json"
+        watchChanges: true
+        onFileChanged: viewStateFile.reload()
+        onLoaded: {
+            try {
+                const st = JSON.parse(text());
+                if (st && (st.viewMode === "carousel" || st.viewMode === "ryoku" || st.viewMode === "grid")) {
+                    root.viewMode = st.viewMode;
+                }
+            } catch (e) {}
         }
     }
 
@@ -214,6 +290,10 @@ PanelWindow {
                     const data = JSON.parse(this.text.trim());
                     if (data.current_desktop) root.currentWallpaperPath = data.current_desktop;
                     if (data.current_lock) root.currentLockWallpaperPath = data.current_lock;
+                    if (root.syncFolderToCurrentWallpaper()) {
+                        Qt.callLater(root.reload);
+                        return;
+                    }
                     root.rawWallpapers = data.wallpapers || [];
                     root.populateModel();
                     root.loaded = true;
@@ -280,7 +360,7 @@ PanelWindow {
         const nextState = !root.slideshowEnabled;
         root.slideshowEnabled = nextState;
         dispatchSlideshowCmd(["set", "--enabled", nextState ? "true" : "false"]);
-        if (!nextState && root.viewMode === "carousel") {
+        if (!nextState && root.viewMode !== "grid") {
             carouselList.forceActiveFocus();
         }
     }
@@ -492,8 +572,10 @@ PanelWindow {
 
     Component.onCompleted: reload()
     onVisibleChanged: if (visible) {
+        root.userSelectedFolder = false;
+        root.syncFolderToCurrentWallpaper();
         reload();
-        if (root.viewMode === "carousel") {
+        if (root.viewMode !== "grid") {
             carouselList.forceActiveFocus();
         }
     }
@@ -525,10 +607,10 @@ PanelWindow {
             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
 
             background: Rectangle {
-                radius: NexaUI.NexaTokens.radiusSm
+                radius: 8
                 color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
+                border.width: 1
+                border.color: NexaUI.NexaColors.borderSubtle
             }
 
             contentItem: Column {
@@ -537,8 +619,8 @@ PanelWindow {
                     model: selector.options
                     delegate: Rectangle {
                         readonly property bool active: selector.currentValue === modelData
-                        width: parent.width; height: 32; radius: NexaUI.NexaTokens.radiusSm
-                        color: active ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.18) : (itemM.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : "transparent")
+                        width: parent.width; height: 32; radius: 6
+                        color: active ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16) : (itemM.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : "transparent")
                         border.width: active ? 1 : 0
                         border.color: NexaUI.NexaColors.primary
 
@@ -567,8 +649,10 @@ PanelWindow {
 
         // Trigger Button
         Rectangle {
-            anchors.fill: parent; radius: NexaUI.NexaTokens.radiusPill
-            color: dropPopup.visible ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.18) : (btnM.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : "transparent")
+            anchors.fill: parent; radius: 6
+            color: dropPopup.visible ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16) : (btnM.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : "transparent")
+            border.width: dropPopup.visible ? 1 : 0
+            border.color: NexaUI.NexaColors.primary
             Row {
                 id: selRow; anchors.centerIn: parent; spacing: 6
                 Text { text: selector.label; color: NexaUI.NexaColors.mutedText; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: NexaUI.NexaTypography.sizeSm }
@@ -604,7 +688,7 @@ PanelWindow {
         Item {
             id: ambientBgContainer
             anchors.fill: parent
-            visible: root.viewMode === "carousel" && root.visible
+            visible: root.viewMode !== "grid" && root.visible
 
             property string activeThumb: {
                 if (filteredModel.count <= 0) return "";
@@ -698,30 +782,30 @@ PanelWindow {
         Item {
             id: mastheadArea
             anchors { top: parent.top; left: parent.left; right: parent.right; topMargin: 16; leftMargin: 24; rightMargin: 24 }
-            height: 88
+            height: 86
             z: 600
 
-            // ROW 1: BRAND, INSPECTOR CAPSULE, SEARCH, WALL COUNT, VIEW TOGGLE, CLOSE
+            // ROW 1: BRAND + THEME MODE TOGGLE + SEARCH + UNIFIED ACTION DOCK
             RowLayout {
                 id: mastheadRow
                 anchors { top: parent.top; left: parent.left; right: parent.right }
                 height: 40
-                spacing: 12
+                spacing: 10
 
                 // Left Capsule: Brand & Theme Settings Bridge
                 Rectangle {
                     height: 40
-                    radius: NexaUI.NexaTokens.radiusPill
+                    radius: 8
                     color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
-                    border.width: NexaUI.NexaTokens.borderThin
-                    border.color: NexaUI.NexaColors.outlineVariant
-                    implicitWidth: brandRow.implicitWidth + 24
+                    border.width: 1
+                    border.color: NexaUI.NexaColors.borderSubtle
+                    implicitWidth: brandRow.implicitWidth + 20
 
                     // Specular Highlight
                     Rectangle {
-                        anchors { top: parent.top; left: parent.left; right: parent.right }
-                        height: 1; radius: parent.radius
-                        color: Qt.rgba(1, 1, 1, 0.12 * NexaUI.NexaOptics.specularIntensity)
+                        anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 8; rightMargin: 8 }
+                        height: 1
+                        color: Qt.rgba(1, 1, 1, 0.10 * NexaUI.NexaOptics.specularIntensity)
                         visible: NexaUI.NexaOptics.specularHighlight
                     }
 
@@ -732,7 +816,7 @@ PanelWindow {
 
                         // Brand Emblem (力)
                         Rectangle {
-                            width: 24; height: 24; radius: NexaUI.NexaTokens.radiusPill
+                            width: 24; height: 24; radius: 6
                             color: NexaUI.NexaColors.primary
                             anchors.verticalCenter: parent.verticalCenter
                             Text {
@@ -766,22 +850,22 @@ PanelWindow {
                             }
                         }
 
-                        Rectangle { width: 1; height: 16; color: NexaUI.NexaColors.outlineVariant; anchors.verticalCenter: parent.verticalCenter }
+                        Rectangle { width: 1; height: 16; color: NexaUI.NexaColors.borderSubtle; anchors.verticalCenter: parent.verticalCenter }
 
                         // Theme Settings Bridge Button
                         Rectangle {
                             height: 28
-                            radius: NexaUI.NexaTokens.radiusPill
+                            radius: 6
                             color: themeBtnMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent"
                             border.width: themeBtnMouse.containsMouse ? 1 : 0
                             border.color: NexaUI.NexaColors.primary
-                            implicitWidth: themeBtnRow.implicitWidth + 14
+                            implicitWidth: themeBtnRow.implicitWidth + 12
                             anchors.verticalCenter: parent.verticalCenter
 
                             Row {
                                 id: themeBtnRow
                                 anchors.centerIn: parent
-                                spacing: 6
+                                spacing: 5
                                 Text {
                                     text: "󰔎"
                                     color: NexaUI.NexaColors.primary
@@ -805,7 +889,74 @@ PanelWindow {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    Quickshell.execDetached([nexad, "qs", "settings", "toggleWindow"]);
+                                    root.closeWallpaper();
+                                    Quickshell.execDetached([nexad, "qs", "settings", "openTab", "system"]);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Direct Dark / Light Mode Segmented Switch
+                Rectangle {
+                    height: 40
+                    radius: 8
+                    color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
+                    border.width: 1
+                    border.color: NexaUI.NexaColors.borderSubtle
+                    implicitWidth: modeSwitchRow.implicitWidth + 10
+
+                    Row {
+                        id: modeSwitchRow
+                        anchors.centerIn: parent
+                        spacing: 4
+
+                        Repeater {
+                            model: [
+                                { id: "dark", label: "Dark", icon: "󰖔" },
+                                { id: "light", label: "Light", icon: "󰖨" }
+                            ]
+                            delegate: Rectangle {
+                                id: modePill
+                                required property var modelData
+                                readonly property bool active: root.themeMode === modelData.id
+                                height: 30
+                                radius: 6
+                                implicitWidth: modePillRow.implicitWidth + 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: active
+                                    ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16)
+                                    : (modePillMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent")
+                                border.width: active ? 1 : 0
+                                border.color: NexaUI.NexaColors.primary
+
+                                Row {
+                                    id: modePillRow
+                                    anchors.centerIn: parent
+                                    spacing: 5
+                                    Text {
+                                        text: modePill.modelData.icon
+                                        color: modePill.active ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                        font.family: NexaUI.NexaTypography.familyIcon
+                                        font.pixelSize: 13
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    Text {
+                                        text: modePill.modelData.label
+                                        color: modePill.active ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: NexaUI.NexaTypography.sizeXs
+                                        font.weight: modePill.active ? NexaUI.NexaTypography.weightSemiBold : NexaUI.NexaTypography.weightMedium
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: modePillMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.setThemeMode(modePill.modelData.id)
                                 }
                             }
                         }
@@ -814,7 +965,7 @@ PanelWindow {
 
                 Item { Layout.fillWidth: true }
 
-                // Right Capsule: Search Field, Counter, View Toggle, Close
+                // Right Section: Search Field + Unified Control Dock (Count | View | Close)
                 Row {
                     spacing: 8
                     Layout.alignment: Qt.AlignVCenter
@@ -823,11 +974,11 @@ PanelWindow {
                     Rectangle {
                         id: mastheadSearch
                         height: 40
-                        radius: NexaUI.NexaTokens.radiusPill
+                        radius: 8
                         color: searchInput.activeFocus ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
-                        border.width: searchInput.activeFocus ? NexaUI.NexaTokens.borderMedium : NexaUI.NexaTokens.borderThin
-                        border.color: searchInput.activeFocus ? NexaUI.NexaColors.primary : (root.searchQuery.length > 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.outlineVariant)
-                        implicitWidth: searchInput.activeFocus || root.searchQuery.length > 0 ? 260 : 190
+                        border.width: 1
+                        border.color: searchInput.activeFocus ? NexaUI.NexaColors.primary : (root.searchQuery.length > 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle)
+                        implicitWidth: searchInput.activeFocus || root.searchQuery.length > 0 ? 250 : 190
                         Behavior on implicitWidth { NumberAnimation { duration: NexaUI.NexaMotion.durationFast; easing.type: NexaUI.NexaMotion.decelerateEasing } }
 
                         RowLayout {
@@ -868,7 +1019,7 @@ PanelWindow {
                                             else root.closeWallpaper();
                                             event.accepted = true;
                                         } else if (event.key === Qt.Key_Down) {
-                                            if (root.viewMode === "carousel") carouselList.forceActiveFocus();
+                                            if (root.viewMode !== "grid") carouselList.forceActiveFocus();
                                             event.accepted = true;
                                         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                             root.applySelected();
@@ -889,232 +1040,315 @@ PanelWindow {
                         }
                     }
 
-                    // Wallpapers Count Badge
+                    // Unified Action Dock (Counter | View Mode | Close)
                     Rectangle {
                         height: 40
-                        radius: NexaUI.NexaTokens.radiusPill
+                        radius: 8
                         color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
-                        border.width: NexaUI.NexaTokens.borderThin
-                        border.color: NexaUI.NexaColors.outlineVariant
-                        implicitWidth: countText.implicitWidth + 20
-                        Text {
-                            id: countText
-                            anchors.centerIn: parent
-                            text: root.searchQuery.length > 0 ? (filteredModel.count + " Found") : (filteredModel.count + " Walls")
-                            color: root.searchQuery.length > 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                            font.family: NexaUI.NexaTypography.familyMono
-                            font.pixelSize: NexaUI.NexaTypography.sizeXs
-                            font.weight: NexaUI.NexaTypography.weightSemiBold
-                        }
-                    }
-
-                    // View Mode Switcher Button (Carousel ↔ Grid)
-                    Rectangle {
-                        height: 40
-                        radius: NexaUI.NexaTokens.radiusPill
-                        color: modeBtnMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
-                        border.width: NexaUI.NexaTokens.borderThin
-                        border.color: modeBtnMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.outlineVariant
-                        implicitWidth: modeRow.implicitWidth + 22
+                        border.width: 1
+                        border.color: NexaUI.NexaColors.borderSubtle
+                        implicitWidth: rightActionRow.implicitWidth + 12
 
                         Row {
-                            id: modeRow
+                            id: rightActionRow
                             anchors.centerIn: parent
                             spacing: 6
+
                             Text {
-                                text: root.viewMode === "carousel" ? "⛶" : "❖"
-                                color: NexaUI.NexaColors.primary
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 13
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            Text {
-                                text: root.viewMode === "carousel" ? "Grid" : "Carousel"
-                                color: NexaUI.NexaColors.text
-                                font.family: NexaUI.NexaTypography.familyBody
+                                id: countText
+                                text: root.searchQuery.length > 0 ? (filteredModel.count + " Found") : (filteredModel.count + " Walls")
+                                color: root.searchQuery.length > 0 ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                font.family: NexaUI.NexaTypography.familyMono
                                 font.pixelSize: NexaUI.NexaTypography.sizeXs
-                                font.weight: NexaUI.NexaTypography.weightMedium
+                                font.weight: NexaUI.NexaTypography.weightSemiBold
                                 anchors.verticalCenter: parent.verticalCenter
+                                leftPadding: 6
+                                rightPadding: 4
                             }
-                        }
 
-                        MouseArea {
-                            id: modeBtnMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.toggleViewMode()
-                        }
-                    }
+                            Rectangle { width: 1; height: 16; color: NexaUI.NexaColors.borderSubtle; anchors.verticalCenter: parent.verticalCenter }
 
-                    // Close Button
-                    Rectangle {
-                        width: 40; height: 40
-                        radius: NexaUI.NexaTokens.radiusPill
-                        color: closeMouse.containsMouse ? NexaUI.NexaColors.errorContainer : NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
-                        border.width: NexaUI.NexaTokens.borderThin
-                        border.color: closeMouse.containsMouse ? NexaUI.NexaColors.error : NexaUI.NexaColors.outlineVariant
+                            // 3-Way View Mode Switcher (Carousel | Ryoku | Grid)
+                            Row {
+                                spacing: 3
+                                anchors.verticalCenter: parent.verticalCenter
 
-                        Text {
-                            anchors.centerIn: parent
-                            text: "✕"
-                            color: closeMouse.containsMouse ? NexaUI.NexaColors.onErrorContainer : NexaUI.NexaColors.mutedText
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: 12
-                            font.weight: NexaUI.NexaTypography.weightBold
-                        }
+                                Repeater {
+                                    model: [
+                                        { id: "carousel", label: "Carousel" },
+                                        { id: "ryoku",    label: "Ryoku" },
+                                        { id: "grid",     label: "Grid" }
+                                    ]
+                                    delegate: Rectangle {
+                                        id: vmPill
+                                        required property var modelData
+                                        readonly property bool active: root.viewMode === modelData.id
+                                        height: 30
+                                        radius: 6
+                                        implicitWidth: vmLabel.implicitWidth + 14
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: active
+                                            ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16)
+                                            : (vmMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent")
+                                        border.width: active ? 1 : 0
+                                        border.color: NexaUI.NexaColors.primary
 
-                        MouseArea {
-                            id: closeMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.closeWallpaper()
+                                        Text {
+                                            id: vmLabel
+                                            anchors.centerIn: parent
+                                            text: vmPill.modelData.label
+                                            color: vmPill.active ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: NexaUI.NexaTypography.sizeXs
+                                            font.weight: vmPill.active ? NexaUI.NexaTypography.weightSemiBold : NexaUI.NexaTypography.weightMedium
+                                        }
+
+                                        MouseArea {
+                                            id: vmMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.setViewMode(vmPill.modelData.id)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { width: 1; height: 16; color: NexaUI.NexaColors.borderSubtle; anchors.verticalCenter: parent.verticalCenter }
+
+                            // Close Button
+                            Rectangle {
+                                width: 30; height: 30
+                                radius: 6
+                                color: closeMouse.containsMouse ? NexaUI.NexaColors.errorContainer : "transparent"
+                                border.width: closeMouse.containsMouse ? 1 : 0
+                                border.color: NexaUI.NexaColors.error
+                                anchors.verticalCenter: parent.verticalCenter
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "✕"
+                                    color: closeMouse.containsMouse ? NexaUI.NexaColors.onErrorContainer : NexaUI.NexaColors.mutedText
+                                    font.family: NexaUI.NexaTypography.familyBody
+                                    font.pixelSize: 12
+                                    font.weight: NexaUI.NexaTypography.weightBold
+                                }
+
+                                MouseArea {
+                                    id: closeMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.closeWallpaper()
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // ROW 2: SUB-HEADER FILTER STRIP & 13-POINT RAINBOW HUE SWATCHES
+            // ROW 2: UNIFIED FILTER DOCK & RIGHT-ALIGNED INSPECTOR CAPSULE
             RowLayout {
                 anchors { top: mastheadRow.bottom; topMargin: 8; left: parent.left; right: parent.right }
-                height: 36
-                spacing: 12
+                height: 38
+                spacing: 10
 
-                // Left: Type Segment (All, Stills, GIF, Video)
+                // Unified Filter Dock
                 Rectangle {
-                    height: 36
-                    radius: NexaUI.NexaTokens.radiusPill
-                    color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.90)
-                    border.width: NexaUI.NexaTokens.borderThin
-                    border.color: NexaUI.NexaColors.outlineVariant
-                    implicitWidth: typeRow.implicitWidth + 12
+                    height: 38
+                    radius: 8
+                    color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
+                    border.width: 1
+                    border.color: NexaUI.NexaColors.borderSubtle
+                    implicitWidth: filterDockRow.implicitWidth + 14
 
                     Row {
-                        id: typeRow
+                        id: filterDockRow
                         anchors.centerIn: parent
-                        spacing: 4
+                        spacing: 6
 
-                        Repeater {
-                            model: ["All", "Image", "GIF", "Video"]
-                            delegate: Rectangle {
-                                required property string modelData
-                                readonly property bool active: root.currentFilter.toLowerCase() === modelData.toLowerCase()
-                                height: 28; radius: NexaUI.NexaTokens.radiusPill
-                                implicitWidth: segText.implicitWidth + 16
-                                color: active ? NexaUI.NexaColors.primary : (segMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent")
-                                anchors.verticalCenter: parent.verticalCenter
+                        // Type Segment (All, Stills, GIF, Video)
+                        Row {
+                            id: typeRow
+                            spacing: 3
+                            anchors.verticalCenter: parent.verticalCenter
 
-                                Text {
-                                    id: segText
-                                    anchors.centerIn: parent
-                                    text: modelData === "Image" ? "Stills" : modelData
-                                    color: active ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.mutedText
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: NexaUI.NexaTypography.sizeXs
-                                    font.weight: active ? NexaUI.NexaTypography.weightSemiBold : NexaUI.NexaTypography.weightNormal
-                                }
+                            Repeater {
+                                model: ["All", "Image", "GIF", "Video"]
+                                delegate: Rectangle {
+                                    required property string modelData
+                                    readonly property bool active: root.currentFilter.toLowerCase() === modelData.toLowerCase()
+                                    height: 28; radius: 6
+                                    implicitWidth: segText.implicitWidth + 16
+                                    color: active ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16) : (segMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent")
+                                    border.width: active ? 1 : 0
+                                    border.color: NexaUI.NexaColors.primary
+                                    anchors.verticalCenter: parent.verticalCenter
 
-                                MouseArea {
-                                    id: segMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        root.currentFilter = modelData;
-                                        root.populateModel();
+                                    Text {
+                                        id: segText
+                                        anchors.centerIn: parent
+                                        text: modelData === "Image" ? "Stills" : modelData
+                                        color: active ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                        font.family: NexaUI.NexaTypography.familyBody
+                                        font.pixelSize: NexaUI.NexaTypography.sizeXs
+                                        font.weight: active ? NexaUI.NexaTypography.weightSemiBold : NexaUI.NexaTypography.weightNormal
+                                    }
+
+                                    MouseArea {
+                                        id: segMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.currentFilter = modelData;
+                                            root.populateModel();
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                }
 
-                // Folder Selector Dropdown
-                DropUpSelector {
-                    direction: "down"
-                    label: "📁"
-                    currentValue: root.currentFolder.length > 0 ? "Slideshow" : "Wallpapers"
-                    options: ["Wallpapers", "Slideshow"]
-                    customHeight: 36
-                    menuWidth: 140
-                    onSelected: v => {
-                        if (v === "Slideshow") {
-                            root.currentFolder = root.slideshowFolder;
-                        } else {
-                            root.currentFolder = "";
-                        }
-                        root.reload();
-                    }
-                }
+                        Rectangle { width: 1; height: 16; color: NexaUI.NexaColors.borderSubtle; anchors.verticalCenter: parent.verticalCenter }
 
-                // Sort Selector Dropdown
-                DropUpSelector {
-                    direction: "down"
-                    label: "Sort:"
-                    currentValue: root.sortMode
-                    options: ["Newest", "Name", "Size"]
-                    customHeight: 36
-                    menuWidth: 120
-                    onSelected: v => {
-                        root.sortMode = v;
-                        root.populateModel();
-                    }
-                }
-
-                Rectangle { width: 1; height: 18; color: NexaUI.NexaColors.outlineVariant; anchors.verticalCenter: parent.verticalCenter }
-
-                // 13-POINT RAINBOW HUE SWATCHES (Authentic Ryoku Palette Formula)
-                Row {
-                    id: hueRow
-                    spacing: 5
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Repeater {
-                        model: 13
-                        delegate: Item {
-                            id: swatchCell
-                            required property int index
-                            readonly property int filterVal: index < 12 ? index : 99
-                            readonly property bool isSelected: root.hueFilter === filterVal
-                            readonly property bool isHovered: swatchCellMouse.containsMouse
-                            width: 18; height: 26
-
-                            // Outer Bone Ring on selection
-                            Rectangle {
-                                anchors.centerIn: swatchDot
-                                width: swatchDot.width + 6
-                                height: width
-                                radius: 4
-                                color: "transparent"
-                                border.width: 1.5
-                                border.color: NexaUI.NexaColors.primary
-                                opacity: swatchCell.isSelected ? 1.0 : 0.0
-                                scale: swatchCell.isSelected ? 1.0 : 0.6
-                                Behavior on opacity { NumberAnimation { duration: NexaUI.NexaMotion.durationInstant } }
-                                Behavior on scale { NumberAnimation { duration: NexaUI.NexaMotion.durationFast; easing.type: Easing.OutBack } }
+                        // Folder Selector Dropdown
+                        DropUpSelector {
+                            direction: "down"
+                            label: "📁"
+                            currentValue: root.currentFolder.length > 0 ? "Slideshow" : "Wallpapers"
+                            options: ["Wallpapers", "Slideshow"]
+                            customHeight: 28
+                            menuWidth: 140
+                            anchors.verticalCenter: parent.verticalCenter
+                            onSelected: v => {
+                                root.userSelectedFolder = true;
+                                if (v === "Slideshow") {
+                                    root.currentFolder = root.slideshowFolder;
+                                } else {
+                                    root.currentFolder = "";
+                                }
+                                root.reload();
                             }
+                        }
 
-                            // The Color Dot
-                            Rectangle {
-                                id: swatchDot
+                        Rectangle { width: 1; height: 16; color: NexaUI.NexaColors.borderSubtle; anchors.verticalCenter: parent.verticalCenter }
+
+                        // Sort Selector Dropdown
+                        DropUpSelector {
+                            direction: "down"
+                            label: "Sort:"
+                            currentValue: root.sortMode
+                            options: ["Newest", "Name", "Size"]
+                            customHeight: 28
+                            menuWidth: 120
+                            anchors.verticalCenter: parent.verticalCenter
+                            onSelected: v => {
+                                root.sortMode = v;
+                                root.populateModel();
+                            }
+                        }
+
+                        Rectangle { width: 1; height: 16; color: NexaUI.NexaColors.borderSubtle; anchors.verticalCenter: parent.verticalCenter }
+
+                        // 13-POINT RAINBOW HUE SWATCHES (Authentic Ryoku Palette Formula)
+                        Row {
+                            id: hueRow
+                            spacing: 4
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            Repeater {
+                                model: 13
+                                delegate: Item {
+                                    id: swatchCell
+                                    required property int index
+                                    readonly property int filterVal: index < 12 ? index : 99
+                                    readonly property bool isSelected: root.hueFilter === filterVal
+                                    readonly property bool isHovered: swatchCellMouse.containsMouse
+                                    width: 17; height: 26
+
+                                    // Outer Bone Ring on selection
+                                    Rectangle {
+                                        anchors.centerIn: swatchDot
+                                        width: swatchDot.width + 6
+                                        height: width
+                                        radius: 4
+                                        color: "transparent"
+                                        border.width: 1.5
+                                        border.color: NexaUI.NexaColors.primary
+                                        opacity: swatchCell.isSelected ? 1.0 : 0.0
+                                        scale: swatchCell.isSelected ? 1.0 : 0.6
+                                        Behavior on opacity { NumberAnimation { duration: NexaUI.NexaMotion.durationInstant } }
+                                        Behavior on scale { NumberAnimation { duration: NexaUI.NexaMotion.durationFast; easing.type: Easing.OutBack } }
+                                    }
+
+                                    // The Color Dot
+                                    Rectangle {
+                                        id: swatchDot
+                                        anchors.centerIn: parent
+                                        y: (parent.height - height) * 0.5 - (swatchCell.isHovered ? 2 : 0)
+                                        width: 11; height: 11; radius: 3
+                                        color: swatchCell.index === 12 ? Qt.hsla(0, 0, 0.55, 1.0) : Qt.hsla(swatchCell.index / 12.0, 0.58, 0.52, 1.0)
+                                        opacity: (swatchCell.isSelected || swatchCell.isHovered || root.hueFilter === -1) ? 1.0 : 0.32
+                                        scale: swatchCell.isHovered ? 1.25 : 1.0
+                                        Behavior on scale { NumberAnimation { duration: NexaUI.NexaMotion.durationInstant; easing.type: Easing.OutBack } }
+                                        Behavior on opacity { NumberAnimation { duration: NexaUI.NexaMotion.durationFast } }
+                                    }
+
+                                    MouseArea {
+                                        id: swatchCellMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.hueFilter = swatchCell.isSelected ? -1 : swatchCell.filterVal;
+                                            root.populateModel();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Dedicated Reset Color Filter Button (Visible when hueFilter is active)
+                        Rectangle {
+                            id: resetColorBtn
+                            visible: root.hueFilter !== -1
+                            height: 26
+                            radius: 6
+                            color: resetColorMouse.containsMouse ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16) : NexaUI.NexaColors.surfaceContainerHigh
+                            border.width: 1
+                            border.color: resetColorMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+                            implicitWidth: resetColorRow.implicitWidth + 12
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            Row {
+                                id: resetColorRow
                                 anchors.centerIn: parent
-                                y: (parent.height - height) * 0.5 - (swatchCell.isHovered ? 2 : 0)
-                                width: 11; height: 11; radius: 3
-                                color: swatchCell.index === 12 ? Qt.hsla(0, 0, 0.55, 1.0) : Qt.hsla(swatchCell.index / 12.0, 0.58, 0.52, 1.0)
-                                opacity: (swatchCell.isSelected || swatchCell.isHovered || root.hueFilter === -1) ? 1.0 : 0.32
-                                scale: swatchCell.isHovered ? 1.25 : 1.0
-                                Behavior on scale { NumberAnimation { duration: NexaUI.NexaMotion.durationInstant; easing.type: Easing.OutBack } }
-                                Behavior on opacity { NumberAnimation { duration: NexaUI.NexaMotion.durationFast } }
+                                spacing: 4
+                                Text {
+                                    text: "✕"
+                                    color: NexaUI.NexaColors.primary
+                                    font.family: NexaUI.NexaTypography.familyBody
+                                    font.pixelSize: 10
+                                    font.weight: NexaUI.NexaTypography.weightBold
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    text: "Reset"
+                                    color: resetColorMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
+                                    font.family: NexaUI.NexaTypography.familyBody
+                                    font.pixelSize: NexaUI.NexaTypography.sizeXs
+                                    font.weight: NexaUI.NexaTypography.weightMedium
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
                             }
 
                             MouseArea {
-                                id: swatchCellMouse
+                                id: resetColorMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    root.hueFilter = swatchCell.isSelected ? -1 : swatchCell.filterVal;
+                                    root.hueFilter = -1;
                                     root.populateModel();
                                 }
                             }
@@ -1122,93 +1356,44 @@ PanelWindow {
                     }
                 }
 
-                // Dedicated Reset Color Filter Button (Visible when hueFilter is active)
-                Rectangle {
-                    id: resetColorBtn
-                    visible: root.hueFilter !== -1
-                    height: 28
-                    radius: NexaUI.NexaTokens.radiusPill
-                    color: resetColorMouse.containsMouse ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.22) : NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainerHighest, 0.90)
-                    border.width: 1
-                    border.color: resetColorMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.outlineVariant
-                    implicitWidth: resetColorRow.implicitWidth + 14
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Row {
-                        id: resetColorRow
-                        anchors.centerIn: parent
-                        spacing: 5
-                        Text {
-                            text: "✕"
-                            color: NexaUI.NexaColors.primary
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: 10
-                            font.weight: NexaUI.NexaTypography.weightBold
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        Text {
-                            text: "Reset Color"
-                            color: resetColorMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: NexaUI.NexaTypography.sizeXs
-                            font.weight: NexaUI.NexaTypography.weightMedium
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-
-                    MouseArea {
-                        id: resetColorMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            root.hueFilter = -1;
-                            root.populateModel();
-                        }
-                    }
-                }
-
                 Item { Layout.fillWidth: true }
-            }
-        }
 
-        // ============================================================
-        // TOP CENTER FLOATING INSPECTOR CAPSULE (5-Color Matugen Palette)
-        // ============================================================
-        WallpaperInspectorCapsule {
-            id: inspectorCapsule
-            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 16 }
-            height: 40
-            z: 650
-            visible: filteredModel.count > 0 && parent.width >= 1200
-            wallpaperPath: {
-                if (root.viewMode === "carousel") {
-                    if (filteredModel.count > 0 && carouselList.currentIndex >= 0 && carouselList.currentIndex < filteredModel.count) {
-                        const cur = filteredModel.get(carouselList.currentIndex);
-                        return cur && cur.wallPath ? String(cur.wallPath) : "";
+                // Right-Aligned Inspector Capsule (5-Color Matugen Palette)
+                WallpaperInspectorCapsule {
+                    id: inspectorCapsule
+                    Layout.alignment: Qt.AlignVCenter
+                    height: 38
+                    visible: filteredModel.count > 0 && root.width >= 1360
+                    wallpaperPath: {
+                        if (root.viewMode !== "grid") {
+                            if (filteredModel.count > 0 && carouselList.currentIndex >= 0 && carouselList.currentIndex < filteredModel.count) {
+                                const cur = filteredModel.get(carouselList.currentIndex);
+                                return cur && cur.wallPath ? String(cur.wallPath) : "";
+                            }
+                        } else {
+                            if (slideshowLoader.item && slideshowLoader.item.selectedWallpaperPath) {
+                                return slideshowLoader.item.selectedWallpaperPath;
+                            }
+                        }
+                        return root.currentWallpaperPath || "";
                     }
-                } else {
-                    if (slideshowLoader.item && slideshowLoader.item.selectedWallpaperPath) {
-                        return slideshowLoader.item.selectedWallpaperPath;
+                    wallpaperTitle: {
+                        if (root.viewMode !== "grid") {
+                            if (filteredModel.count > 0 && carouselList.currentIndex >= 0 && carouselList.currentIndex < filteredModel.count) {
+                                const cur = filteredModel.get(carouselList.currentIndex);
+                                if (!cur || !cur.wallName) return "";
+                                let s = String(cur.wallName);
+                                const dot = s.lastIndexOf(".");
+                                return (dot > 0 ? s.substring(0, dot) : s).replace(/[-_]/g, " ").trim();
+                            }
+                        } else {
+                            if (slideshowLoader.item && slideshowLoader.item.selectedWallpaperTitle) {
+                                return slideshowLoader.item.selectedWallpaperTitle;
+                            }
+                        }
+                        return "";
                     }
                 }
-                return root.currentWallpaperPath || "";
-            }
-            wallpaperTitle: {
-                if (root.viewMode === "carousel") {
-                    if (filteredModel.count > 0 && carouselList.currentIndex >= 0 && carouselList.currentIndex < filteredModel.count) {
-                        const cur = filteredModel.get(carouselList.currentIndex);
-                        if (!cur || !cur.wallName) return "";
-                        let s = String(cur.wallName);
-                        const dot = s.lastIndexOf(".");
-                        return (dot > 0 ? s.substring(0, dot) : s).replace(/[-_]/g, " ").trim();
-                    }
-                } else {
-                    if (slideshowLoader.item && slideshowLoader.item.selectedWallpaperTitle) {
-                        return slideshowLoader.item.selectedWallpaperTitle;
-                    }
-                }
-                return "";
             }
         }
 
@@ -1241,7 +1426,7 @@ PanelWindow {
         ListView {
             id: carouselList
             anchors { fill: parent; topMargin: 112; bottomMargin: 82 }
-            visible: root.viewMode === "carousel"
+            visible: root.viewMode !== "grid"
             focus: true
             orientation: ListView.Horizontal
             spacing: 0
@@ -1366,10 +1551,10 @@ PanelWindow {
                         }
                     }
 
-                    // Rounded Smooth Parallelogram Card Frame (radius: 14)
+                    // Rounded Smooth Parallelogram Card Frame (radius: 18 in Ryoku, 14 in Carousel)
                     Rectangle {
                         anchors.fill: parent
-                        radius: 14
+                        radius: root.viewMode === "ryoku" ? 18 : 14
                         color: NexaUI.NexaColors.surfaceContainerLow
                         clip: true
                         border.width: cardRoot.selected ? 2 : 1
@@ -1567,87 +1752,102 @@ PanelWindow {
             }
         }
 
-        Row {
+        // UNIFIED FLOATING BOTTOM CONTROLS DOCK (WiFi Popup Aesthetic)
+        Rectangle {
             id: bottomControlsRow
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 20 }
-            spacing: 12
+            height: 46
+            radius: 10
+            color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
+            border.width: 1
+            border.color: NexaUI.NexaColors.borderSubtle
+            implicitWidth: unifiedBottomRow.implicitWidth + 16
             z: 500
 
-            // 1. LEFT CAPSULE: COVERFLOW APPLY TARGET (Desktop / Lock Screen / Both)
+            // Specular Highlight
             Rectangle {
-                height: 44
-                radius: NexaUI.NexaTokens.radiusPill
-                color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.outlineVariant
-                implicitWidth: applyTargetRow.implicitWidth + 24
-
-                Row {
-                    id: applyTargetRow
-                    anchors.centerIn: parent
-                    spacing: 8
-
-                    DropUpSelector {
-                        label: "Apply to:"
-                        currentValue: root.applyTarget
-                        options: ["Background", "Lock Screen", "Both"]
-                        menuWidth: 160
-                        alignLeft: true
-                        customHeight: 32
-                        anchors.verticalCenter: parent.verticalCenter
-                        onSelected: v => {
-                            root.applyTarget = v;
-                            root.slideshowTarget = v;
-                            root.dispatchSlideshowCmd(["set", "--target", v]);
-                        }
-                    }
-                }
+                anchors { top: parent.top; left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10 }
+                height: 1
+                color: Qt.rgba(1, 1, 1, 0.10 * NexaUI.NexaOptics.specularIntensity)
+                visible: NexaUI.NexaOptics.specularHighlight
             }
 
-            // 2. CENTER CAPSULE: NAVIGATION & ACTIONS
-            Rectangle {
-                height: 44
-                radius: NexaUI.NexaTokens.radiusPill
-                color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.outlineVariant
-                implicitWidth: navRow.implicitWidth + 20
+            Row {
+                id: unifiedBottomRow
+                anchors.centerIn: parent
+                spacing: 6
 
-                Row {
-                    id: navRow
-                    anchors.centerIn: parent
-                    spacing: 8
-
-                    // Prev Button
-                    NexaUI.NexaButton {
-                        variant: "ghost"
-                        customHeight: 32
-                        implicitWidth: 78
-                        icon: "◀"
-                        text: "Prev"
-                        anchors.verticalCenter: parent.verticalCenter
-                        onClicked: root.stepIndex(-1)
+                // 1. APPLY TARGET (Desktop / Lock Screen / Both)
+                DropUpSelector {
+                    label: "Apply to:"
+                    currentValue: root.applyTarget
+                    options: ["Background", "Lock Screen", "Both"]
+                    menuWidth: 160
+                    alignLeft: true
+                    customHeight: 34
+                    anchors.verticalCenter: parent.verticalCenter
+                    onSelected: v => {
+                        root.applyTarget = v;
+                        root.slideshowTarget = v;
+                        root.dispatchSlideshowCmd(["set", "--target", v]);
                     }
+                }
 
-                    // Apply Button
-                    NexaUI.NexaButton {
-                        variant: "filled"
-                        customHeight: 32
-                        implicitWidth: 96
-                        icon: "⏎"
-                        text: "Apply"
-                        anchors.verticalCenter: parent.verticalCenter
-                        onClicked: root.handleApplyRequest()
+                Rectangle { width: 1; height: 20; color: NexaUI.NexaColors.borderSubtle; anchors.verticalCenter: parent.verticalCenter }
+
+                // 2. NAVIGATION & PRIMARY APPLY CTA
+                // Prev Button
+                Rectangle {
+                    height: 34; radius: 6
+                    implicitWidth: prevBtnRow.implicitWidth + 18
+                    color: prevBtnMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent"
+                    border.width: prevBtnMouse.containsMouse ? 1 : 0
+                    border.color: NexaUI.NexaColors.borderSubtle
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Row {
+                        id: prevBtnRow
+                        anchors.centerIn: parent; spacing: 6
+                        Text { text: "◀"; color: NexaUI.NexaColors.mutedText; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: "Prev"; color: NexaUI.NexaColors.text; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: NexaUI.NexaTypography.sizeXs; font.weight: NexaUI.NexaTypography.weightMedium; anchors.verticalCenter: parent.verticalCenter }
                     }
+                    MouseArea { id: prevBtnMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.stepIndex(-1) }
+                }
 
-                    // Random Wallpaper Button
-                    NexaUI.NexaButton {
-                        variant: "ghost"
-                        customHeight: 32
-                        implicitWidth: 92
-                        icon: "🔀"
-                        text: "Random"
-                        anchors.verticalCenter: parent.verticalCenter
+                // Primary Apply CTA (Matches WiFi "Network settings" button)
+                Rectangle {
+                    height: 34; radius: 6
+                    implicitWidth: applyBtnRow.implicitWidth + 24
+                    color: applyBtnMouse.pressed ? Qt.darker(NexaUI.NexaColors.primary, 1.12) : (applyBtnMouse.containsMouse ? Qt.lighter(NexaUI.NexaColors.primary, 1.06) : NexaUI.NexaColors.primary)
+                    anchors.verticalCenter: parent.verticalCenter
+                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                    Row {
+                        id: applyBtnRow
+                        anchors.centerIn: parent; spacing: 6
+                        Text { text: "⏎"; color: NexaUI.NexaColors.onPrimary; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 12; font.weight: NexaUI.NexaTypography.weightBold; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: "Apply"; color: NexaUI.NexaColors.onPrimary; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: NexaUI.NexaTypography.sizeXs; font.weight: NexaUI.NexaTypography.weightBold; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                    MouseArea { id: applyBtnMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.handleApplyRequest() }
+                }
+
+                // Random Wallpaper Button
+                Rectangle {
+                    height: 34; radius: 6
+                    implicitWidth: rndBtnRow.implicitWidth + 18
+                    color: rndBtnMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent"
+                    border.width: rndBtnMouse.containsMouse ? 1 : 0
+                    border.color: NexaUI.NexaColors.borderSubtle
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Row {
+                        id: rndBtnRow
+                        anchors.centerIn: parent; spacing: 6
+                        Text { text: "󰒟"; color: NexaUI.NexaColors.primary; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 14; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: "Random"; color: NexaUI.NexaColors.text; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: NexaUI.NexaTypography.sizeXs; font.weight: NexaUI.NexaTypography.weightMedium; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                    MouseArea {
+                        id: rndBtnMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             if (filteredModel.count > 0) {
                                 const rnd = Math.floor(Math.random() * filteredModel.count);
@@ -1656,155 +1856,171 @@ PanelWindow {
                             }
                         }
                     }
+                }
 
-                    // Next Button
-                    NexaUI.NexaButton {
-                        variant: "ghost"
-                        customHeight: 32
-                        implicitWidth: 78
-                        text: "Next"
-                        icon: "▶"
-                        anchors.verticalCenter: parent.verticalCenter
-                        onClicked: root.stepIndex(1)
+                // Next Button
+                Rectangle {
+                    height: 34; radius: 6
+                    implicitWidth: nextBtnRow.implicitWidth + 18
+                    color: nextBtnMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent"
+                    border.width: nextBtnMouse.containsMouse ? 1 : 0
+                    border.color: NexaUI.NexaColors.borderSubtle
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Row {
+                        id: nextBtnRow
+                        anchors.centerIn: parent; spacing: 6
+                        Text { text: "Next"; color: NexaUI.NexaColors.text; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: NexaUI.NexaTypography.sizeXs; font.weight: NexaUI.NexaTypography.weightMedium; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: "▶"; color: NexaUI.NexaColors.mutedText; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                    MouseArea { id: nextBtnMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.stepIndex(1) }
+                }
+
+                Rectangle { width: 1; height: 20; color: NexaUI.NexaColors.borderSubtle; anchors.verticalCenter: parent.verticalCenter }
+
+                // 3. SLIDESHOW CONTROLS & STATUS
+                // When Slideshow is OFF
+                Rectangle {
+                    visible: !root.slideshowEnabled
+                    height: 34
+                    radius: 6
+                    implicitWidth: slideOffRow.implicitWidth + 18
+                    color: slideOffMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent"
+                    border.width: slideOffMouse.containsMouse ? 1 : 0
+                    border.color: NexaUI.NexaColors.borderSubtle
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Row {
+                        id: slideOffRow
+                        anchors.centerIn: parent
+                        spacing: 6
+
+                        Rectangle {
+                            width: 7; height: 7; radius: 4
+                            color: NexaUI.NexaColors.mutedText
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Text {
+                            text: "Slideshow: OFF"
+                            color: slideOffMouse.containsMouse ? NexaUI.NexaColors.text : NexaUI.NexaColors.mutedText
+                            font.family: NexaUI.NexaTypography.familyBody
+                            font.pixelSize: NexaUI.NexaTypography.sizeXs
+                            font.weight: NexaUI.NexaTypography.weightMedium
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
+                    MouseArea {
+                        id: slideOffMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.toggleSlideshow()
                     }
                 }
-            }
 
-            // 3. RIGHT CAPSULE: SLIDESHOW CONTROLS & STATUS
-            Rectangle {
-                id: slideshowBar
-                height: 44
-                radius: NexaUI.NexaTokens.radiusPill
-                color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.outlineVariant
-                implicitWidth: slideshowRow.implicitWidth + 20
-
-                Row {
-                    id: slideshowRow
-                    anchors.centerIn: parent
-                    spacing: 8
-
-                    // When Slideshow is OFF (Subtle status pill)
-                    Rectangle {
-                        visible: !root.slideshowEnabled
-                        height: 32
-                        radius: NexaUI.NexaTokens.radiusPill
-                        implicitWidth: slideOffRow.implicitWidth + 16
-                        color: slideOffMouse.containsMouse ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.onSurface, 0.08) : "transparent"
-
-                        Row {
-                            id: slideOffRow
-                            anchors.centerIn: parent
-                            spacing: 6
-
-                            Rectangle {
-                                width: 8; height: 8; radius: 4
-                                color: NexaUI.NexaColors.mutedText
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-
-                            Text {
-                                text: "Slideshow: OFF"
-                                color: NexaUI.NexaColors.mutedText
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.sizeSm
-                                font.weight: NexaUI.NexaTypography.weightNormal
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                        }
-
-                        MouseArea {
-                            id: slideOffMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.toggleSlideshow()
-                        }
+                // When Slideshow is ON: Timer, Pause/Resume, Next, Status Pill
+                DropUpSelector {
+                    visible: root.slideshowEnabled
+                    label: "Timer:"
+                    currentValue: root.slideshowInterval
+                    options: ["1m", "5m", "10m", "15m", "30m", "1h"]
+                    menuWidth: 100
+                    customHeight: 34
+                    anchors.verticalCenter: parent.verticalCenter
+                    onSelected: v => {
+                        root.slideshowInterval = v;
+                        root.dispatchSlideshowCmd(["set", "--interval", v]);
                     }
+                }
 
-                    // When Slideshow is ON: Timer, Pause/Resume, Next, Status Pill
-                    DropUpSelector {
-                        visible: root.slideshowEnabled
-                        label: "Timer:"
-                        currentValue: root.slideshowInterval
-                        options: ["1m", "5m", "10m", "15m", "30m", "1h"]
-                        menuWidth: 100
-                        customHeight: 32
-                        anchors.verticalCenter: parent.verticalCenter
-                        onSelected: v => {
-                            root.slideshowInterval = v;
-                            root.dispatchSlideshowCmd(["set", "--interval", v]);
-                        }
+                // Pause / Resume Button
+                Rectangle {
+                    visible: root.slideshowEnabled
+                    height: 34; radius: 6
+                    implicitWidth: pauseBtnRow.implicitWidth + 16
+                    color: root.slideshowPaused
+                        ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16)
+                        : (pauseBtnMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent")
+                    border.width: root.slideshowPaused || pauseBtnMouse.containsMouse ? 1 : 0
+                    border.color: root.slideshowPaused ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Row {
+                        id: pauseBtnRow
+                        anchors.centerIn: parent; spacing: 5
+                        Text { text: root.slideshowPaused ? "▶" : "⏸"; color: root.slideshowPaused ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: root.slideshowPaused ? "Resume" : "Pause"; color: root.slideshowPaused ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: NexaUI.NexaTypography.sizeXs; font.weight: NexaUI.NexaTypography.weightMedium; anchors.verticalCenter: parent.verticalCenter }
                     }
-
-                    // Pause / Resume Button
-                    NexaUI.NexaButton {
-                        visible: root.slideshowEnabled
-                        implicitWidth: 92
-                        customHeight: 32
-                        anchors.verticalCenter: parent.verticalCenter
-                        variant: root.slideshowPaused ? "filled" : "ghost"
-                        icon: root.slideshowPaused ? "▶" : "⏸"
-                        text: root.slideshowPaused ? "Resume" : "Pause"
+                    MouseArea {
+                        id: pauseBtnMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             root.slideshowPaused = !root.slideshowPaused;
                             root.dispatchSlideshowCmd([root.slideshowPaused ? "pause" : "resume"]);
                         }
                     }
+                }
 
-                    // Next Button
-                    NexaUI.NexaButton {
-                        visible: root.slideshowEnabled
-                        implicitWidth: 80
-                        customHeight: 32
-                        anchors.verticalCenter: parent.verticalCenter
-                        variant: "ghost"
-                        icon: "⏭"
-                        text: "Next"
-                        onClicked: {
-                            if (!nextProcess.running) nextProcess.running = true;
+                // Slideshow Next Button
+                Rectangle {
+                    visible: root.slideshowEnabled
+                    height: 34; radius: 6
+                    implicitWidth: slideNextRow.implicitWidth + 16
+                    color: slideNextMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent"
+                    border.width: slideNextMouse.containsMouse ? 1 : 0
+                    border.color: NexaUI.NexaColors.borderSubtle
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Row {
+                        id: slideNextRow
+                        anchors.centerIn: parent; spacing: 5
+                        Text { text: "⏭"; color: NexaUI.NexaColors.mutedText; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: "Skip"; color: NexaUI.NexaColors.text; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: NexaUI.NexaTypography.sizeXs; font.weight: NexaUI.NexaTypography.weightMedium; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                    MouseArea {
+                        id: slideNextMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        onClicked: { if (!nextProcess.running) nextProcess.running = true; }
+                    }
+                }
+
+                // Slideshow: ON Pill with live status dot
+                Rectangle {
+                    visible: root.slideshowEnabled
+                    height: 34
+                    radius: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitWidth: slideOnRow.implicitWidth + 18
+                    color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16)
+                    border.width: 1
+                    border.color: NexaUI.NexaColors.primary
+
+                    Row {
+                        id: slideOnRow
+                        anchors.centerIn: parent
+                        spacing: 6
+
+                        Rectangle {
+                            width: 7; height: 7; radius: 4
+                            color: root.slideshowPaused ? NexaUI.NexaColors.warning : NexaUI.NexaColors.success
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Text {
+                            text: "Slideshow: ON"
+                            color: NexaUI.NexaColors.primary
+                            font.family: NexaUI.NexaTypography.familyBody
+                            font.pixelSize: NexaUI.NexaTypography.sizeXs
+                            font.weight: NexaUI.NexaTypography.weightSemiBold
+                            anchors.verticalCenter: parent.verticalCenter
                         }
                     }
 
-                    // Slideshow: ON Pill with live status dot
-                    Rectangle {
-                        visible: root.slideshowEnabled
-                        height: 32
-                        radius: NexaUI.NexaTokens.radiusPill
-                        anchors.verticalCenter: parent.verticalCenter
-                        implicitWidth: slideOnRow.implicitWidth + 20
-                        color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.15)
-                        border.width: NexaUI.NexaTokens.borderThin
-                        border.color: NexaUI.NexaColors.primary
-
-                        Row {
-                            id: slideOnRow
-                            anchors.centerIn: parent
-                            spacing: 6
-
-                            Rectangle {
-                                width: 8; height: 8; radius: 4
-                                color: root.slideshowPaused ? NexaUI.NexaColors.warning : NexaUI.NexaColors.success
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-
-                            Text {
-                                text: "Slideshow: ON"
-                                color: NexaUI.NexaColors.primary
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: NexaUI.NexaTypography.sizeSm
-                                font.weight: NexaUI.NexaTypography.weightSemiBold
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.toggleSlideshow()
-                        }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.toggleSlideshow()
                     }
                 }
             }

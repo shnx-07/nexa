@@ -27,6 +27,45 @@ Item {
     readonly property int strength:
         Services.SystemState.wifiSignal
 
+    property bool ethernetConnected: false
+    property string ethernetInterface: ""
+    property string ethernetConnection: ""
+
+    Process {
+        id: ethCheckProc
+        command: ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let ethUp = false
+                let ethIface = ""
+                let ethConn = ""
+                const lines = this.text.trim().split("\n")
+                for (let i = 0; i < lines.length; i++) {
+                    const parts = lines[i].split(":")
+                    if (parts.length >= 3 && parts[1] === "ethernet" && parts[2].startsWith("connected")) {
+                        ethUp = true
+                        ethIface = parts[0] || ""
+                        ethConn = parts.slice(3).join(":") || "Ethernet"
+                        break
+                    }
+                }
+                root.ethernetConnected = ethUp
+                root.ethernetInterface = ethIface
+                root.ethernetConnection = ethConn
+            }
+        }
+    }
+
+    Timer {
+        interval: 5000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: {
+            if (!ethCheckProc.running) ethCheckProc.running = true
+        }
+    }
+
     readonly property bool popupVisible:
         popup.visible
 
@@ -173,6 +212,9 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
 
                 text: {
+                    if (root.ethernetConnected)
+                        return "󰈀"
+
                     if (!root.enabled)
                         return "󰤭"
 
@@ -192,7 +234,7 @@ Item {
                 }
 
                 color:
-                    root.connected
+                    (root.ethernetConnected || root.connected)
                     ? NexaUI.NexaColors.text
                     : NexaUI.NexaColors.mutedText
 

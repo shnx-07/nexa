@@ -19,6 +19,11 @@ Singleton {
         }
     }
 
+    Connections {
+        target: Mpris.players
+        function onValuesChanged() { root._stateTrigger++ }
+    }
+
     readonly property var activePlayer: {
         root._stateTrigger;
         const players = Mpris.players.values;
@@ -27,7 +32,13 @@ Singleton {
             if (players[i] && players[i].playbackState === MprisPlaybackState.Playing)
                 return players[i];
         }
-        return players[0];
+        for (let i = 0; i < players.length; i++) {
+            const p = players[i];
+            if (!p || p.playbackState === MprisPlaybackState.Stopped) continue;
+            const hasMeta = ((p.trackTitle || "").trim() !== "" || (p.trackArtist || "").trim() !== "");
+            if (hasMeta) return p;
+        }
+        return null;
     }
 
     readonly property bool isPlaying: {
@@ -48,8 +59,14 @@ Singleton {
     }
 
     function playPause() {
-        if (activePlayer && activePlayer.canTogglePlaying)
+        if (!activePlayer) return;
+        if (activePlayer.canTogglePlaying) {
             activePlayer.togglePlaying();
+        } else if (isPlaying && activePlayer.canPause) {
+            activePlayer.pause();
+        } else if (!isPlaying && activePlayer.canPlay) {
+            activePlayer.play();
+        }
     }
 
     function previous() {

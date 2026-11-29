@@ -5,6 +5,9 @@ import "../../NewNexaUI" as NexaUI
 Item {
     id: root
 
+    signal triggered()
+    property bool handleClickLocally: true
+
     // ============================================================
     // SIZE
     // ============================================================
@@ -22,15 +25,18 @@ Item {
         icon: "⏻"
         iconColor: NexaUI.NexaColors.error
         onClicked: {
-            Quickshell.execDetached([
-                "qs",
-                "-p",
-                Quickshell.env("HOME") + "/.config/nexa/quickshell",
-                "ipc",
-                "call",
-                "nexaIsland",
-                "openPower"
-            ])
+            root.triggered()
+            if (root.handleClickLocally) {
+                Quickshell.execDetached([
+                    "qs",
+                    "-p",
+                    Quickshell.env("HOME") + "/.config/nexa/quickshell",
+                    "ipc",
+                    "call",
+                    "nexaIsland",
+                    "openPower"
+                ])
+            }
         }
     }
 }

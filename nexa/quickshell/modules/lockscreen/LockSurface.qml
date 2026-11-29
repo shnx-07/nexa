@@ -74,13 +74,37 @@ Item {
     property string avatarUrl: ""
     property bool avatarLoaded: false
 
+    FileView {
+        id: avatarStateFile
+        path: Quickshell.env("HOME") + "/.config/nexa/config/avatar.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const d = JSON.parse(text() || "{}")
+                if (d.path) {
+                    const ver = d.updated ? ("?v=" + d.updated) : ""
+                    root.avatarUrl = "file://" + d.path + ver
+                    root.avatarLoaded = true
+                }
+            } catch (_) {}
+        }
+    }
+
     Process {
         id: avatarFinder
-        command: [Quickshell.env("HOME") + "/.config/nexa/scripts/nexa-avatar.sh", "get"]
+        command: [
+            Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad",
+            "system",
+            "avatar",
+            "get"
+        ]
         running: true
         stdout: SplitParser {
             splitMarker: "\n"
             onRead: path => {
+                if (root.avatarLoaded) return
                 const p = path.trim()
                 if (p.length > 0) {
                     root.avatarUrl = "file://" + p
@@ -939,6 +963,7 @@ Item {
                     id: avatarImg
                     anchors.fill: parent
                     source: root.avatarUrl
+                    sourceSize: Qt.size(192, 192)
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     cache: true

@@ -1490,7 +1490,7 @@ ShellRoot {
     QtObject {
         id: searchProc
         function run(file, removeInput) {
-            var args = ["ryoku-cmd-google-lens", "--file", file];
+            var args = [Quickshell.env("HOME") + "/.config/nexa/scripts/nexa-google-lens", "--file", file];
             if (removeInput) args.push("--remove-input");
             Spawn.runApp(args, { label: "image-search" });
         }

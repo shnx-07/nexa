@@ -165,6 +165,7 @@ Item {
                     spacing: 2
 
                     Text {
+                        Layout.fillWidth: true
                         text: "Top Bar Visual Decorations"
                         font.family: NexaUI.NexaTypography.familyBody
                         font.pixelSize: 16
@@ -173,6 +174,7 @@ Item {
                     }
 
                     Text {
+                        Layout.fillWidth: true
                         text: "Configure ambient horizon rails, star beads, parallax drift & audio wave undulation"
                         font.family: NexaUI.NexaTypography.familyBody
                         font.pixelSize: 12
@@ -767,6 +769,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 2
                             Text {
+                                Layout.fillWidth: true
                                 text: "Bead Drift Direction"
                                 font.family: NexaUI.NexaTypography.familyBody
                                 font.pixelSize: 13
@@ -774,6 +777,7 @@ Item {
                                 color: NexaUI.NexaColors.text
                             }
                             Text {
+                                Layout.fillWidth: true
                                 text: "Horizontal direction of drifting constellation particles along the rail"
                                 font.family: NexaUI.NexaTypography.familyBody
                                 font.pixelSize: 11
@@ -887,6 +891,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 2
                             Text {
+                                Layout.fillWidth: true
                                 text: "Animation Drift Speed"
                                 font.family: NexaUI.NexaTypography.familyBody
                                 font.pixelSize: 13
@@ -894,25 +899,36 @@ Item {
                                 color: NexaUI.NexaColors.text
                             }
                             Text {
-                                text: "Controls baseline velocity of slow and fast particle layers (" + root.railSpeed.toFixed(1) + "x)"
+                                Layout.fillWidth: true
+                                text: "Controls baseline velocity of slow and fast particle layers"
                                 font.family: NexaUI.NexaTypography.familyBody
                                 font.pixelSize: 11
                                 color: NexaUI.NexaColors.mutedText
                             }
                         }
 
-                        NexaUI.NexaSlider {
-                            Layout.preferredWidth: 220
-                            from: 0.5
-                            to: 2.5
-                            stepSize: 0.1
-                            value: root.railSpeed
-                            showValue: true
-                            valueSuffix: "x"
-                            valueDecimals: 1
-                            onMoved: v => {
-                                root.railSpeed = v;
-                                root.queueSave();
+                        RowLayout {
+                            spacing: 10
+                            Text {
+                                Layout.preferredWidth: 56
+                                horizontalAlignment: Text.AlignRight
+                                text: root.railSpeed.toFixed(1) + "x"
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                color: NexaUI.NexaColors.text
+                            }
+                            NexaUI.NexaSlider {
+                                Layout.preferredWidth: 220
+                                from: 0.5
+                                to: 2.5
+                                stepSize: 0.1
+                                value: root.railSpeed
+                                showValue: false
+                                onMoved: v => {
+                                    root.railSpeed = v;
+                                    root.queueSave();
+                                }
                             }
                         }
                     }
@@ -933,6 +949,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 2
                             Text {
+                                Layout.fillWidth: true
                                 text: "Bead Glow Intensity"
                                 font.family: NexaUI.NexaTypography.familyBody
                                 font.pixelSize: 13
@@ -940,25 +957,36 @@ Item {
                                 color: NexaUI.NexaColors.text
                             }
                             Text {
-                                text: "Opacity and radius of luminous halos surrounding beads (" + Math.round(root.glowIntensity * 100) + "%)"
+                                Layout.fillWidth: true
+                                text: "Opacity and radius of luminous halos surrounding beads"
                                 font.family: NexaUI.NexaTypography.familyBody
                                 font.pixelSize: 11
                                 color: NexaUI.NexaColors.mutedText
                             }
                         }
 
-                        NexaUI.NexaSlider {
-                            Layout.preferredWidth: 220
-                            from: 20
-                            to: 150
-                            stepSize: 5
-                            value: Math.round(root.glowIntensity * 100)
-                            showValue: true
-                            valueSuffix: "%"
-                            valueDecimals: 0
-                            onMoved: v => {
-                                root.glowIntensity = v / 100.0;
-                                root.queueSave();
+                        RowLayout {
+                            spacing: 10
+                            Text {
+                                Layout.preferredWidth: 56
+                                horizontalAlignment: Text.AlignRight
+                                text: Math.round(root.glowIntensity * 100) + "%"
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                color: NexaUI.NexaColors.text
+                            }
+                            NexaUI.NexaSlider {
+                                Layout.preferredWidth: 220
+                                from: 20
+                                to: 150
+                                stepSize: 5
+                                value: Math.round(root.glowIntensity * 100)
+                                showValue: false
+                                onMoved: v => {
+                                    root.glowIntensity = v / 100.0;
+                                    root.queueSave();
+                                }
                             }
                         }
                     }
@@ -979,6 +1007,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 2
                             Text {
+                                Layout.fillWidth: true
                                 text: "Star Bead Density"
                                 font.family: NexaUI.NexaTypography.familyBody
                                 font.pixelSize: 13
@@ -986,25 +1015,36 @@ Item {
                                 color: NexaUI.NexaColors.text
                             }
                             Text {
-                                text: "Total number of constellation particles orbiting the rail (" + root.particleCount + " beads)"
+                                Layout.fillWidth: true
+                                text: "Total number of constellation particles orbiting the rail"
                                 font.family: NexaUI.NexaTypography.familyBody
                                 font.pixelSize: 11
                                 color: NexaUI.NexaColors.mutedText
                             }
                         }
 
-                        NexaUI.NexaSlider {
-                            Layout.preferredWidth: 220
-                            from: 4
-                            to: 16
-                            stepSize: 2
-                            value: root.particleCount
-                            showValue: true
-                            valueSuffix: " beads"
-                            valueDecimals: 0
-                            onMoved: v => {
-                                root.particleCount = Math.round(v);
-                                root.queueSave();
+                        RowLayout {
+                            spacing: 10
+                            Text {
+                                Layout.preferredWidth: 56
+                                horizontalAlignment: Text.AlignRight
+                                text: root.particleCount + " beads"
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                color: NexaUI.NexaColors.text
+                            }
+                            NexaUI.NexaSlider {
+                                Layout.preferredWidth: 220
+                                from: 4
+                                to: 16
+                                stepSize: 2
+                                value: root.particleCount
+                                showValue: false
+                                onMoved: v => {
+                                    root.particleCount = Math.round(v);
+                                    root.queueSave();
+                                }
                             }
                         }
                     }
@@ -1025,6 +1065,7 @@ Item {
                             Layout.fillWidth: true
                             spacing: 2
                             Text {
+                                Layout.fillWidth: true
                                 text: "Horizon Rail Line Opacity"
                                 font.family: NexaUI.NexaTypography.familyBody
                                 font.pixelSize: 13
@@ -1032,25 +1073,36 @@ Item {
                                 color: NexaUI.NexaColors.text
                             }
                             Text {
-                                text: "Subtlety of the horizontal track line (" + Math.round(root.lineOpacity * 100) + "%)"
+                                Layout.fillWidth: true
+                                text: "Subtlety of the horizontal track line"
                                 font.family: NexaUI.NexaTypography.familyBody
                                 font.pixelSize: 11
                                 color: NexaUI.NexaColors.mutedText
                             }
                         }
 
-                        NexaUI.NexaSlider {
-                            Layout.preferredWidth: 220
-                            from: 10
-                            to: 80
-                            stepSize: 5
-                            value: Math.round(root.lineOpacity * 100)
-                            showValue: true
-                            valueSuffix: "%"
-                            valueDecimals: 0
-                            onMoved: v => {
-                                root.lineOpacity = v / 100.0;
-                                root.queueSave();
+                        RowLayout {
+                            spacing: 10
+                            Text {
+                                Layout.preferredWidth: 56
+                                horizontalAlignment: Text.AlignRight
+                                text: Math.round(root.lineOpacity * 100) + "%"
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                color: NexaUI.NexaColors.text
+                            }
+                            NexaUI.NexaSlider {
+                                Layout.preferredWidth: 220
+                                from: 10
+                                to: 80
+                                stepSize: 5
+                                value: Math.round(root.lineOpacity * 100)
+                                showValue: false
+                                onMoved: v => {
+                                    root.lineOpacity = v / 100.0;
+                                    root.queueSave();
+                                }
                             }
                         }
                     }

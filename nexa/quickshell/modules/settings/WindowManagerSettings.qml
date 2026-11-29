@@ -159,7 +159,7 @@ Item {
         command: ["true"]
     }
 
-    function applyLiveToHyprland() {
+    function applyLiveToHyprland(detached) {
         // Build concise Lua commands that execute instantly through hyprctl eval
         var lua = "";
 
@@ -250,8 +250,26 @@ Item {
         }
 
         // Execute via hyprctl eval safely
-        hyprlandIpcProcess.command = ["hyprctl", "eval", lua];
-        hyprlandIpcProcess.running = true;
+        if (detached) {
+            Quickshell.execDetached(["hyprctl", "eval", lua]);
+        } else {
+            hyprlandIpcProcess.command = ["hyprctl", "eval", lua];
+            hyprlandIpcProcess.running = true;
+        }
+    }
+
+    Component.onDestruction: {
+        liveApplyDebounce.stop();
+        if (root.isDirty && root.originalSnapshot) {
+            for (var k in root.originalSnapshot) {
+                if (root[k] !== undefined) root[k] = root.originalSnapshot[k];
+            }
+            root.isDirty = false;
+            root.applyLiveToHyprland(true);
+        }
+        if (shellTabView && shellTabView.isDirty && shellTabView.originalSnapshot) {
+            shellTabView.restoreSnapshot(shellTabView.originalSnapshot);
+        }
     }
 
     // ────────────────────────────────────────────────────────────

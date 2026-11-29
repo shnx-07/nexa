@@ -8,7 +8,7 @@ import "island"
 import "modules/lockscreen" as LockScreenModule
 import "modules/nightlight" as NightLightModule
 import "modules/wallpaper" as WallpaperModule
-import "decorations" as DecorationsModule
+import "modules/waveform" as WaveformModule
 import "modules/dock" as DockModule
 import "modules/desktopWidgets" as DesktopWidgetsModule
 import "modules/recorder" as RecorderModule
@@ -34,7 +34,7 @@ ShellRoot {
     WallpaperModule.WallpaperSlideshowScheduler {
         isLocked: lockScreen.locked
     }
-    DecorationsModule.DesktopWaveform {}
+    WaveformModule.DesktopWaveform {}
     DockModule.Dock {}
     DesktopWidgetsModule.DesktopWidgets {}
     RecorderModule.RecordPill {}
@@ -151,6 +151,20 @@ ShellRoot {
             else if (action === "close") centerLauncherLoader.item.closeLauncher()
             else centerLauncherLoader.item.toggleLauncher()
         }
+    }
+
+    Loader {
+        id: osdOverlayLoader
+        active: !Services.BarConfig.isIslandMode
+        sourceComponent: OsdOverlay {
+            island: dynamicIsland
+        }
+    }
+
+    Loader {
+        id: notificationToastLoader
+        active: !Services.BarConfig.isIslandMode
+        source: "modules/notifications/NotificationToastOverlay.qml"
     }
 
     Loader {

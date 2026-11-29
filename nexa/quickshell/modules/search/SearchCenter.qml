@@ -13,7 +13,7 @@ PanelWindow {
     function open() {
         if (Services.BarConfig.isIslandMode) return;
         openState = true;
-        searchBox.forceActiveFocus();
+        searchBox.activate();
     }
     function close() { openState = false; }
     function toggle() {
@@ -21,8 +21,15 @@ PanelWindow {
         else open();
     }
 
+    onVisibleChanged: {
+        if (openState && visible) {
+            Qt.callLater(searchBox.activate);
+        }
+    }
+
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
+    focusable: true
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "nexa-search-center"
     WlrLayershell.keyboardFocus: openState ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None

@@ -43,9 +43,19 @@ PanelWindow {
 
     readonly property int barOffset: (Services.BarConfig.height || 44) + Services.BarConfig.gapTop + 8
     readonly property var player: Services.Media.activePlayer
-    readonly property real trackPos: player ? (player.position || 0) : 0
+    readonly property real trackPos: player && player.positionSupported ? (player.position || 0) : 0
     readonly property real trackLen: player ? (player.length || 0) : 0
     readonly property string playerName: player ? (player.identity || "Player") : "No Player"
+    property bool seeking: false
+    property real seekPos: 0
+    readonly property real shownPos: seeking ? seekPos : trackPos
+
+    Timer {
+        interval: 500
+        repeat: true
+        running: root.visible && Services.Media.isPlaying && root.player !== null && root.player.positionSupported && !root.seeking
+        onTriggered: if (root.player) root.player.positionChanged()
+    }
 
     MouseArea { anchors.fill: parent; onClicked: root.close() }
 
@@ -59,7 +69,7 @@ PanelWindow {
     Rectangle {
         id: card
         width: 520
-        height: 240
+        height: Math.max(248, popupCol.implicitHeight + 28)
         radius: NexaUI.NexaTokens.radiusLg
         color: NexaUI.NexaColors.surface
         border.width: NexaUI.NexaTokens.borderThin
@@ -87,8 +97,8 @@ PanelWindow {
         MouseArea { anchors.fill: parent; onClicked: {} }
 
         ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 18
+            id: popupCol
+            anchors { top: parent.top; left: parent.left; right: parent.right; margins: 18 }
             spacing: 12
 
             // Header
@@ -236,23 +246,98 @@ PanelWindow {
                     Layout.alignment: Qt.AlignVCenter
                     spacing: 8
 
-                    Text {
+                    // Marquee Title
+                    Item {
                         Layout.fillWidth: true
-                        text: (root.player && Services.Media.title) ? Services.Media.title : "No song playing"
-                        font.family: NexaUI.NexaTypography.familyMono
-                        font.pixelSize: 16
-                        font.weight: Font.Medium
-                        color: NexaUI.NexaColors.text
-                        elide: Text.ElideRight
+                        implicitHeight: titleText.implicitHeight
+                        clip: true
+
+                        Text {
+                            id: titleText
+                            text: (root.player && Services.Media.title) ? Services.Media.title : "No song playing"
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 16
+                            font.weight: Font.Medium
+                            color: NexaUI.NexaColors.text
+                            readonly property real overflow: Math.max(0, implicitWidth - parent.width)
+                            x: 0
+                            onTextChanged: x = 0
+                            Connections {
+                                target: root
+                                function onVisibleChanged() {
+                                    if (!root.visible) {
+                                        titleText.x = 0;
+                                        artistText.x = 0;
+                                    }
+                                }
+                            }
+
+                            SequentialAnimation on x {
+                                running: root.visible && titleText.overflow > 2
+                                loops: Animation.Infinite
+                                PauseAnimation { duration: 1200 }
+                                NumberAnimation {
+                                    to: -titleText.overflow
+                                    duration: Math.max(1500, titleText.overflow * 35)
+                                    easing.type: Easing.InOutSine
+                                }
+                                PauseAnimation { duration: 1200 }
+                                NumberAnimation {
+                                    to: 0
+                                    duration: Math.max(1500, titleText.overflow * 35)
+                                    easing.type: Easing.InOutSine
+                                }
+                            }
+                        }
                     }
 
-                    Text {
+                    // Marquee Artist · Album
+                    Item {
                         Layout.fillWidth: true
-                        text: (root.player && Services.Media.artist) ? Services.Media.artist : "no active player"
-                        font.family: NexaUI.NexaTypography.familyMono
-                        font.pixelSize: 12
-                        color: NexaUI.NexaColors.mutedText
-                        elide: Text.ElideRight
+                        implicitHeight: artistText.implicitHeight
+                        clip: true
+
+                        Text {
+                            id: artistText
+                            text: {
+                                if (!root.player) return "no active player";
+                                const a = Services.Media.artist || "Unknown Artist";
+                                const alb = root.player.trackAlbum || "";
+                                return alb.length > 0 ? (a + " · " + alb) : a;
+                            }
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 12
+                            color: NexaUI.NexaColors.mutedText
+                            readonly property real overflow: Math.max(0, implicitWidth - parent.width)
+                            x: 0
+                            onTextChanged: x = 0
+                            Connections {
+                                target: root
+                                function onVisibleChanged() {
+                                    if (!root.visible) {
+                                        titleText.x = 0;
+                                        artistText.x = 0;
+                                    }
+                                }
+                            }
+
+                            SequentialAnimation on x {
+                                running: root.visible && artistText.overflow > 2
+                                loops: Animation.Infinite
+                                PauseAnimation { duration: 1400 }
+                                NumberAnimation {
+                                    to: -artistText.overflow
+                                    duration: Math.max(1500, artistText.overflow * 35)
+                                    easing.type: Easing.InOutSine
+                                }
+                                PauseAnimation { duration: 1400 }
+                                NumberAnimation {
+                                    to: 0
+                                    duration: Math.max(1500, artistText.overflow * 35)
+                                    easing.type: Easing.InOutSine
+                                }
+                            }
+                        }
                     }
 
                     // Source chip
@@ -277,29 +362,82 @@ PanelWindow {
                         }
                     }
 
-                    // Progress bar
+                    // Progress bar (interactive seek)
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
                         visible: root.player !== null
 
-                        Rectangle {
+                        Item {
+                            id: seekBarArea
                             Layout.fillWidth: true
-                            height: 4
-                            radius: 2
-                            color: NexaUI.NexaColors.surfaceContainerHigh
+                            height: 16
+                            readonly property bool canSeekNow: !!(root.player && root.player.canSeek && root.player.positionSupported && root.trackLen > 0)
+                            readonly property real ratio: root.trackLen > 0 ? Math.max(0, Math.min(1, root.shownPos / root.trackLen)) : 0
+
                             Rectangle {
-                                width: root.trackLen > 0 ? Math.min(parent.width, parent.width * (root.trackPos / root.trackLen)) : 0
-                                height: parent.height
-                                radius: 2
+                                id: seekTrack
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: (seekMouse.containsMouse || root.seeking) ? 6 : 4
+                                radius: height / 2
+                                color: NexaUI.NexaColors.surfaceContainerHigh
+                                Behavior on height { NumberAnimation { duration: NexaUI.NexaMotion.durationInstant } }
+
+                                Rectangle {
+                                    width: parent.width * seekBarArea.ratio
+                                    height: parent.height
+                                    radius: parent.radius
+                                    color: NexaUI.NexaColors.primary
+                                }
+                            }
+
+                            Rectangle {
+                                visible: seekBarArea.canSeekNow && (seekMouse.containsMouse || root.seeking)
+                                width: 12; height: 12; radius: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: Math.max(0, Math.min(parent.width - width, parent.width * seekBarArea.ratio - width / 2))
                                 color: NexaUI.NexaColors.primary
+                                border.width: 2
+                                border.color: NexaUI.NexaColors.surface
+                            }
+
+                            MouseArea {
+                                id: seekMouse
+                                anchors.fill: parent
+                                enabled: seekBarArea.canSeekNow
+                                hoverEnabled: true
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+
+                                function updateSeek(mx) {
+                                    if (!seekBarArea.canSeekNow) return;
+                                    const r = Math.max(0, Math.min(1, mx / Math.max(1, width)));
+                                    root.seekPos = r * root.trackLen;
+                                }
+
+                                onPressed: mouse => {
+                                    root.seeking = true;
+                                    updateSeek(mouse.x);
+                                }
+                                onPositionChanged: mouse => {
+                                    if (pressed && root.seeking) updateSeek(mouse.x);
+                                }
+                                onReleased: mouse => {
+                                    if (root.seeking && seekBarArea.canSeekNow) {
+                                        updateSeek(mouse.x);
+                                        root.player.position = root.seekPos;
+                                    }
+                                    root.seeking = false;
+                                }
+                                onCanceled: root.seeking = false
                             }
                         }
 
                         RowLayout {
                             Layout.fillWidth: true
                             Text {
-                                text: root.formatTime(root.trackPos)
+                                text: root.formatTime(root.shownPos)
                                 font.family: NexaUI.NexaTypography.familyMono
                                 font.pixelSize: 10
                                 color: NexaUI.NexaColors.mutedText
@@ -319,9 +457,9 @@ PanelWindow {
                         Layout.alignment: Qt.AlignHCenter
                         visible: root.player !== null
                         spacing: 10
-                        NexaUI.NexaButton { customHeight: 30; variant: "outline"; text: "󰒮"; onClicked: Services.Media.previous() }
-                        NexaUI.NexaButton { customHeight: 32; variant: "filled";  text: Services.Media.isPlaying ? "󰏤" : "󰐊"; onClicked: Services.Media.playPause() }
-                        NexaUI.NexaButton { customHeight: 30; variant: "outline"; text: "󰒭"; onClicked: Services.Media.next() }
+                        NexaUI.NexaButton { customHeight: 32; implicitWidth: 40; variant: "outline"; icon: "󰒮"; onClicked: Services.Media.previous() }
+                        NexaUI.NexaButton { customHeight: 34; implicitWidth: 48; variant: "filled";  icon: Services.Media.isPlaying ? "󰏤" : "󰐊"; onClicked: Services.Media.playPause() }
+                        NexaUI.NexaButton { customHeight: 32; implicitWidth: 40; variant: "outline"; icon: "󰒭"; onClicked: Services.Media.next() }
                     }
                 }
             }

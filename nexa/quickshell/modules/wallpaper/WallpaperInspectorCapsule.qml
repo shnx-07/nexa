@@ -16,12 +16,12 @@ Rectangle {
 
     property string copiedNotification: ""
 
-    height: 40
-    radius: NexaUI.NexaTokens.radiusPill
+    height: 38
+    radius: 8
     color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surfaceContainer, 0.94)
-    border.width: NexaUI.NexaTokens.borderThin
-    border.color: NexaUI.NexaColors.outlineVariant
-    implicitWidth: capsuleRow.implicitWidth + 24
+    border.width: 1
+    border.color: NexaUI.NexaColors.borderSubtle
+    implicitWidth: capsuleRow.implicitWidth + 20
 
     // Smooth visibility & hover physics via NexaMotion
     opacity: root.wallpaperPath.length > 0 ? 1.0 : 0.0
@@ -100,18 +100,18 @@ Rectangle {
     RowLayout {
         id: capsuleRow
         anchors.centerIn: parent
-        spacing: 12
+        spacing: 10
 
         // 1. Wallpaper Title & Format Details
         Row {
-            spacing: 8
+            spacing: 7
             Layout.alignment: Qt.AlignVCenter
 
             Text {
                 text: "󰋩"
                 color: NexaUI.NexaColors.primary
                 font.family: NexaUI.NexaTypography.familyIcon
-                font.pixelSize: 15
+                font.pixelSize: 14
                 anchors.verticalCenter: parent.verticalCenter
             }
 
@@ -119,17 +119,22 @@ Rectangle {
                 text: root.wallpaperTitle.length > 0 ? root.wallpaperTitle : "Wallpaper"
                 color: NexaUI.NexaColors.text
                 font.family: NexaUI.NexaTypography.familyBody
-                font.pixelSize: NexaUI.NexaTypography.sizeSm
+                font.pixelSize: NexaUI.NexaTypography.sizeXs
                 font.weight: NexaUI.NexaTypography.weightSemiBold
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                width: Math.min(implicitWidth, 140)
                 anchors.verticalCenter: parent.verticalCenter
             }
 
             // Metadata Pill: JPG • 2560 × 1440 • 1.4 MB
             Rectangle {
                 visible: root.hasInfo && (root.currentInfo.format.length > 0 || root.currentInfo.size.length > 0)
-                height: 20
-                radius: NexaUI.NexaTokens.radiusPill
+                height: 22
+                radius: 5
                 color: NexaUI.NexaColors.surfaceContainerHigh
+                border.width: 1
+                border.color: NexaUI.NexaColors.borderSubtle
                 implicitWidth: metaText.implicitWidth + 12
                 anchors.verticalCenter: parent.verticalCenter
 
@@ -192,14 +197,14 @@ Rectangle {
                     readonly property bool isCopied: root.copiedNotification === hexVal
 
                     height: 24
-                    radius: NexaUI.NexaTokens.radiusPill
+                    radius: 6
                     color: isCopied
-                        ? NexaUI.NexaColors.primaryContainer
-                        : (swatchMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerLow)
+                        ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.18)
+                        : (swatchMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
                     border.width: 1
                     border.color: isCopied
                         ? NexaUI.NexaColors.primary
-                        : (swatchMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.outlineVariant)
+                        : (swatchMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle)
                     implicitWidth: swatchRow.implicitWidth + 10
                     anchors.verticalCenter: parent.verticalCenter
 

@@ -28,6 +28,7 @@ PanelWindow {
         if (visible) {
             updatePosition()
             wifiInfoProc.running = true
+            if (!ethInfoProc.running) ethInfoProc.running = true
             if (dnsSection) dnsSection.refresh()
         } else {
             root.selectedNetwork = null
@@ -91,6 +92,52 @@ PanelWindow {
     property string wifiFreq: "5785.0 MHz"
     property string wifiLinkSpeed: "130.0 MBit/s"
     readonly property int wifiSignal: connectedNetwork ? Math.round(connectedNetwork.signalStrength * 100) : 0
+
+    property bool ethernetConnected: false
+    property bool ethernetPlugged: false
+    property string ethernetName: "Wired"
+    property string ethernetInterface: ""
+    property string ethernetIp: ""
+    property string ethernetSpeed: ""
+
+    Process {
+        id: ethInfoProc
+        command: ["sh", "-c", "line=$(nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev 2>/dev/null | grep ':ethernet:' | head -n1); if [ -n \"$line\" ]; then dev=$(echo \"$line\" | cut -d: -f1); st=$(echo \"$line\" | cut -d: -f3); conn=$(echo \"$line\" | cut -d: -f4-); car=$(cat /sys/class/net/\"$dev\"/carrier 2>/dev/null || echo 0); ip=$(ip -4 -o addr show dev \"$dev\" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1); spd=$(cat /sys/class/net/\"$dev\"/speed 2>/dev/null || true); echo \"$dev|$st|$car|$conn|$ip|$spd\"; fi"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const raw = this.text.trim()
+                if (!raw) {
+                    root.ethernetConnected = false
+                    root.ethernetPlugged = false
+                    root.ethernetInterface = ""
+                    root.ethernetName = "Wired"
+                    root.ethernetIp = ""
+                    root.ethernetSpeed = ""
+                    return
+                }
+                const parts = raw.split("|")
+                const dev = parts[0] || ""
+                const st = parts[1] || ""
+                const car = (parts[2] || "").trim()
+                root.ethernetInterface = dev
+                root.ethernetConnected = st.startsWith("connected")
+                root.ethernetPlugged = root.ethernetConnected || car === "1"
+                root.ethernetName = parts[3] || "Wired"
+                root.ethernetIp = parts[4] || "—"
+                const spd = parseInt(parts[5] || "", 10)
+                root.ethernetSpeed = (!isNaN(spd) && spd > 0) ? (spd >= 1000 ? (spd / 1000) + " Gbps" : spd + " Mbps") : "—"
+            }
+        }
+    }
+
+    Timer {
+        id: ethRefreshTimer
+        interval: 900
+        repeat: false
+        onTriggered: {
+            if (!ethInfoProc.running) ethInfoProc.running = true
+        }
+    }
 
     property bool savedOnly: false
     property var selectedNetwork: null
@@ -314,7 +361,7 @@ PanelWindow {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.top: parent.top
-                        text: root.wifiSignal + "%"
+                        text: root.ethernetConnected ? "Ethernet Connected" : (root.wifiSignal + "%")
                         color: root.seal
                         font.family: root.mono
                         font.pixelSize: 11
@@ -329,7 +376,7 @@ PanelWindow {
                         color: root.fillActive
 
                         Rectangle {
-                            width: Math.max(0, Math.min(parent.width, parent.width * (root.wifiSignal / 100.0)))
+                            width: Math.max(0, Math.min(parent.width, parent.width * (root.ethernetConnected ? 1.0 : (root.wifiSignal / 100.0))))
                             height: parent.height
                             radius: 3
                             color: root.seal
@@ -342,10 +389,16 @@ PanelWindow {
                 Column {
                     width: parent.width
                     spacing: 3
-                    visible: root.connectedNetwork !== null
+                    visible: root.ethernetConnected || root.connectedNetwork !== null
 
                     Repeater {
-                        model: [
+                        model: root.ethernetConnected ? [
+                            { label: "Connection", val: root.ethernetName || "Wired" },
+                            { label: "Type", val: "Ethernet" },
+                            { label: "Interface", val: root.ethernetInterface },
+                            { label: "IP", val: root.ethernetIp },
+                            { label: "Link speed", val: root.ethernetSpeed }
+                        ] : [
                             { label: "SSID", val: root.connectedNetwork ? root.connectedNetwork.name : "None" },
                             { label: "Type", val: "Wi-Fi" },
                             { label: "Interface", val: root.wifiInterface },
@@ -459,6 +512,60 @@ PanelWindow {
                 }
 
                 Rectangle { width: parent.width; height: 1; color: root.sep }
+
+                // ── 4b. Ethernet Switch Row (Shown whenever wired cable is plugged in) ──
+                Item {
+                    width: parent.width
+                    height: 26
+                    visible: root.ethernetPlugged
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Ethernet (" + root.ethernetInterface + ")"
+                        color: root.ink
+                        font.family: root.mono
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 44
+                        height: 22
+                        radius: 11
+                        color: root.ethernetConnected ? root.fillActive : root.fillIdle
+                        border.color: root.ethernetConnected ? root.seal : root.sep
+                        border.width: 1
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: root.ethernetConnected ? "ON" : "OFF"
+                            color: root.ethernetConnected ? root.seal : root.sumi
+                            font.family: root.mono
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (root.ethernetInterface.length > 0) {
+                                    if (root.ethernetConnected) {
+                                        Quickshell.execDetached(["nmcli", "device", "disconnect", root.ethernetInterface])
+                                        root.ethernetConnected = false
+                                    } else {
+                                        Quickshell.execDetached(["nmcli", "device", "connect", root.ethernetInterface])
+                                    }
+                                    ethRefreshTimer.restart()
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // ── 5. Wi-Fi Switch Row ──────────────────────────────
                 Item {

@@ -119,8 +119,8 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         ColumnLayout { Layout.fillWidth: true; spacing: 1
-                            Text { text: "Framerate"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
-                            Text { text: "Frames per second; higher is smoother"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
+                            Text { Layout.fillWidth: true; text: "Framerate"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
+                            Text { Layout.fillWidth: true; text: "Frames per second; higher is smoother"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
                         }
                         Row {
                             spacing: 8
@@ -133,8 +133,8 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         ColumnLayout { Layout.fillWidth: true; spacing: 1
-                            Text { text: "Framerate mode"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
-                            Text { text: "Constant plays anywhere; variable is smaller"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
+                            Text { Layout.fillWidth: true; text: "Framerate mode"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
+                            Text { Layout.fillWidth: true; text: "Constant plays anywhere; variable is smaller"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
                         }
                         Row {
                             spacing: 6
@@ -239,8 +239,8 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         ColumnLayout { Layout.fillWidth: true; spacing: 1
-                            Text { text: "Codec"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
-                            Text { text: "H.264 plays anywhere; HEVC is smaller"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
+                            Text { Layout.fillWidth: true; text: "Codec"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
+                            Text { Layout.fillWidth: true; text: "H.264 plays anywhere; HEVC is smaller"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
                         }
                         Row {
                             spacing: 6
@@ -254,8 +254,8 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         ColumnLayout { Layout.fillWidth: true; spacing: 1
-                            Text { text: "Encoder"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
-                            Text { text: "GPU offloads the CPU"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
+                            Text { Layout.fillWidth: true; text: "Encoder"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
+                            Text { Layout.fillWidth: true; text: "GPU offloads the CPU"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
                         }
                         Row {
                             spacing: 6
@@ -269,8 +269,8 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         ColumnLayout { Layout.fillWidth: true; spacing: 1
-                            Text { text: "Show the cursor"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
-                            Text { text: "Draws the mouse pointer into the video"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
+                            Text { Layout.fillWidth: true; text: "Show the cursor"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
+                            Text { Layout.fillWidth: true; text: "Draws the mouse pointer into the video"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
                         }
                         NexaUI.NexaToggle { checked: Services.RecorderConfig.showCursor; onToggled: v => Services.RecorderConfig.setProp("showCursor", v) }
                     }
@@ -278,8 +278,8 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         ColumnLayout { Layout.fillWidth: true; spacing: 1
-                            Text { text: "Color range"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
-                            Text { text: "Limited matches most players"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
+                            Text { Layout.fillWidth: true; text: "Color range"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
+                            Text { Layout.fillWidth: true; text: "Limited matches most players"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
                         }
                         Row {
                             spacing: 6
@@ -293,8 +293,8 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         ColumnLayout { Layout.fillWidth: true; spacing: 1
-                            Text { text: "Keyframe interval"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
-                            Text { text: "Seconds between keyframes"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
+                            Text { Layout.fillWidth: true; text: "Keyframe interval"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
+                            Text { Layout.fillWidth: true; text: "Seconds between keyframes"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
                         }
                         Row {
                             spacing: 8

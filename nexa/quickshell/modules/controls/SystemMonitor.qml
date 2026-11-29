@@ -39,8 +39,7 @@ QtObject {
 
     readonly property string nexadBin: Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
 
-    FileView {
-        id: hostFile
+    property FileView _hostFile: FileView {
         path: "/etc/hostname"
         printErrors: false
         onLoaded: {
@@ -49,8 +48,7 @@ QtObject {
         }
     }
 
-    FileView {
-        id: uptimeFile
+    property FileView _uptimeFile: FileView {
         path: "/proc/uptime"
         printErrors: false
         onLoaded: {
@@ -59,8 +57,7 @@ QtObject {
         }
     }
 
-    FileView {
-        id: loadFile
+    property FileView _loadFile: FileView {
         path: "/proc/loadavg"
         printErrors: false
         onLoaded: {
@@ -105,8 +102,8 @@ QtObject {
         running: root.active
         triggeredOnStart: true
         onTriggered: {
-            uptimeFile.reload();
-            loadFile.reload();
+            root._uptimeFile.reload();
+            root._loadFile.reload();
             if (!root._pollProc.running) root._pollProc.running = true;
         }
     }

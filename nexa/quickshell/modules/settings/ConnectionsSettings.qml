@@ -1726,14 +1726,54 @@ Item {
                         spacing: 16
                         visible: root.activeSubTab === "ethernet"
 
-                        readonly property var ethDevices: {
-                            var list = []
-                            if (typeof Networking !== "undefined" && Networking && Networking.devices && Networking.devices.values) {
-                                for (let d of Networking.devices.values) {
-                                    if (d && d.type === DeviceType.Ethernet) list.push(d)
+                        property var ethDevices: []
+
+                        Process {
+                            id: ethScanProc
+                            command: ["sh", "-c", "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev 2>/dev/null | grep ':ethernet:' | while IFS=: read -r dev typ st conn; do ip=$(ip -4 -o addr show dev \"$dev\" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1); spd=$(cat /sys/class/net/\"$dev\"/speed 2>/dev/null || true); echo \"$dev|$st|$conn|$ip|$spd\"; done"]
+                            stdout: StdioCollector {
+                                onStreamFinished: {
+                                    const out = []
+                                    const lines = this.text.trim().split("\n")
+                                    for (let i = 0; i < lines.length; i++) {
+                                        const line = lines[i].trim()
+                                        if (!line) continue
+                                        const parts = line.split("|")
+                                        const dev = parts[0] || ""
+                                        if (!dev) continue
+                                        const st = parts[1] || ""
+                                        const conn = parts[2] || ""
+                                        const ip = parts[3] || ""
+                                        const spdNum = parseInt(parts[4] || "", 10)
+                                        const spd = (!isNaN(spdNum) && spdNum > 0) ? (spdNum >= 1000 ? (spdNum / 1000) + " Gbps" : spdNum + " Mbps") : ""
+                                        out.push({
+                                            name: dev,
+                                            connectionName: conn,
+                                            state: st,
+                                            connected: st.startsWith("connected"),
+                                            ip: ip,
+                                            speed: spd
+                                        })
+                                    }
+                                    ethTabCol.ethDevices = out
                                 }
                             }
-                            return list
+                        }
+
+                        Timer {
+                            id: ethRefreshTimer
+                            interval: 900
+                            repeat: false
+                            onTriggered: {
+                                if (!ethScanProc.running) ethScanProc.running = true
+                            }
+                        }
+
+                        onVisibleChanged: {
+                            if (visible && !ethScanProc.running) ethScanProc.running = true
+                        }
+                        Component.onCompleted: {
+                            if (!ethScanProc.running) ethScanProc.running = true
                         }
 
                         // Ethernet Master Header
@@ -1828,7 +1868,9 @@ Item {
                                             color: NexaUI.NexaColors.text
                                         }
                                         StyledText {
-                                            text: ethCard.modelData.connected ? "Connected · Link Active" : "Cable disconnected / inactive"
+                                            text: ethCard.modelData.connected
+                                                ? ("Connected" + (ethCard.modelData.connectionName ? " · " + ethCard.modelData.connectionName : "") + (ethCard.modelData.ip ? " · " + ethCard.modelData.ip : "") + (ethCard.modelData.speed ? " · " + ethCard.modelData.speed : ""))
+                                                : ("Disconnected (" + (ethCard.modelData.state || "unavailable") + ")")
                                             font.pixelSize: 11
                                             color: ethCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
                                         }
@@ -1848,6 +1890,7 @@ Item {
                                             } else {
                                                 Quickshell.execDetached(["nmcli", "device", "connect", ethCard.modelData.name])
                                             }
+                                            ethRefreshTimer.restart()
                                         }
 
                                         StyledText {

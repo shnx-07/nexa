@@ -136,8 +136,8 @@ Item {
         }
         curvesList = nextList;
 
-        // Apply dynamically in background
-        applyCurveProcess.exec([
+        // Apply dynamically in background (execDetached never drops rapid updates)
+        Quickshell.execDetached([
             root.nexadBin,
             "hypr",
             "animations",
@@ -202,8 +202,8 @@ Item {
             let row = Object.assign({}, leavesList[i]);
             if (row.leaf === leaf) {
                 row[key] = val;
-                // Live Hyprland update
-                applyLeafProcess.exec([
+                // Live Hyprland update (execDetached never drops rapid clicks)
+                Quickshell.execDetached([
                     root.nexadBin,
                     "hypr",
                     "animations",
@@ -304,10 +304,9 @@ Item {
     function applyProfile(id) {
         activeProfile = id;
         activePreset = id;
-        profileProcess.command = [root.nexadBin, "hypr", "animations", "profile", id];
-        profileProcess.running = true;
-        showToast("Applied profile: " + id);
-        loadStatusTimer.restart();
+        NexaUI.NexaMotion.hyprAnimationProfile = id;
+        Quickshell.execDetached([root.nexadBin, "hypr", "animations", "profile", id]);
+        showToast("Applied & saved profile: " + id);
     }
 
     Timer {
@@ -329,10 +328,18 @@ Item {
     // MAIN CONTENT SCROLL
     // ────────────────────────────────────────────────────────────
     Flickable {
-        anchors.fill: parent
-        anchors.margins: 18
+        anchors {
+            top: parent.top
+            left: parent.left
+            right: parent.right
+            bottom: footerBar.top
+            topMargin: 18
+            leftMargin: 18
+            rightMargin: 18
+            bottomMargin: 10
+        }
         contentWidth: width
-        contentHeight: contentCol.implicitHeight + 80
+        contentHeight: contentCol.implicitHeight + 24
         boundsBehavior: Flickable.StopAtBounds
         clip: true
 
@@ -1705,91 +1712,111 @@ Item {
                     }
                 }
             }
+        }
+    }
 
-            // ────────────────────────────────────────────────────────────
-            // 5. PERSISTENCE & ACTIONS
-            // ────────────────────────────────────────────────────────────
-            RowLayout {
+    // ────────────────────────────────────────────────────────────
+    // 5. STICKY PERSISTENCE & ACTIONS FOOTER
+    // ────────────────────────────────────────────────────────────
+    Rectangle {
+        id: footerBar
+        anchors {
+            left: parent.left
+            right: parent.right
+            bottom: parent.bottom
+            leftMargin: 18
+            rightMargin: 18
+            bottomMargin: 14
+        }
+        height: 54
+        radius: root.rad(12)
+        color: NexaUI.NexaColors.surfaceContainer
+        border.width: NexaUI.NexaTokens.borderThin
+        border.color: NexaUI.NexaColors.border
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 16
+            anchors.rightMargin: 16
+            spacing: 12
+
+            Text {
                 Layout.fillWidth: true
-                spacing: 12
+                text: "Changes apply live in Hyprland. Click Commit & Save to persist across reboots."
+                font.family: NexaUI.NexaTypography.familyBody
+                font.pixelSize: 11
+                color: NexaUI.NexaColors.mutedText
+                elide: Text.ElideRight
+            }
+
+            // Reset to Default Profile
+            Rectangle {
+                implicitWidth: revertTxt.implicitWidth + 24
+                height: 36
+                radius: root.rad(18)
+                color: revHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                border.width: NexaUI.NexaTokens.borderThin
+                border.color: NexaUI.NexaColors.border
 
                 Text {
-                    text: "Changes take effect live in Hyprland immediately. Click Commit to save across reboots."
+                    id: revertTxt
+                    anchors.centerIn: parent
+                    text: "Revert to Default"
                     font.family: NexaUI.NexaTypography.familyBody
-                    font.pixelSize: 11
-                    color: NexaUI.NexaColors.mutedText
+                    font.pixelSize: 12
+                    font.bold: true
+                    color: NexaUI.NexaColors.text
                 }
 
-                Item { Layout.fillWidth: true }
+                MouseArea {
+                    id: revHov
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        root.applyProfile("fluid");
+                        root.showToast("Reverted to Fluid default profile");
+                    }
+                }
+            }
 
-                // Reset to Default Profile
-                Rectangle {
-                    implicitWidth: revertTxt.implicitWidth + 24
-                    height: 38
-                    radius: root.rad(19)
-                    color: revHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
-                    border.width: NexaUI.NexaTokens.borderThin
-                    border.color: NexaUI.NexaColors.border
+            // Commit & Persist
+            Rectangle {
+                implicitWidth: commitTxt.implicitWidth + 28
+                height: 36
+                radius: root.rad(18)
+                color: comHov.containsMouse ? NexaUI.NexaColors.text : NexaUI.NexaColors.primary
+                border.width: 0
+
+                RowLayout {
+                    anchors.centerIn: parent
+                    spacing: 6
 
                     Text {
-                        id: revertTxt
-                        anchors.centerIn: parent
-                        text: "Revert to Default"
+                        text: "󰄬"
+                        font.family: NexaUI.NexaTypography.familyIcon
+                        font.pixelSize: 14
+                        color: NexaUI.NexaColors.surface
+                    }
+
+                    Text {
+                        id: commitTxt
+                        text: "Commit & Save"
                         font.family: NexaUI.NexaTypography.familyBody
                         font.pixelSize: 12
                         font.bold: true
-                        color: NexaUI.NexaColors.text
-                    }
-
-                    MouseArea {
-                        id: revHov
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            root.applyProfile("fluid");
-                            root.showToast("Reverted to Fluid default profile");
-                        }
+                        color: NexaUI.NexaColors.surface
                     }
                 }
 
-                // Commit & Persist
-                Rectangle {
-                    implicitWidth: commitTxt.implicitWidth + 28
-                    height: 38
-                    radius: root.rad(19)
-                    color: comHov.containsMouse ? NexaUI.NexaColors.text : NexaUI.NexaColors.primary
-                    border.width: 0
-
-                    RowLayout {
-                        anchors.centerIn: parent
-                        spacing: 6
-
-                        Text {
-                            text: "󰄬"
-                            font.family: NexaUI.NexaTypography.familyIcon
-                            font.pixelSize: 14
-                            color: NexaUI.NexaColors.surface
-                        }
-
-                        Text {
-                            id: commitTxt
-                            text: "Commit & Save"
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: 12
-                            font.bold: true
-                            color: NexaUI.NexaColors.surface
-                        }
-                    }
-
-                    MouseArea {
-                        id: comHov
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            persistProcess.running = true;
-                        }
+                MouseArea {
+                    id: comHov
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        persistProcess.running = false;
+                        persistProcess.running = true;
                     }
                 }
             }
@@ -1802,7 +1829,7 @@ Item {
     Rectangle {
         id: toast
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 24
+        anchors.bottomMargin: 76
         anchors.horizontalCenter: parent.horizontalCenter
         width: toastTextItem.implicitWidth + 36
         height: 38

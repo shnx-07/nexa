@@ -362,8 +362,8 @@ PanelWindow {
         width: 660
         implicitHeight: cardCol.implicitHeight + 32
 
-        // Anchored top-right under the top bar
-        x: (root.screen ? root.screen.width : 1920) - width - 16
+        // Anchored top-left under the top bar
+        x: 16
         y: 40
 
         radius: root.rad(16)

@@ -146,13 +146,28 @@ QtObject {
     // MOTION CONFIG PERSISTENCE & ACTIONS
     // ============================================================
     function _writeMotionJson(cfg) {
-        const json = JSON.stringify(cfg, null, 2);
-        Quickshell.execDetached([
-            "sh", "-c",
-            'mkdir -p "$HOME/.config/nexa/config" && printf "%s" "$1" > "$HOME/.config/nexa/config/motion.json"',
-            "sh",
-            json
-        ]);
+        let merged = cfg;
+        try {
+            const raw = motionWatchFile.text();
+            if (raw && raw.trim().length > 0) {
+                const existing = JSON.parse(raw);
+                if (Array.isArray(existing.curves) && merged.curves === undefined) merged.curves = existing.curves;
+                if (Array.isArray(existing.leaves) && merged.leaves === undefined) merged.leaves = existing.leaves;
+                if (existing.motionScale !== undefined && merged.motionScale === undefined) merged.motionScale = existing.motionScale;
+                if (existing.reduceMotion !== undefined && merged.reduceMotion === undefined) merged.reduceMotion = existing.reduceMotion;
+                if (existing.slowMotion !== undefined && merged.slowMotion === undefined) merged.slowMotion = existing.slowMotion;
+            }
+        } catch (_) {}
+        motionWatchFile.setText(JSON.stringify(merged, null, 2));
+    }
+
+    property FileView _motionWatchFile: FileView {
+        id: motionWatchFile
+        path: Quickshell.env("HOME") + "/.config/nexa/config/motion.json"
+        watchChanges: true
+        atomicWrites: true
+        printErrors: false
+        onFileChanged: reload()
     }
 
     function savePhysicsEngine(engine, response, damping, presetName) {

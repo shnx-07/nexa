@@ -13,6 +13,8 @@ Singleton {
     property bool calendarEnabled: true
     property int calendarX: 80
     property int calendarY: 270
+    property bool waveformEnabled: true
+    property string waveformStyle: "wave"
 
     readonly property string configPath: Quickshell.env("HOME") + "/.config/nexa/config/widgets.json"
 
@@ -31,6 +33,8 @@ Singleton {
                 if (d.calendarEnabled !== undefined) root.calendarEnabled = !!d.calendarEnabled;
                 if (d.calendarX !== undefined) root.calendarX = Number(d.calendarX);
                 if (d.calendarY !== undefined) root.calendarY = Number(d.calendarY);
+                if (d.waveformEnabled !== undefined) root.waveformEnabled = !!d.waveformEnabled;
+                if (d.waveformStyle !== undefined) root.waveformStyle = String(d.waveformStyle);
             } catch (_) {}
         }
     }
@@ -46,7 +50,9 @@ Singleton {
                 clockY: root.clockY,
                 calendarEnabled: root.calendarEnabled,
                 calendarX: root.calendarX,
-                calendarY: root.calendarY
+                calendarY: root.calendarY,
+                waveformEnabled: root.waveformEnabled,
+                waveformStyle: root.waveformStyle
             }, null, 2));
         }
     }
@@ -56,6 +62,8 @@ Singleton {
     function setClockPos(x, y) { clockX = Math.round(x); clockY = Math.round(y); saveTimer.restart(); }
     function setCalendarEnabled(v) { calendarEnabled = v; saveTimer.restart(); }
     function setCalendarPos(x, y) { calendarX = Math.round(x); calendarY = Math.round(y); saveTimer.restart(); }
+    function setWaveformEnabled(v) { waveformEnabled = v; saveTimer.restart(); }
+    function setWaveformStyle(s) { waveformStyle = s; saveTimer.restart(); }
     function resetPositions() {
         clockX = 80; clockY = 80;
         calendarX = 80; calendarY = 270;

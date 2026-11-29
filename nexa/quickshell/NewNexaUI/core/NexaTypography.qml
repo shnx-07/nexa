@@ -9,10 +9,10 @@ QtObject {
     // ============================================================
     // FONT FAMILIES (Live configurable & persisted)
     // ============================================================
-    property string familyBody: "Space Grotesk, Inter, sans-serif"
-    property string familyDisplay: "Fraunces, Outfit, serif"
-    property string familyRounded: "Comfortaa, sans-serif"
-    property string familyMono: "JetBrains Mono, monospace"
+    property string familyBody: "Space Grotesk"
+    property string familyDisplay: "Fraunces"
+    property string familyRounded: "Space Grotesk"
+    property string familyMono: "JetBrains Mono"
     readonly property string familyIcon: "Symbols Nerd Font Mono"
 
     // Tabular numbers font feature map for clock/timer alignment
