@@ -12,7 +12,7 @@ require("config.plugins.hyprglass")
 require("config.plugins.dynamic_cursors")
 
 -- 3. HyprFocus: Flash / pulse animation on active window focus change
-require("config.plugins.hyprfocus")
+-- require("config.plugins.hyprfocus")
 
 -- 4. Scroll Overview: Niri-style horizontal scrolling workspace ribbon & exposé
 -- require("config.plugins.scrolloverview")

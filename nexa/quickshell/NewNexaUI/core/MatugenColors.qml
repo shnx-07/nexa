@@ -7,75 +7,75 @@ QtObject {
     id: root
 
     // Primary
-    property color primary: "#d3869b"
-    property color on_primary: "#282828"
-    property color primaryContainer: "#3c3836"
-    property color on_primary_container: "#d3869b"
+    property color primary: "#ffb877"
+    property color on_primary: "#4b2700"
+    property color primaryContainer: "#6c3a00"
+    property color on_primary_container: "#ffdcc1"
 
     // Secondary
-    property color secondary: "#83a598"
-    property color on_secondary: "#282828"
-    property color secondaryContainer: "#3c3836"
-    property color on_secondary_container: "#83a598"
+    property color secondary: "#e9bf8f"
+    property color on_secondary: "#442b07"
+    property color secondaryContainer: "#5e411b"
+    property color on_secondary_container: "#ffddb7"
 
     // Tertiary
-    property color tertiary: "#8ec07c"
-    property color on_tertiary: "#282828"
-    property color tertiaryContainer: "#504945"
-    property color on_tertiary_container: "#8ec07c"
+    property color tertiary: "#eac077"
+    property color on_tertiary: "#422d00"
+    property color tertiaryContainer: "#5e4202"
+    property color on_tertiary_container: "#ffdea9"
 
     // Background
-    property color background: "#282828"
-    property color on_background: "#ebdbb2"
+    property color background: "#1c1107"
+    property color on_background: "#f6decd"
 
     // Surface hierarchy
-    property color surface: "#282828"
-    property color surfaceDim: "#1d2021"
-    property color surfaceBright: "#665c54"
+    property color surface: "#1c1107"
+    property color surfaceDim: "#1c1107"
+    property color surfaceBright: "#45362a"
 
-    property color surfaceContainerLowest: "#1d2021"
-    property color surfaceContainerLow: "#282828"
-    property color surfaceContainer: "#3c3836"
-    property color surfaceContainerHigh: "#504945"
-    property color surfaceContainerHighest: "#665c54"
+    property color surfaceContainerLowest: "#160c04"
+    property color surfaceContainerLow: "#25190f"
+    property color surfaceContainer: "#291d12"
+    property color surfaceContainerHigh: "#35271c"
+    property color surfaceContainerHighest: "#403226"
 
     // Surface content
-    property color on_surface: "#ebdbb2"
-    property color on_surface_variant: "#a89984"
+    property color on_surface: "#f6decd"
+    property color on_surface_variant: "#d9c2b2"
 
-    property color inverseSurface: "#ebdbb2"
-    property color inverse_on_surface: "#282828"
-    property color inversePrimary: "#b16286"
+    property color inverseSurface: "#f6decd"
+    property color inverse_on_surface: "#3b2e22"
+    property color inversePrimary: "#8e4f00"
 
     // Outline
-    property color outline: "#928374"
-    property color outlineVariant: "#504945"
+    property color outline: "#a18d7e"
+    property color outlineVariant: "#534437"
     property color shadow: "#000000"
     property color scrim: "#000000"
 
     // Error
-    property color error: "#fb4934"
-    property color on_error: "#282828"
-    property color errorContainer: "#3c3836"
-    property color on_error_container: "#fb4934"
+    property color error: "#f0757f"
+    property color on_error: "#37060a"
+    property color errorContainer: "#541c21"
+    property color on_error_container: "#f8aab1"
 
     // Success
-    property color success: "#b8bb26"
-    property color on_success: "#282828"
-    property color successContainer: "#3c3836"
-    property color on_success_container: "#b8bb26"
+    property color success: "#78e29c"
+    property color on_success: "#083617"
+    property color successContainer: "#1c4a2b"
+    property color on_success_container: "#a6f2bf"
 
     // Warning
-    property color warning: "#fabd2f"
-    property color on_warning: "#282828"
-    property color warningContainer: "#3c3836"
-    property color on_warning_container: "#fabd2f"
+    property color warning: "#efc36c"
+    property color on_warning: "#372706"
+    property color warningContainer: "#4d3c19"
+    property color on_warning_container: "#f7daa1"
 
     // Info
-    property color info: "#458588"
-    property color on_info: "#282828"
-    property color infoContainer: "#3c3836"
-    property color on_info_container: "#83a598"
+    property color info: "#79cfec"
+    property color on_info: "#062b37"
+    property color infoContainer: "#1c3e4a"
+    property color on_info_container: "#a3e0f5"
 
     // Compatibility aliases
     readonly property color text: on_background

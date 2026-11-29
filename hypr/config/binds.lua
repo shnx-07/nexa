@@ -124,6 +124,7 @@ hl.bind(MOD .. " + M", hl.dsp.exec_cmd(nexad .. " hypr scratchpad music"))
 -- Controls / Quick Management Center (SUPER + C / SUPER + N)
 hl.bind(MOD .. " + C", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
 hl.bind(MOD .. " + N", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
+hl.bind(MOD .. " + grave", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
 
 -- Settings Hub (SUPER + ,)
 hl.bind(MOD .. " + comma", hl.dsp.exec_cmd(nexad .. " qs settings toggleWindow"))
