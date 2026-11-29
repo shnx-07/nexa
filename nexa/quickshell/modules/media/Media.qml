@@ -550,6 +550,8 @@ Item {
     }
 
     onPlayerChanged: {
+        seekGrace = false
+        livePosition = position
         if (root.playing) {
             root.pauseTimeoutExpired = false
             pauseExpiryTimer.stop()
@@ -806,26 +808,66 @@ Item {
 
     readonly property real progress:
         duration > 0
-        ? Math.max(0, Math.min(1, position / duration))
+        ? Math.max(0, Math.min(1, livePosition / duration))
         : 0
 
     property bool seeking: false
     property real seekPosition: 0
+    property real livePosition: 0
+    property bool seekGrace: false
+    property int _pollTick: 0
+
+    onPositionChanged: {
+        if (!seeking && !seekGrace) {
+            livePosition = position
+        }
+    }
 
     readonly property real displayedPosition:
-        seeking ? seekPosition : position
+        seeking ? seekPosition : livePosition
 
     readonly property real displayedProgress:
         duration > 0
         ? Math.max(0, Math.min(1, displayedPosition / duration))
         : 0
 
+    Timer {
+        id: mediaSeekGraceTimer
+        interval: 1500
+        repeat: false
+        onTriggered: {
+            root.seekGrace = false
+            if (!mediaPosPollProc.running) mediaPosPollProc.running = true
+        }
+    }
+
+    Process {
+        id: mediaPosPollProc
+        command: ["playerctl", "position"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const v = parseFloat(this.text.trim())
+                if (!isNaN(v) && v >= 0 && !root.seeking && !root.seekGrace) {
+                    root.livePosition = root.duration > 0 ? Math.min(root.duration, v) : v
+                }
+            }
+        }
+    }
+
     // Position refresh timer
     Timer {
         interval: 500
         repeat: true
-        running: root.available && root.playing && (root.player && root.player.positionSupported) && !root.seeking
-        onTriggered: if (root.player) root.player.positionChanged()
+        running: root.available && root.playing && !root.seeking
+        onTriggered: {
+            if (!root.seekGrace && root.duration > 0) {
+                root.livePosition = Math.min(root.duration, root.livePosition + 0.5)
+            }
+            root._pollTick++
+            if (root._pollTick % 6 === 0 && !root.seekGrace && !mediaPosPollProc.running) {
+                mediaPosPollProc.running = true
+            }
+        }
     }
 
     // Helpers
@@ -847,7 +889,10 @@ Item {
     }
 
     function togglePlaying() {
-        if (available && player.canTogglePlaying) player.togglePlaying()
+        if (!available) return
+        if (player.canTogglePlaying) player.togglePlaying()
+        else if (playing && player.canPause) player.pause()
+        else if (!playing && player.canPlay) player.play()
     }
 
     function next() {
@@ -866,9 +911,11 @@ Item {
             seeking = false
             return
         }
-        player.position = seekPosition
+        livePosition = seekPosition
+        seekGrace = true
+        mediaSeekGraceTimer.restart()
+        Quickshell.execDetached(["playerctl", "position", seekPosition.toFixed(2)])
         seeking = false
-        player.positionChanged()
     }
 
     // ============================================================

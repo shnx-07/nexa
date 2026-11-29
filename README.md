@@ -161,7 +161,12 @@ nexa status
 
 ### 🔍 Spotlight Search & App Launcher (`Super + Space`)
 - **Instant Search:** Fuzzy app and file search powered by the `nexad` Rust backend.
-- **Full App Drawer (`Super + A`):** High-density categorized view of all installed software (Development, Media, Office, Utilities).
+- **Full App Drawer (`Super + Shift + Space`):** High-density categorized view of all installed software (Development, Media, Office, Utilities).
+- **Quick Float & Center (`Super + A`):** Toggles floating mode on the active window, resizes it to `1000×660`, and centers it.
+
+### 🎵 GPU Desktop Waveforms & Media Controls
+- **4 Audio-Reactive Waveform Styles:** Choose between **Classic**, **Bars**, **Ribbon**, and **Edge Aura** in **Settings → Widgets**, powered by precompiled `.frag.qsb` GPU shaders.
+- **Live MPRIS Seek & Marquee:** Interactive seek bar and smooth back-and-forth marquee track info across both the Dynamic Island and TopBar Music Popup.
 
 ### 🔒 Cyber-Glass Lock Screen & Custom Avatars
 - **Sleek Login Screen:** Ambient blurred background with an animated glowing halo ring around your profile avatar that pulses with theme accents when typing passwords.

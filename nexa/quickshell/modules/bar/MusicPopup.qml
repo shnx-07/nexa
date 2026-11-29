@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Qt5Compat.GraphicalEffects
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import "../../NewNexaUI" as NexaUI
 import "../../services" as Services
@@ -48,13 +49,57 @@ PanelWindow {
     readonly property string playerName: player ? (player.identity || "Player") : "No Player"
     property bool seeking: false
     property real seekPos: 0
-    readonly property real shownPos: seeking ? seekPos : trackPos
+    property real livePos: 0
+    property bool seekGrace: false
+    readonly property real shownPos: seeking ? seekPos : livePos
 
+    onTrackPosChanged: {
+        if (!seeking && !seekGrace) {
+            livePos = trackPos;
+        }
+    }
+    onPlayerChanged: {
+        seekGrace = false;
+        livePos = trackPos;
+    }
+
+    Timer {
+        id: seekGraceTimer
+        interval: 1500
+        repeat: false
+        onTriggered: {
+            root.seekGrace = false;
+            if (!posPollProc.running) posPollProc.running = true;
+        }
+    }
+
+    Process {
+        id: posPollProc
+        command: ["playerctl", "position"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const v = parseFloat(this.text.trim());
+                if (!isNaN(v) && v >= 0 && !root.seeking && !root.seekGrace) {
+                    root.livePos = root.trackLen > 0 ? Math.min(root.trackLen, v) : v;
+                }
+            }
+        }
+    }
+
+    property int _pollTick: 0
     Timer {
         interval: 500
         repeat: true
-        running: root.visible && Services.Media.isPlaying && root.player !== null && root.player.positionSupported && !root.seeking
-        onTriggered: if (root.player) root.player.positionChanged()
+        running: root.visible && Services.Media.isPlaying && root.player !== null && !root.seeking
+        onTriggered: {
+            if (!root.seekGrace && root.trackLen > 0) {
+                root.livePos = Math.min(root.trackLen, root.livePos + 0.5);
+            }
+            root._pollTick++;
+            if (root._pollTick % 6 === 0 && !root.seekGrace && !posPollProc.running) {
+                posPollProc.running = true;
+            }
+        }
     }
 
     MouseArea { anchors.fill: parent; onClicked: root.close() }
@@ -426,7 +471,10 @@ PanelWindow {
                                 onReleased: mouse => {
                                     if (root.seeking && seekBarArea.canSeekNow) {
                                         updateSeek(mouse.x);
-                                        root.player.position = root.seekPos;
+                                        root.livePos = root.seekPos;
+                                        root.seekGrace = true;
+                                        seekGraceTimer.restart();
+                                        Quickshell.execDetached(["playerctl", "position", root.seekPos.toFixed(2)]);
                                     }
                                     root.seeking = false;
                                 }

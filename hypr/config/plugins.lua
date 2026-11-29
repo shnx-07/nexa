@@ -15,6 +15,6 @@ require("config.plugins.dynamic_cursors")
 require("config.plugins.hyprfocus")
 
 -- 4. Scroll Overview: Niri-style horizontal scrolling workspace ribbon & exposé
-require("config.plugins.scrolloverview")
+-- require("config.plugins.scrolloverview")
 
 
