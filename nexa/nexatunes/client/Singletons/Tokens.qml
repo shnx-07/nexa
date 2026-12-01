@@ -255,7 +255,21 @@ Singleton {
         var next = ({});
         try {
             const txt = paletteFile.text();
-            next = txt && txt.length ? (JSON.parse(txt) || {}) : {};
+            const parsed = txt && txt.length ? (JSON.parse(txt) || {}) : {};
+            const c = (parsed && parsed.colors && typeof parsed.colors === "object") ? parsed.colors : parsed;
+            if (c && typeof c === "object") {
+                next = {
+                    surface: c.surface || "",
+                    surfaceContainerLow: c.surfaceContainerLow || c.surface_container_low || "",
+                    onSurface: c.onSurface || c.on_surface || "",
+                    onSurfaceVariant: c.onSurfaceVariant || c.on_surface_variant || "",
+                    inverseSurface: c.inverseSurface || c.inverse_surface || "",
+                    inverseOnSurface: c.inverseOnSurface || c.inverse_on_surface || "",
+                    primary: c.primary || "",
+                    secondary: c.secondary || "",
+                    error: c.error || ""
+                };
+            }
         } catch (e) {
             next = {};
         }
@@ -348,7 +362,7 @@ Singleton {
     }
     FileView {
         id: paletteFile
-        path: (Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache")) + "/nexa/colors.json"
+        path: (Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache")) + "/nexa/theme/wallpaper-canonical.json"
         blockLoading: true
         watchChanges: true
         printErrors: false

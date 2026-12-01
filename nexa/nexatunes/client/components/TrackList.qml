@@ -81,6 +81,7 @@ Item {
         reuseItems: true
         cacheBuffer: Math.max(0, Math.round(height * 1.5))
         boundsBehavior: Flickable.StopAtBounds
+                SmoothScroll {}
         rows: root.items
         rowKey: (row) => row.video_id
         header: (root.showHeader || root.header) ? listHead : null

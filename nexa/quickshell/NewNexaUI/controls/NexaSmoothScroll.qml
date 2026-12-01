@@ -18,10 +18,10 @@ Item {
     property bool horizontal: false
 
     // Geometry matches the visible viewport of the Flickable so WheelHandler covers the full interactive area
-    x: flickable ? flickable.contentX : 0
-    y: flickable ? flickable.contentY : 0
-    width: flickable ? flickable.width : 0
-    height: flickable ? flickable.height : 0
+    x: flickable ? flickable.originX : 0
+    y: flickable ? flickable.originY : 0
+    width: flickable ? Math.max(flickable.width, flickable.contentWidth) : 0
+    height: flickable ? Math.max(flickable.height, flickable.contentHeight) : 0
     z: 9999
 
     // Mouse wheel notch settings
@@ -31,7 +31,7 @@ Item {
     property real lastWheelTime: 0
 
     // Touchpad kinetic physics settings
-    property real touchpadMultiplier: 1.5
+    property real touchpadMultiplier: 2.0
     property real touchpadFriction: 3.2
     property real touchVelocity: 0
     property var touchSamples: []
@@ -155,7 +155,7 @@ Item {
                 }
 
                 // Phase 2 (or active pixel motion): Fingers moving on touchpad
-                if (event.phase === 2 || rawDelta !== 0) {
+                if (event.phase === 2 || event.phase === 4 || rawDelta !== 0) {
                     frameDriver.running = false
                     root.touchVelocity = 0
 

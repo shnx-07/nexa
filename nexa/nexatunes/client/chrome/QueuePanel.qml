@@ -379,6 +379,7 @@ Item {
                 reuseItems: true
                 cacheBuffer: Math.max(0, Math.round(height * 1.5))
                 boundsBehavior: Flickable.StopAtBounds
+                SmoothScroll {}
                 spacing: Style.sp(1)
                 model: root.matchItems
                 delegate: QueueRow {

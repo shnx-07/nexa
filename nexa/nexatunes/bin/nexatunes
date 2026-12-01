@@ -15,4 +15,5 @@ if ! pgrep -x nexatunesd >/dev/null 2>&1; then
     done
 fi
 
-exec qs -p "$BASE_DIR/client/shell.qml" "$@"
+qs -p "$BASE_DIR/client/shell.qml" "$@" || true
+"$BASE_DIR/bin/nexatunes-cli" quit >/dev/null 2>&1 || pkill -TERM -x nexatunesd 2>/dev/null || true

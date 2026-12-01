@@ -114,6 +114,7 @@ Item {
         reuseItems: true
         cacheBuffer: Math.max(0, Math.round(height * 1.5))
         boundsBehavior: Flickable.StopAtBounds
+                SmoothScroll {}
         topMargin: 0
         bottomMargin: Style.sp(20)
         // The full grid clears while a fresh query resolves, mirroring the Svelte loading branch;

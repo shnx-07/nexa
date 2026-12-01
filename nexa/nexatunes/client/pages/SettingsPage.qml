@@ -541,7 +541,8 @@ Item {
             }
 
             Flickable {
-                id: scroll
+
+                SmoothScroll {}                id: scroll
                 anchors.fill: parent
                 visible: page.loaded
                 clip: true

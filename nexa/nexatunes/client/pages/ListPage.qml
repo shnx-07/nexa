@@ -58,6 +58,7 @@ Item {
         reuseItems: true
         cacheBuffer: Math.max(0, Math.round(height * 1.5))
         boundsBehavior: Flickable.StopAtBounds
+                SmoothScroll {}
         readonly property int cols: Math.max(2, Math.floor(width / (Style.cardW + Style.sp(4))))
         cellWidth: Math.floor(width / grid.cols)
         cellHeight: grid.cellWidth + Style.sp(16)

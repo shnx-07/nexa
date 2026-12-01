@@ -21,7 +21,7 @@
   "battery_time_to_empty": 0,
   "wifi_connected": true,
   "wifi_ssid": "Excitel_555 5G",
-  "wifi_signal": 69,
+  "wifi_signal": 67,
   "wifi_has_internet": true,
   "bluetooth_connected": false,
   "bluetooth_device_name": "",
@@ -31,5 +31,5 @@
   "power_saver_active": false,
   "power_profile": "balanced",
   "dynamic_optics_reduction": true,
-  "timestamp": 1796097853
+  "timestamp": 1796100521
 }

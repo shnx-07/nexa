@@ -408,7 +408,8 @@ Rectangle {
 
             // --- scrolling nav body ---------------------------------------------------------
             Flickable {
-                Layout.fillWidth: true
+
+                SmoothScroll {}                Layout.fillWidth: true
                 Layout.fillHeight: true
                 contentHeight: nav.implicitHeight
                 clip: true

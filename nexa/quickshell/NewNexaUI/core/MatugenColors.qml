@@ -7,49 +7,49 @@ QtObject {
     id: root
 
     // Primary
-    property color primary: "#f2c000"
-    property color on_primary: "#3d2f00"
-    property color primaryContainer: "#584400"
-    property color on_primary_container: "#ffe08e"
+    property color primary: "#ffba48"
+    property color on_primary: "#442b00"
+    property color primaryContainer: "#614000"
+    property color on_primary_container: "#ffddb0"
 
     // Secondary
-    property color secondary: "#d3c78e"
-    property color on_secondary: "#373006"
-    property color secondaryContainer: "#4f471b"
-    property color on_secondary_container: "#f0e3a8"
+    property color secondary: "#dfc38c"
+    property color on_secondary: "#3e2e04"
+    property color secondaryContainer: "#574419"
+    property color on_secondary_container: "#fcdfa6"
 
     // Tertiary
-    property color tertiary: "#cbca80"
-    property color on_tertiary: "#323200"
-    property color tertiaryContainer: "#49490b"
-    property color on_tertiary_container: "#e8e799"
+    property color tertiary: "#dbc679"
+    property color on_tertiary: "#3a3000"
+    property color tertiaryContainer: "#544603"
+    property color on_tertiary_container: "#f9e292"
 
     // Background
-    property color background: "#181306"
-    property color on_background: "#ede1ca"
+    property color background: "#1a1206"
+    property color on_background: "#f2e0ca"
 
     // Surface hierarchy
-    property color surface: "#181306"
-    property color surfaceDim: "#181306"
-    property color surfaceBright: "#3f3928"
+    property color surface: "#1a1206"
+    property color surfaceDim: "#1a1206"
+    property color surfaceBright: "#423729"
 
-    property color surfaceContainerLowest: "#120e03"
-    property color surfaceContainerLow: "#201b0d"
-    property color surfaceContainer: "#251f11"
-    property color surfaceContainerHigh: "#2f291a"
-    property color surfaceContainerHighest: "#3b3424"
+    property color surfaceContainerLowest: "#150d03"
+    property color surfaceContainerLow: "#231a0d"
+    property color surfaceContainer: "#271e11"
+    property color surfaceContainerHigh: "#32281a"
+    property color surfaceContainerHighest: "#3e3324"
 
     // Surface content
-    property color on_surface: "#ede1ca"
-    property color on_surface_variant: "#d0c5af"
+    property color on_surface: "#f2e0ca"
+    property color on_surface_variant: "#d5c4af"
 
-    property color inverseSurface: "#ede1ca"
-    property color inverse_on_surface: "#363020"
-    property color inversePrimary: "#755b00"
+    property color inverseSurface: "#f2e0ca"
+    property color inverse_on_surface: "#392f20"
+    property color inversePrimary: "#805600"
 
     // Outline
-    property color outline: "#99907b"
-    property color outlineVariant: "#4d4635"
+    property color outline: "#9d8e7c"
+    property color outlineVariant: "#514535"
     property color shadow: "#000000"
     property color scrim: "#000000"
 

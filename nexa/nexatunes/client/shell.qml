@@ -86,6 +86,18 @@ ShellRoot {
             property: "uiScale"
             value: Tokens.uiScaleFor(win.screen && win.screen.name ? win.screen.name : "")
         }
+        onClosed: {
+            if (!appRoot.miniOpen) {
+                Daemon.call("quit").catch(() => {});
+                Qt.quit();
+            }
+        }
+        onVisibleChanged: {
+            if (!win.visible && !appRoot.miniOpen) {
+                Daemon.call("quit").catch(() => {});
+                Qt.quit();
+            }
+        }
         App { id: appRoot; anchors.fill: parent }
     }
 
