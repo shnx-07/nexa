@@ -69,7 +69,7 @@ Singleton {
 
     // ── 3-LANE LAYOUT ──
     readonly property var defaultLanes: ({
-        left:   ["launcher", "workspaces", "notifications", "volume"],
+        left:   ["launcher", "workspaces", "notifications", "volume", "brightness"],
         center: ["clock"],
         right:  ["music", "battery", "wifi", "bluetooth", "settings", "power"]
     })
@@ -79,6 +79,7 @@ Singleton {
         { id: "workspaces",    label: "Workspaces",    glyph: "󰖲", desc: "Hyprland workspace strip",   hideable: false },
         { id: "notifications", label: "Notifications", glyph: "󰂚", desc: "Notification center popup",  hideable: true },
         { id: "volume",        label: "Volume",        glyph: "󰕾", desc: "Audio volume & mic popup",   hideable: true },
+        { id: "brightness",    label: "Brightness",    glyph: "󰃠", desc: "Display brightness popup",   hideable: true },
         { id: "clock",         label: "Clock",         glyph: "󰥔", desc: "Time, date & weather popup", hideable: true },
         { id: "music",         label: "Now Playing",   glyph: "󰎈", desc: "Media playback popup",       hideable: true },
         { id: "cpu",           label: "CPU",           glyph: "󰍛", desc: "Processor load",             hideable: true },
@@ -91,7 +92,7 @@ Singleton {
     ]
 
     property var lanes: ({
-        left:   ["launcher", "workspaces", "notifications", "volume"],
+        left:   ["launcher", "workspaces", "notifications", "volume", "brightness"],
         center: ["clock"],
         right:  ["music", "battery", "wifi", "bluetooth", "settings", "power"]
     })
@@ -166,6 +167,7 @@ Singleton {
                     const hasWidget = (id) => l.indexOf(id) >= 0 || c.indexOf(id) >= 0 || r.indexOf(id) >= 0 || hidden.indexOf(id) >= 0;
                     if (!hasWidget("notifications")) l.push("notifications");
                     if (!hasWidget("volume")) l.push("volume");
+                    if (!hasWidget("brightness")) l.push("brightness");
                     root.lanes = { left: l, center: c, right: r };
                 }
                 if (Array.isArray(d.hidden_widgets)) {

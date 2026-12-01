@@ -46,6 +46,7 @@ Item {
 
         path: Quickshell.env("HOME") + "/.cache/nexa/notifications.json"
         watchChanges: true
+        printErrors: false
 
         onFileChanged: reload()
         onLoaded: root.loadState()

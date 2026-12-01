@@ -1,10 +1,13 @@
 {
-  "rounding": 8,
-  "nexa_rounding": 8,
+  "specular_highlight": false,
+  "specular_intensity": 0,
+  "surface_gradient": false,
+  "gradient_intensity": 0,
+  "contact_shadow": false,
+  "shadow_blur": 0,
+  "rounding": 0,
+  "gaps_in": 5,
+  "gaps_out": 18,
   "border_size": 1,
-  "style": "standard",
-  "shadow_enabled": false,
-  "shadow_range": 30,
-  "dim_inactive": false,
-  "dim_strength": 0.0
+  "nexa_rounding": 0
 }

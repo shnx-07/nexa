@@ -1,0 +1,4 @@
+module Nexa.Picker
+plugin nexapickerplugin
+classname Nexa_PickerPlugin
+typeinfo nexapicker.qmltypes

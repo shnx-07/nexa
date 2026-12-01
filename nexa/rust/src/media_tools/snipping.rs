@@ -39,63 +39,7 @@ fn timestamp() -> String {
     crate::core::system::format_timestamp(now as i64)
 }
 
-fn configured_snipping_tool() -> String {
-    let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let cfg_path = PathBuf::from(&home).join(".config/nexa/config/recorder.json");
-    let Ok(raw) = fs::read_to_string(cfg_path) else {
-        return "simple".to_string();
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return "simple".to_string();
-    };
-    val.get("snippingTool")
-        .and_then(|v| v.as_str())
-        .unwrap_or("simple")
-        .to_string()
-}
-
-fn launch_nexashot() {
-    let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let local_bin = PathBuf::from(&home).join(".local/bin/nexa-shot");
-    let spawn_res = if local_bin.exists() {
-        Command::new(&local_bin)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-    } else {
-        let qs_dir = PathBuf::from(&home).join(".config/nexa/quickshell/nexashot");
-        Command::new("qs")
-            .arg("-p")
-            .arg(&qs_dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-    };
-
-    match spawn_res {
-        Ok(_) => print_json(&SnippingResponse {
-            success: true,
-            action: "capture",
-            path: None,
-            message: "Launched Nexashot".to_string(),
-        }),
-        Err(error) => print_json(&SnippingResponse {
-            success: false,
-            action: "capture",
-            path: None,
-            message: format!("Failed to launch Nexashot: {error}"),
-        }),
-    }
-}
-
 pub fn capture() {
-    if configured_snipping_tool() == "nexashot" {
-        launch_nexashot();
-        return;
-    }
-
     // ============================================================
     // SELECT REGION
     // ============================================================

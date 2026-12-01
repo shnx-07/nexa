@@ -34,6 +34,7 @@ PanelWindow {
         id: statusFile
         path: Quickshell.env("HOME") + "/.cache/nexa/recorder-status.json"
         watchChanges: true
+        printErrors: false
         onFileChanged: reload()
         onLoaded: {
             try {

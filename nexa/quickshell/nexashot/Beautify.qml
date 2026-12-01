@@ -660,7 +660,7 @@ Item {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "<b>" + beautify.userName + "</b><font color=\"#f5b53f\">@RyokuArch</font>"
+                    text: "<b>" + beautify.userName + "</b><font color=\"#f5b53f\">@NexaArch</font>"
                     textFormat: Text.StyledText
                     color: "#ffffff"
                     font.family: Theme.ui

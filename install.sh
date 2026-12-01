@@ -110,6 +110,7 @@ PACMAN_PACKAGES=(
     gdb
     pkgconf
     cmake
+    ninja
     meson
     cpio
     openssl
@@ -126,8 +127,11 @@ PACMAN_PACKAGES=(
     pipewire-alsa
     playerctl
     mpv
+    yt-dlp
     cava
     ffmpeg
+    webkit2gtk-4.1
+    libappindicator-gtk3
 
     # Hardware, Power & Network
     brightnessctl
@@ -146,6 +150,8 @@ PACMAN_PACKAGES=(
     wf-recorder
     wl-clipboard
     cliphist
+    tesseract
+    tesseract-data-eng
 
     # Qt Frameworks & Theming
     qt5-wayland
@@ -253,6 +259,8 @@ CONFIG_TARGETS=(
     "mimeapps.list"
     "nvim"
     "starship.toml"
+    "mpd"
+    "rmpc"
     "chrome-flags.conf"
     "chromium-flags.conf"
     "brave-flags.conf"
@@ -312,17 +320,16 @@ is_lazyvim_installed() {
 }
 
 if [ -d "$DOTFILES_DIR/nvim" ]; then
-    if is_lazyvim_installed; then
-        log_info "LazyVim detected. Deploying NEXA IDE configurations to ~/.config/nvim (overriding defaults)..."
-        mkdir -p "$HOME/.config/nvim"
-        cp -a "$DOTFILES_DIR/nvim/." "$HOME/.config/nvim/"
-        log_success "NEXA LazyVim IDE configuration deployed and overridden successfully."
-    else
-        log_warn "LazyVim is not installed. Skipping ~/.config/nvim deployment."
-        log_info "To install LazyVim and deploy NEXA IDE configuration:"
-        log_info "  1. git clone https://github.com/LazyVim/starter ~/.config/nvim"
-        log_info "  2. cp -a $DOTFILES_DIR/nvim/. ~/.config/nvim/"
+    if ! is_lazyvim_installed; then
+        log_info "Bootstrapping LazyVim starter to ~/.config/nvim..."
+        rm -rf "$HOME/.config/nvim"
+        git clone --depth 1 https://github.com/LazyVim/starter "$HOME/.config/nvim" >/dev/null 2>&1 || true
+        rm -rf "$HOME/.config/nvim/.git"
     fi
+    log_info "Deploying NEXA IDE configurations to ~/.config/nvim..."
+    mkdir -p "$HOME/.config/nvim"
+    cp -a "$DOTFILES_DIR/nvim/." "$HOME/.config/nvim/"
+    log_success "NEXA LazyVim IDE configuration deployed."
 fi
 
 # Deploy .zshrc
@@ -345,6 +352,8 @@ chmod +x "$HOME"/.config/hypr/scripts/* 2>/dev/null || true
 mkdir -p "$HOME/.local/bin"
 mkdir -p "$HOME/.local/share/applications"
 ln -sf "$HOME/.config/nexa/scripts/nexa-avatar.sh" "$HOME/.local/bin/nexa-avatar" 2>/dev/null || true
+ln -sf "$HOME/.config/nexa/nexatunes/bin/nexatunes" "$HOME/.local/bin/nexatunes" 2>/dev/null || true
+ln -sf "$HOME/.config/nexa/nexatunes/bin/nexatunes-qml" "$HOME/.local/bin/nexatunes-qml" 2>/dev/null || true
 
 # Deploy custom utilities and desktop entries
 if [ -f "$DOTFILES_DIR/bin/yazi" ]; then
@@ -381,7 +390,9 @@ for conf_file in \
     "$HOME/.config/nexa/config/slideshow.json" \
     "$HOME/.config/nexa/config/theme.conf" \
     "$HOME/.config/qt5ct/qt5ct.conf" \
-    "$HOME/.config/qt6ct/qt6ct.conf"; do
+    "$HOME/.config/qt6ct/qt6ct.conf" \
+    "$HOME/.config/nexa/config/settings-state.json" \
+    "$HOME/.config/nexa/nexatunes/desktop/nexatunes.desktop"; do
     if [ -f "$conf_file" ]; then
         sed -i "s|/home/[^/]*|$HOME|g" "$conf_file" 2>/dev/null || true
     fi
@@ -397,6 +408,7 @@ log_step "Configuring SDDM Display Manager & Themes"
 if command -v sddm >/dev/null 2>&1; then
     log_info "Setting up SDDM configuration directories..."
     sudo mkdir -p /etc/sddm.conf.d
+    sudo rm -f /etc/sddm.conf.d/10-ryoku-wayland.conf /etc/sddm.conf.d/99-ryoku.conf 2>/dev/null || true
     sudo mkdir -p /usr/share/sddm/themes
 
     # Configure SDDM to run natively on Wayland with layer-shell integration
@@ -489,6 +501,27 @@ else
     log_warn "Rust backend directory ~/.config/nexa/rust not found. Skipping build."
 fi
 
+# Build Nexa.Picker C++ QML plugin for the current Qt6 version
+if [ -d "$HOME/.config/nexa/cpp/nexa_picker" ]; then
+    log_step "Building Nexa.Picker QML Plugin"
+    PICKER_DIR="$HOME/.config/nexa/cpp/nexa_picker"
+    rm -rf "$PICKER_DIR/build"
+    if cmake -S "$PICKER_DIR" -B "$PICKER_DIR/build" -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build "$PICKER_DIR/build"; then
+        mkdir -p "$HOME/.config/nexa/quickshell/Nexa/Picker"
+        cp -a "$PICKER_DIR/build/Nexa/Picker/"* "$HOME/.config/nexa/quickshell/Nexa/Picker/"
+        rm -rf "$PICKER_DIR/build"
+        log_success "Nexa.Picker QML plugin built and installed."
+    else
+        log_warn "Nexa.Picker build failed; falling back to bundled plugin if present."
+    fi
+fi
+
+# Build and install NexaTunes music daemon & binaries
+if [ -x "$HOME/.config/nexa/scripts/nexa-install-tunes.sh" ] && [ ! -x "$HOME/.config/nexa/nexatunes/bin/nexatunesd" ]; then
+    log_step "Building NexaTunes Music System"
+    bash "$HOME/.config/nexa/scripts/nexa-install-tunes.sh" || log_warn "NexaTunes build failed; you can retry later with ~/.config/nexa/scripts/nexa-install-tunes.sh"
+fi
+
 # ------------------------------------------------------------------------------
 # 9. Setup Hyprland Plugins (hyprpm)
 # ------------------------------------------------------------------------------
@@ -573,6 +606,11 @@ if command -v xdg-mime >/dev/null 2>&1; then
 fi
 
 log_success "System services and optimizations configured."
+
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -x "$HOME/.config/nexa/scripts/nexa.sh" ]; then
+    log_info "Active Wayland session detected — starting NEXA..."
+    bash "$HOME/.config/nexa/scripts/nexa.sh" restart || true
+fi
 
 # ------------------------------------------------------------------------------
 # 11. Installation Complete

@@ -334,6 +334,7 @@ Item {
         id: quotesFile8
         path: root.quotesPath8
         watchChanges: true
+        printErrors: false
         onFileChanged: quotesFile8.reload()
         onLoaded: root.reloadQuotes8()
     }
@@ -1005,7 +1006,7 @@ Item {
 
     // Ryoku pushed an update (UpdateWidget's 6h poll flipped to available)
     readonly property bool upd7: theme.omarchyUpdateAvail === true
-    onUpd7Changed: if (armed7 && upd7) pushText("UPDATE READY", "RYOKU", 1, "long")
+    onUpd7Changed: if (armed7 && upd7) pushText("UPDATE READY", "NEXA", 1, "long")
 
     // do-not-disturb toggled
     readonly property bool dnd7: theme.notifSilenced === true

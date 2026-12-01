@@ -24,7 +24,7 @@ local MOD = "SUPER"
 local terminal = TERMINAL or "kitty"
 local fileManager = FILE_MANAGER or "dolphin"
 local browser = BROWSER or "zen-browser"
-local music = MUSIC or "spotify"
+local music = MUSIC or "nexatunes"
 
 -- Path to the compiled Nexa Rust backend binary (standard XDG ~/.config/nexa)
 local home = os.getenv("HOME") or ""

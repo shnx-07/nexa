@@ -47,6 +47,8 @@ PanelWindow {
         }
     }
 
+    readonly property int autoCount: Math.max(16, Math.min(128, Math.round((mainBars.width > 0 ? mainBars.width : (Screen.width || 1920)) / 25.2)))
+
     // Main GPU-shaded bars raised slightly above bottom edge
     ShaderVisualizer {
         id: mainBars
@@ -58,21 +60,22 @@ PanelWindow {
             leftMargin: 0
             rightMargin: 0
         }
-        height: parent.height * 0.65
-        opacity: root.reveal * 0.90
+        height: parent.height * 0.65 + 36
+        maxLength: parent.height * 0.65
+        opacity: root.reveal * 0.92
         active: root.isPlaying
         continuous: false
         mirrored: false
         curve: 1.0
         alignment: "end"
-        count: 64
-        spacing: 10
-        minLength: 3
+        count: root.autoCount
+        spacing: 12
+        minLength: 8
         radiusRatio: 0.5
-        rise: 0.65
-        fall: root.isPlaying ? 0.35 : 0.06
-        edgeFade: false
-        tintStrength: 0.22
+        rise: 0.68
+        fall: root.isPlaying ? 0.32 : 0.06
+        edgeFade: true
+        tintStrength: 0.18
         color: NexaUI.NexaColors.primary
     }
 
@@ -81,11 +84,11 @@ PanelWindow {
         anchors.fill: mainBars
         source: mainBars
         z: -1
-        opacity: root.reveal * 0.65
+        opacity: root.reveal * 0.34
         blurEnabled: true
-        blur: 0.8
-        blurMax: 28
-        brightness: 0.2
+        blur: 0.45
+        blurMax: 16
+        brightness: 0.0
     }
 
     // Mirrored reflection underneath
@@ -96,21 +99,21 @@ PanelWindow {
             top: mainBars.bottom
             topMargin: 2
         }
-        height: 36
-        opacity: root.reveal * 0.18
+        height: 28
+        opacity: root.reveal * 0.16
         active: root.isPlaying
         continuous: false
         mirrored: false
         curve: 1.0
         alignment: "start"
-        count: 64
-        spacing: 10
-        minLength: 2
+        count: root.autoCount
+        spacing: 12
+        minLength: 4
         radiusRatio: 0.5
-        rise: 0.65
-        fall: root.isPlaying ? 0.35 : 0.06
-        edgeFade: false
-        tintStrength: 0.10
+        rise: 0.68
+        fall: root.isPlaying ? 0.32 : 0.06
+        edgeFade: true
+        tintStrength: 0.08
         color: NexaUI.NexaColors.primary
     }
 }

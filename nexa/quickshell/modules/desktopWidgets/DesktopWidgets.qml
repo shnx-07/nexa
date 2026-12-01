@@ -4,17 +4,31 @@ import Quickshell
 import Quickshell.Wayland
 import "../../NewNexaUI" as NexaUI
 import "../../services" as Services
+import "music" as MusicMod
+import "aio" as AioMod
+import "stats" as StatsMod
+import "weather" as WeatherMod
+import "notes" as NotesMod
+import "dayprogress" as DayMod
 
 PanelWindow {
     id: root
 
     WlrLayershell.layer: WlrLayer.Bottom
     WlrLayershell.namespace: "nexa-desktop-widgets"
+    WlrLayershell.keyboardFocus: notesWidget.editing ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
 
     anchors { top: true; bottom: true; left: true; right: true }
-    visible: Services.WidgetsConfig.clockEnabled || Services.WidgetsConfig.calendarEnabled
+    visible: Services.WidgetsConfig.clockEnabled
+        || Services.WidgetsConfig.calendarEnabled
+        || Services.WidgetsConfig.musicEnabled
+        || Services.WidgetsConfig.aioEnabled
+        || Services.WidgetsConfig.statsEnabled
+        || Services.WidgetsConfig.weatherEnabled
+        || Services.WidgetsConfig.notesEnabled
+        || Services.WidgetsConfig.dayProgressEnabled
 
     SystemClock { id: sysClock; precision: SystemClock.Minutes }
     readonly property date now: sysClock.date
@@ -50,6 +64,8 @@ PanelWindow {
         visible: Services.WidgetsConfig.clockEnabled
         x: Services.WidgetsConfig.clockX
         y: Services.WidgetsConfig.clockY
+        scale: Services.WidgetsConfig.clockScale
+        transformOrigin: Item.TopLeft
         width: clockCol.implicitWidth + 24
         height: clockCol.implicitHeight + 16
 
@@ -121,6 +137,8 @@ PanelWindow {
         visible: Services.WidgetsConfig.calendarEnabled
         x: Services.WidgetsConfig.calendarX
         y: Services.WidgetsConfig.calendarY
+        scale: Services.WidgetsConfig.calendarScale
+        transformOrigin: Item.TopLeft
         width: 280
         height: 290
         radius: NexaUI.NexaTokens.radiusLg
@@ -229,5 +247,83 @@ PanelWindow {
                 color: NexaUI.NexaColors.mutedText
             }
         }
+    }
+
+    component DragArea: MouseArea {
+        property var onCommit: null
+        z: -1
+        anchors.fill: parent
+        enabled: !Services.WidgetsConfig.locked
+        cursorShape: enabled ? Qt.OpenHandCursor : Qt.ArrowCursor
+        drag.target: parent
+        drag.minimumX: 0
+        drag.minimumY: 0
+        drag.maximumX: Math.max(0, root.width - parent.width)
+        drag.maximumY: Math.max(0, root.height - parent.height)
+        onReleased: if (onCommit) onCommit(parent.x, parent.y)
+    }
+
+    // 3. MUSIC WIDGET
+    MusicMod.MusicWidget {
+        id: musicWidget
+        visible: Services.WidgetsConfig.musicEnabled
+        active: visible
+        s: Services.WidgetsConfig.musicScale
+        x: Services.WidgetsConfig.musicX
+        y: Services.WidgetsConfig.musicY
+        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setMusicPos(wx, wy) }
+    }
+
+    // 4. ALL-IN-ONE WIDGET
+    AioMod.AioWidget {
+        id: aioWidget
+        visible: Services.WidgetsConfig.aioEnabled
+        active: visible
+        s: Services.WidgetsConfig.aioScale
+        x: Services.WidgetsConfig.aioX
+        y: Services.WidgetsConfig.aioY
+        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setAioPos(wx, wy) }
+    }
+
+    // 5. SYSTEM STATS WIDGET
+    StatsMod.StatsWidget {
+        id: statsWidget
+        visible: Services.WidgetsConfig.statsEnabled
+        active: visible
+        s: Services.WidgetsConfig.statsScale
+        x: Services.WidgetsConfig.statsX
+        y: Services.WidgetsConfig.statsY
+        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setStatsPos(wx, wy) }
+    }
+
+    // 6. WEATHER WIDGET
+    WeatherMod.WeatherWidget {
+        id: weatherWidget
+        visible: Services.WidgetsConfig.weatherEnabled
+        active: visible
+        s: Services.WidgetsConfig.weatherScale
+        x: Services.WidgetsConfig.weatherX
+        y: Services.WidgetsConfig.weatherY
+        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setWeatherPos(wx, wy) }
+    }
+
+    // 7. NOTES WIDGET
+    NotesMod.NotesWidget {
+        id: notesWidget
+        visible: Services.WidgetsConfig.notesEnabled
+        s: Services.WidgetsConfig.notesScale
+        x: Services.WidgetsConfig.notesX
+        y: Services.WidgetsConfig.notesY
+        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setNotesPos(wx, wy) }
+    }
+
+    // 8. DAY PROGRESS WIDGET
+    DayMod.DayProgressWidget {
+        id: dayProgressWidget
+        visible: Services.WidgetsConfig.dayProgressEnabled
+        s: Services.WidgetsConfig.dayProgressScale
+        x: Services.WidgetsConfig.dayProgressX
+        y: Services.WidgetsConfig.dayProgressY
+        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setDayProgressPos(wx, wy) }
     }
 }

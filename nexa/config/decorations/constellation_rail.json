@@ -1,6 +1,6 @@
 {
   "enabled": true,
-  "style": "simple_line",
+  "style": "none",
   "mode": "workspaces",
   "direction": "right-to-left",
   "speed": 1.0,

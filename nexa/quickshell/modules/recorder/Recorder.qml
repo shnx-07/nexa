@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 
 import "../../NewNexaUI" as NexaUI
+import "../../services" as Services
 
 
 Item {
@@ -77,14 +78,15 @@ Item {
     // ============================================================
 
     function refreshStatus() {
+        if (Services.NexaDaemon.call("recorder.status", null, function(res) {
+            if (res) root.applyStatus(res);
+        }, function() {
+            if (!statusProcess.running)
+                statusProcess.exec([nexadPath, "recorder", "status"]);
+        })) return;
         if (statusProcess.running)
-            return
-
-        statusProcess.exec([
-            nexadPath,
-            "recorder",
-            "status"
-        ])
+            return;
+        statusProcess.exec([nexadPath, "recorder", "status"]);
     }
 
     function applyStatus(payload) {
@@ -157,6 +159,7 @@ Item {
         id: recorderStateFile
         path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/nexa/recorder.json"
         watchChanges: true
+        printErrors: false
 
         onFileChanged: {
             root.refreshStatus()

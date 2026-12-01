@@ -642,6 +642,11 @@ Item {
 
     function checkSchedule() {
         if (scheduleMode === "off") return
+        if (Services.NexaDaemon.call("screenTemp.evaluateSchedule", { force: false }, function(res) {
+            if (res && res.changed) delayedRefresh.restart();
+        }, function() {
+            if (!evalScheduleProcess.running) evalScheduleProcess.running = true;
+        })) return;
         if (!evalScheduleProcess.running) {
             evalScheduleProcess.running = true
         }

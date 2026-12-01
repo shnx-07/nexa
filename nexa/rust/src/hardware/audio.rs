@@ -21,6 +21,13 @@ pub struct AppAudioInfo {
     pub muted: bool,
 }
 
+#[derive(Debug, Serialize)]
+pub struct AudioSourceInfo {
+    pub name: String,
+    pub description: String,
+    pub active: bool,
+}
+
 // ============================================================
 // COMMAND HELPERS
 // ============================================================
@@ -215,6 +222,37 @@ fn parse_app_volume(entry: &Value) -> u32 {
     }
 
     0
+}
+
+pub fn sources() -> Result<Vec<AudioSourceInfo>, String> {
+    let default_source = run_pactl(&["get-default-source"]).unwrap_or_default();
+    let json_text = run_pactl(&["-f", "json", "list", "sources"])?;
+    let list: Vec<Value> = serde_json::from_str(&json_text)
+        .map_err(|e| format!("failed to parse pactl sources json: {e}"))?;
+    let mut out = Vec::new();
+    for entry in list {
+        let name = entry.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if name.is_empty() || name.ends_with(".monitor") {
+            continue;
+        }
+        let desc = entry
+            .get("description")
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                entry
+                    .get("properties")
+                    .and_then(|p| p.get("device.description"))
+                    .and_then(|v| v.as_str())
+            })
+            .unwrap_or(&name)
+            .to_string();
+        out.push(AudioSourceInfo {
+            active: name == default_source,
+            name,
+            description: desc,
+        });
+    }
+    Ok(out)
 }
 
 pub fn apps() -> Result<Vec<AppAudioInfo>, String> {

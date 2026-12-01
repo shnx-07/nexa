@@ -369,10 +369,7 @@ Item {
 
     property int _stateTrigger: 0
 
-    readonly property bool available: {
-        root._stateTrigger;
-        return root.player !== null;
-    }
+    readonly property bool available: root.player !== null
 
     readonly property bool playing: {
         root._stateTrigger;

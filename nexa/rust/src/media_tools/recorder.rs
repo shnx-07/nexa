@@ -614,6 +614,31 @@ pub fn stop() {
 // STATUS
 // ============================================================
 
+pub fn status_json() -> serde_json::Value {
+    match active_state() {
+        Some(state) => serde_json::json!({
+            "success": true,
+            "action": "status",
+            "recording": true,
+            "paused": state.paused,
+            "pid": state.pid,
+            "path": state.path,
+            "elapsed": elapsed_time(&state),
+            "message": if state.paused { "Screen recording is paused" } else { "Screen recording is active" }
+        }),
+        None => serde_json::json!({
+            "success": true,
+            "action": "status",
+            "recording": false,
+            "paused": false,
+            "pid": null,
+            "path": null,
+            "elapsed": 0,
+            "message": "Screen recorder is idle"
+        }),
+    }
+}
+
 pub fn status() {
     match active_state() {
         Some(state) => {

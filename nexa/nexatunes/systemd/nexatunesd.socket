@@ -1,0 +1,10 @@
+[Unit]
+Description=Nexatunes playback daemon socket
+
+[Socket]
+ListenStream=%t/nexatunes/nexatunesd.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

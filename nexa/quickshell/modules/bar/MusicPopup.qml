@@ -185,6 +185,7 @@ PanelWindow {
 
                 // Vinyl / Album Disc with animated circular waveform ring
                 Item {
+                    id: waveDiscContainer
                     width: 132; height: 132
                     Layout.alignment: Qt.AlignVCenter
 
@@ -196,7 +197,7 @@ PanelWindow {
                             required property int index
                             readonly property real angle: (index / 36) * Math.PI * 2
                             readonly property real pulse: Services.Media.isPlaying
-                                ? (0.4 + 0.6 * Math.abs(Math.sin(waveTick * 0.18 + index * 0.55)))
+                                ? (0.4 + 0.6 * Math.abs(Math.sin(waveDiscContainer.waveTick * 0.18 + index * 0.55)))
                                 : 0.25
                             width: 3 + (Services.Media.isPlaying ? pulse * 2.5 : 0)
                             height: 3 + (Services.Media.isPlaying ? pulse * 2.5 : 0)
@@ -213,7 +214,7 @@ PanelWindow {
                         interval: 60
                         repeat: true
                         running: root.visible && Services.Media.isPlaying
-                        onTriggered: parent.waveTick++
+                        onTriggered: waveDiscContainer.waveTick++
                     }
 
                     Item {

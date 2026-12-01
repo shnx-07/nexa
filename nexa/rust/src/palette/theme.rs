@@ -457,28 +457,16 @@ pub fn render_canonical(canonical_path: &Path, mode: &str) -> Result<(), String>
         let _ = Command::new("touch").arg(&gtk4_css).status();
     }
 
-    // Live reload GTK3 & GTK4 apps via dummy flick (no shell interpolation)
-    std::thread::spawn(|| {
-        if let Ok(out) = Command::new("gsettings")
-            .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
-            .output()
-        {
-            let curr = String::from_utf8_lossy(&out.stdout)
-                .trim()
-                .trim_matches('\'')
-                .to_string();
-            if !curr.is_empty() {
-                let dummy = if curr == "Adwaita" { "HighContrast" } else { "Adwaita" };
-                let _ = Command::new("gsettings")
-                    .args(["set", "org.gnome.desktop.interface", "gtk-theme", dummy])
-                    .status();
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                let _ = Command::new("gsettings")
-                    .args(["set", "org.gnome.desktop.interface", "gtk-theme", &curr])
-                    .status();
-            }
-        }
-    });
+    // Live reload GTK3 & GTK4 apps via dummy flick
+    let _ = Command::new("bash").arg("-c").arg(
+        "curr_theme=$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | tr -d \"'\"); \
+         if [[ -n \"$curr_theme\" ]]; then \
+           dummy=\"Adwaita\"; [[ \"$curr_theme\" == \"Adwaita\" ]] && dummy=\"HighContrast\"; \
+           gsettings set org.gnome.desktop.interface gtk-theme \"$dummy\" 2>/dev/null; \
+           sleep 0.05; \
+           gsettings set org.gnome.desktop.interface gtk-theme \"$curr_theme\" 2>/dev/null; \
+         fi"
+    ).spawn();
 
     // Live reload Kitty
     let _ = Command::new("pkill").args(["-SIGUSR1", "kitty"]).status();

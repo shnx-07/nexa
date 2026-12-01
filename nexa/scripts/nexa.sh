@@ -42,6 +42,8 @@ do_stop() {
 
     pkill -KILL -x "quickshell" 2>/dev/null || true
     pkill -KILL -f "quickshell.*$SHELL_PATH" 2>/dev/null || true
+    pkill -TERM -f "nexad system keylock-watch" 2>/dev/null || true
+    pkill -TERM -f "nexad wallpaper slideshow daemon" 2>/dev/null || true
     echo -e "${GREEN}[✔] NEXA stopped.${RESET}"
 }
 
@@ -65,6 +67,11 @@ do_start() {
     fi
     export QS_ICON_THEME="breeze-dark"
     export QS_NO_RELOAD_POPUP=1
+    if [ -x "$CONFIG_DIR/rust/target/release/nexad" ] && ! pgrep -f "nexad daemon" >/dev/null 2>&1; then
+        setsid "$CONFIG_DIR/rust/target/release/nexad" daemon >/dev/null 2>&1 < /dev/null &
+        disown || true
+    fi
+    export QML_IMPORT_PATH="${QML_IMPORT_PATH:+$QML_IMPORT_PATH:}$SHELL_PATH"
     setsid quickshell -p "$SHELL_PATH" >/tmp/nexa-quickshell.log 2>&1 &
     disown
 

@@ -39,25 +39,3 @@ pub fn atomic_write<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, content: C) -> Resu
         )
     })
 }
-
-/// Acquires an exclusive non-blocking advisory lock in `$XDG_RUNTIME_DIR/nexa/<name>.lock`.
-/// Keep the returned `File` alive for the lifetime of the singleton daemon.
-pub fn try_acquire_lock(name: &str) -> Option<fs::File> {
-    use std::os::unix::io::AsRawFd;
-    let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
-    let dir = Path::new(&runtime).join("nexa");
-    let _ = fs::create_dir_all(&dir);
-    let lock_path = dir.join(format!("{name}.lock"));
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(lock_path)
-        .ok()?;
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc == 0 {
-        Some(file)
-    } else {
-        None
-    }
-}

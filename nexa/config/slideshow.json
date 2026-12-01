@@ -1,9 +1,9 @@
 {
   "enabled": false,
   "paused": false,
-  "interval": "15m",
+  "interval": "1m",
   "type_filter": "all",
   "apply_target": "Background",
-  "last_wallpaper": "/home/shnx/Pictures/Wallpapers/Slideshow/ascii_cat.png",
-  "last_changed": 1794544524
+  "last_wallpaper": "/home/shnx/Pictures/Wallpapers/Slideshow/gruvbox-dark-japanese-robot.png",
+  "last_changed": 1795856470
 }

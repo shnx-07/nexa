@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/">
+    <file alias="/Nexa/Picker">/home/shnx/AG_PROJECTS/nexa/nexa/cpp/nexa_picker/build/Nexa/Picker</file>
+
+  </qresource>
+</RCC>

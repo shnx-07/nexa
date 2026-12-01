@@ -417,12 +417,9 @@ Item {
         repeat: false
 
         onTriggered: {
-            Quickshell.execDetached([
-                root.nexad,
-                "audio",
-                "set",
-                root.pendingVolume.toString()
-            ])
+            if (!Services.NexaDaemon.call("audio.set", { volume: root.pendingVolume }, null, null)) {
+                Quickshell.execDetached([root.nexad, "audio", "set", root.pendingVolume.toString()])
+            }
         }
     }
 
@@ -438,12 +435,9 @@ Item {
         repeat: false
 
         onTriggered: {
-            Quickshell.execDetached([
-                root.nexad,
-                "audio",
-                "input-set",
-                root.pendingInputVolume.toString()
-            ])
+            if (!Services.NexaDaemon.call("audio.inputSet", { volume: root.pendingInputVolume }, null, null)) {
+                Quickshell.execDetached([root.nexad, "audio", "input-set", root.pendingInputVolume.toString()])
+            }
         }
     }
 
@@ -462,13 +456,9 @@ Item {
             if (root.pendingAppId < 0)
                 return
 
-            Quickshell.execDetached([
-                root.nexad,
-                "audio",
-                "app-set",
-                root.pendingAppId.toString(),
-                root.pendingAppVolume.toString()
-            ])
+            if (!Services.NexaDaemon.call("audio.appSet", { id: root.pendingAppId, volume: root.pendingAppVolume }, null, null)) {
+                Quickshell.execDetached([root.nexad, "audio", "app-set", root.pendingAppId.toString(), root.pendingAppVolume.toString()])
+            }
         }
     }
 

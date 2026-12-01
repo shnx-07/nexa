@@ -1160,14 +1160,14 @@ ShellRoot {
         var id = String(Date.now()) + "-" + String(Math.floor(Math.random() * 100000));
         var path = root.pinDir + "/pin-" + id + ".png";
         Quickshell.execDetached(["mkdir", "-p", root.pinDir]);
-        grabTo("/tmp/ryoshot-pin.png", function (ok) {
+        grabTo(path, function (ok) {
             if (!ok) { Qt.quit(); return; }
             root.exported = true;
             root.shutter();
             Spawn.run(["sh", "-c",
-                "mkdir -p \"$1\"; cp -- \"$2\" \"$3\"; date +%s%N > \"$1/.poke\"; "
-                + "flock -n -o /tmp/ryopin.lock qs -c ryopin >/dev/null 2>&1 &",
-                "sh", root.pinDir, "/tmp/ryoshot-pin.png", path]);
+                "date +%s%N > \"$1/.poke\"; "
+                + "flock -n -o \"$1/.pin.lock\" qs -c ryopin >/dev/null 2>&1 &",
+                "sh", root.pinDir]);
             root.quitSoon();
         });
     }

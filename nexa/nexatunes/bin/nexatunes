@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BASE_DIR="$HOME/.config/nexa/nexatunes"
+export PATH="$BASE_DIR/bin:$PATH"
+SOCK="${XDG_RUNTIME_DIR:-/tmp}/nexatunes/nexatunesd.sock"
+
+if ! pgrep -x nexatunesd >/dev/null 2>&1; then
+    rm -f "$SOCK"
+    setsid "$BASE_DIR/bin/nexatunesd" >/dev/null 2>&1 &
+    disown || true
+    for _ in $(seq 1 30); do
+        [ -S "$SOCK" ] && break
+        sleep 0.1
+    done
+fi
+
+exec qs -p "$BASE_DIR/client/shell.qml" "$@"

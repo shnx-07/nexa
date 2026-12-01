@@ -991,6 +991,82 @@ impl NetworkService {
     }
 }
 
+#[derive(Debug, Serialize)]
+pub struct EthernetInfo {
+    pub connected: bool,
+    pub plugged: bool,
+    pub interface: String,
+    pub name: String,
+    pub ip: String,
+    pub speed: String,
+}
+
+pub fn ethernet_info() -> Result<EthernetInfo, String> {
+    let out = Command::new("nmcli")
+        .args(["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev"])
+        .output()
+        .map_err(|e| format!("failed to run nmcli: {e}"))?;
+    if !out.status.success() {
+        return Ok(EthernetInfo {
+            connected: false,
+            plugged: false,
+            interface: String::new(),
+            name: "Wired".to_string(),
+            ip: String::new(),
+            speed: String::new(),
+        });
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let Some(line) = stdout.lines().find(|l| l.contains(":ethernet:")) else {
+        return Ok(EthernetInfo {
+            connected: false,
+            plugged: false,
+            interface: String::new(),
+            name: "Wired".to_string(),
+            ip: String::new(),
+            speed: String::new(),
+        });
+    };
+    let mut parts = line.splitn(4, ":");
+    let dev = parts.next().unwrap_or("").to_string();
+    let _typ = parts.next();
+    let st = parts.next().unwrap_or("");
+    let conn = parts.next().unwrap_or("").trim();
+    let connected = st.starts_with("connected");
+    let carrier = std::fs::read_to_string(format!("/sys/class/net/{dev}/carrier"))
+        .unwrap_or_default();
+    let plugged = connected || carrier.trim() == "1";
+    let speed_raw = std::fs::read_to_string(format!("/sys/class/net/{dev}/speed"))
+        .unwrap_or_default();
+    let speed = match speed_raw.trim().parse::<i64>() {
+        Ok(spd) if spd >= 1000 => format!("{} Gbps", spd as f64 / 1000.0),
+        Ok(spd) if spd > 0 => format!("{spd} Mbps"),
+        _ => "—".to_string(),
+    };
+    let ip_out = Command::new("ip")
+        .args(["-4", "-o", "addr", "show", "dev", &dev])
+        .output()
+        .ok();
+    let ip = ip_out
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(3))
+                .and_then(|cidr| cidr.split("/").next())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| "—".to_string());
+    Ok(EthernetInfo {
+        connected,
+        plugged,
+        interface: dev,
+        name: if conn.is_empty() { "Wired".to_string() } else { conn.to_string() },
+        ip,
+        speed,
+    })
+}
+
 pub fn run_watch() -> Result<(), String> {
     let service = NetworkService::new();
     let mut prev_wifi_enabled = true;

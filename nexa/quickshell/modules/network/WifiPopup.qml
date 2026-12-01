@@ -28,7 +28,7 @@ PanelWindow {
         if (visible) {
             updatePosition()
             wifiInfoProc.running = true
-            if (!ethInfoProc.running) ethInfoProc.running = true
+            root.refreshEthernet()
             if (dnsSection) dnsSection.refresh()
         } else {
             root.selectedNetwork = null
@@ -100,34 +100,16 @@ PanelWindow {
     property string ethernetIp: ""
     property string ethernetSpeed: ""
 
-    Process {
-        id: ethInfoProc
-        command: ["sh", "-c", "line=$(nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev 2>/dev/null | grep ':ethernet:' | head -n1); if [ -n \"$line\" ]; then dev=$(echo \"$line\" | cut -d: -f1); st=$(echo \"$line\" | cut -d: -f3); conn=$(echo \"$line\" | cut -d: -f4-); car=$(cat /sys/class/net/\"$dev\"/carrier 2>/dev/null || echo 0); ip=$(ip -4 -o addr show dev \"$dev\" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1); spd=$(cat /sys/class/net/\"$dev\"/speed 2>/dev/null || true); echo \"$dev|$st|$car|$conn|$ip|$spd\"; fi"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const raw = this.text.trim()
-                if (!raw) {
-                    root.ethernetConnected = false
-                    root.ethernetPlugged = false
-                    root.ethernetInterface = ""
-                    root.ethernetName = "Wired"
-                    root.ethernetIp = ""
-                    root.ethernetSpeed = ""
-                    return
-                }
-                const parts = raw.split("|")
-                const dev = parts[0] || ""
-                const st = parts[1] || ""
-                const car = (parts[2] || "").trim()
-                root.ethernetInterface = dev
-                root.ethernetConnected = st.startsWith("connected")
-                root.ethernetPlugged = root.ethernetConnected || car === "1"
-                root.ethernetName = parts[3] || "Wired"
-                root.ethernetIp = parts[4] || "—"
-                const spd = parseInt(parts[5] || "", 10)
-                root.ethernetSpeed = (!isNaN(spd) && spd > 0) ? (spd >= 1000 ? (spd / 1000) + " Gbps" : spd + " Mbps") : "—"
-            }
-        }
+    function refreshEthernet() {
+        Services.NexaDaemon.call("network.ethernetInfo", null, function(res) {
+            if (!res) return;
+            root.ethernetConnected = !!res.connected;
+            root.ethernetPlugged = !!res.plugged;
+            root.ethernetInterface = res.interface || "";
+            root.ethernetName = res.name || "Wired";
+            root.ethernetIp = res.ip || "";
+            root.ethernetSpeed = res.speed || "";
+        }, null);
     }
 
     Timer {
@@ -135,7 +117,7 @@ PanelWindow {
         interval: 900
         repeat: false
         onTriggered: {
-            if (!ethInfoProc.running) ethInfoProc.running = true
+            root.refreshEthernet()
         }
     }
 

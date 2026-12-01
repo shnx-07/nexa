@@ -94,9 +94,10 @@ void main() {
 
         level = levelAt(i);
         if (edgeFade > 0.5) {
-            e = min(1.0, sin(float(i) / max(1.0, n - 1.0) * 3.14159265) * 2.0);
-            e = e * e * (3.0 - 2.0 * e);
-            level *= e;
+            float pos = float(i) / max(1.0, n - 1.0);
+            float ramp = smoothstep(0.0, 0.12, pos) * smoothstep(1.0, 0.88, pos);
+            e = mix(0.32, 1.0, ramp);
+            level *= mix(0.25, 1.0, ramp);
         }
 
         // Distance from the base: bars grow from the start (top/left), the middle or the end
@@ -111,21 +112,28 @@ void main() {
         }
     }
 
-    // Rounded free end, clamped like a Rectangle radius
-    float r = min(thickness * radiusRatio, len * 0.5);
-    float d;
-    if (t > extent - r && (x < r || x > thickness - r)) {
-        vec2 c = vec2(clamp(x, r, thickness - r), extent - r);
-        d = length(vec2(x, t) - c) - r;
-    } else {
-        d = max(max(-x, x - thickness), t - extent);
-    }
-    // Ring bars also have a base edge on the circle
+    // Capsule (rounded at both top and base)
+    float r = min(thickness * radiusRatio, extent * 0.5);
+    float cx = clamp(x, r, max(r, thickness - r));
+    float cy = clamp(t, r, max(r, extent - r));
+    float d = length(vec2(x, t) - vec2(cx, cy)) - r;
     if (ringRadius > 0.0) d = max(d, -t);
-    float coverage = clamp(0.5 - d, 0.0, 1.0);
-    if (coverage <= 0.0) discard;
 
-    // Optionally lighter towards the end and on loud bars
-    vec3 rgb = mix(color.rgb, vec3(1.0), (float(i) / n * 0.4 + level * 0.6) * tintStrength);
-    fragColor = vec4(rgb, 1.0) * color.a * (opacityBase + level * opacityRange) * e * coverage * qt_Opacity;
+    float coverage = clamp(0.5 - d, 0.0, 1.0);
+    // Soft vertical column aura around & slightly above each bar (matching Ryoku Paper Dark)
+    float colX = max(0.0, max(-x, x - thickness));
+    float auraFadeTop = clamp(1.0 - max(0.0, t - extent) / 28.0, 0.0, 1.0);
+    float auraFadeBot = clamp((t + 4.0) / 8.0, 0.0, 1.0);
+    float aura = (colX < 5.0 && t >= -2.0 && t <= extent + 28.0)
+        ? exp(-colX * 0.55) * auraFadeTop * auraFadeBot * (0.09 + 0.10 * level) : 0.0;
+    if (coverage <= 0.0 && aura <= 0.002) discard;
+
+    float posFrac = clamp(t / max(1.0, extent), 0.0, 1.0);
+    float bodyGrad = mix(0.72, 1.0, pow(posFrac, 0.5));
+    float tipCap = pow(posFrac, 6.0) * (0.14 + 0.16 * level);
+    vec3 baseCol = mix(color.rgb * bodyGrad, vec3(1.0), tipCap + level * 0.10 * tintStrength);
+    float alpha = (opacityBase + level * opacityRange) * e * qt_Opacity;
+    vec4 solidPart = vec4(baseCol, 1.0) * color.a * alpha * coverage;
+    vec4 auraPart = vec4(color.rgb, 1.0) * color.a * alpha * aura;
+    fragColor = solidPart + auraPart * (1.0 - coverage);
 }

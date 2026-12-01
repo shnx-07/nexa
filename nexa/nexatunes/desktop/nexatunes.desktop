@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Nexatunes
+GenericName=Music Player
+Comment=Nexa's main music app — discover, stream, and enjoy your music collection
+Exec=/home/shnx/.config/nexa/nexatunes/bin/nexatunes
+Icon=/home/shnx/.config/nexa/nexatunes/desktop/icons/256x256/apps/nexatunes.png
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;youtube;player;nexa;lyrics;quickshell;
+StartupNotify=true
+StartupWMClass=nexatunes

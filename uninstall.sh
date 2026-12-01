@@ -37,8 +37,9 @@ fi
 # ------------------------------------------------------------------------------
 log_step "Stopping Running NEXA & Shell Processes"
 
-killall quickshell 2>/dev/null || true
-killall nexad 2>/dev/null || true
+pkill -x quickshell 2>/dev/null || killall quickshell 2>/dev/null || true
+pkill -x nexad 2>/dev/null || killall nexad 2>/dev/null || true
+pkill -x nexatunesd 2>/dev/null || killall nexatunesd 2>/dev/null || true
 killall skwd-paper-v2 2>/dev/null || true
 killall skwd-wall-vk 2>/dev/null || true
 killall skwd-wall-still 2>/dev/null || true
@@ -70,6 +71,8 @@ CONFIG_TARGETS=(
     "mimeapps.list"
     "nvim"
     "starship.toml"
+    "mpd"
+    "rmpc"
     "chrome-flags.conf"
     "chromium-flags.conf"
     "brave-flags.conf"
@@ -119,8 +122,17 @@ fi
 # ------------------------------------------------------------------------------
 log_step "Cleaning Runtime Caches"
 
-rm -rf "$HOME/.cache/nexa"
-log_success "Cleared ~/.cache/nexa."
+rm -rf "$HOME/.cache/nexa" "$HOME/.cache/dev.nexa.nexatunes"
+rm -rf "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/nexa" "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/nexatunes"
+rm -f "$HOME/.local/bin/nexatunes" "$HOME/.local/bin/nexatunes-qml" "$HOME/.local/bin/nexa-avatar" "$HOME/.local/bin/yazi"
+rm -f "$HOME/.local/share/applications/nexatunes.desktop" "$HOME/.local/share/applications/yazi.desktop"
+if [ -d "$HOME/.local/share/dev.nexa.nexatunes" ]; then
+    read -rp "Remove NexaTunes library & database (~/.local/share/dev.nexa.nexatunes)? [y/N]: " tunes_confirm
+    if [[ "$tunes_confirm" =~ ^[Yy]$ ]]; then
+        rm -rf "$HOME/.local/share/dev.nexa.nexatunes"
+    fi
+fi
+log_success "Cleared NEXA caches, runtime sockets, and launchers." 
 
 # ------------------------------------------------------------------------------
 # 4. Optional: Disable Hyprland Plugins

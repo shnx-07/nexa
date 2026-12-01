@@ -1,0 +1,10 @@
+[Unit]
+Description=Nexatunes playback daemon
+After=graphical-session.target
+Requires=nexatunesd.socket
+
+[Service]
+ExecStart=%h/.config/nexa/nexatunes/bin/nexatunesd
+Environment=RUST_LOG=warn
+Restart=on-failure
+RestartSec=2

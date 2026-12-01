@@ -371,6 +371,7 @@ Item {
             + "/.cache/nexa/notification-event.json"
 
         watchChanges: true
+        printErrors: false
 
         onFileChanged: {
             reload()

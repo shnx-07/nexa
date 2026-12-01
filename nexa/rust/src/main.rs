@@ -63,6 +63,12 @@ fn main() {
     }
 
     match args[1].as_str() {
+        "daemon" => {
+            if let Err(e) = core::daemon::run_daemon() {
+                eprintln!("[nexad daemon] {e}");
+                std::process::exit(1);
+            }
+        }
         "visualizer" | "cava" => {
             crate::media_tools::visualizer::handle_cli(&args[2..]);
         }

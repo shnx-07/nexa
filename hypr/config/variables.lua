@@ -9,7 +9,7 @@ FILE_MANAGER = "dolphin"
 BROWSER = "firefox"
 EDITOR = "code"
 CALCULATOR = "gnome-calculator"
-MUSIC = "spotify"
+MUSIC = "nexatunes"
 
 -- Workspaces
 NUM_WORKSPACES = 5

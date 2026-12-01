@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ViewShapeMode {
     CoverflowSlanted,  // Default 3D slanted carousel
-    RyokuSlices,       // Ryoku wide skewed slice carousel
     GalleryGrid,       // Default slideshow 5-column grid
     // [EXTENSION HOOKS FOR FUTURE SHAPES]:
     // HexagonalCards,
@@ -50,14 +49,12 @@ pub struct LayoutComputationPayload {
     pub screen_width: f32,
     pub screen_height: f32,
     pub carousel: CarouselMetrics,
-    pub ryoku: CarouselMetrics,
     pub grid: GridMetrics,
 }
 
 pub fn compute_layout(screen_width: f32, screen_height: f32, mode: ViewShapeMode) -> LayoutComputationPayload {
     let w = if screen_width > 100.0 { screen_width } else { 1920.0 };
     let h = if screen_height > 100.0 { screen_height } else { 1080.0 };
-    let small = w < 1400.0;
 
     // Pixel-perfect metrics matching Nexa 3D slanted coverflow
     let card_width = 400.0f32;
@@ -84,26 +81,6 @@ pub fn compute_layout(screen_width: f32, screen_height: f32, mode: ViewShapeMode
         aura_opacity: 0.65,
     };
 
-    // Ryoku skewed slice carousel (wide landscape center + narrow uniform-height slices)
-    let ryoku_height = if small { 280.0f32 } else { 390.0f32 };
-    let ryoku_side_width = if small { 188.0f32 } else { 220.0f32 };
-    let ryoku_selected_width = if small { 650.0f32 } else { 900.0f32 };
-    let ryoku = CarouselMetrics {
-        card_width: ryoku_side_width,
-        card_height: ryoku_height,
-        selected_width: ryoku_selected_width,
-        selected_height: ryoku_height,
-        side_width: ryoku_side_width,
-        item_spacing: 14.0,
-        skew_factor: -0.305,
-        media_center_offset: 0.32,
-        media_width_padding: 120.0,
-        media_height_padding: 20.0,
-        aura_margin: -14.0,
-        aura_blur: 32.0,
-        aura_opacity: 0.72,
-    };
-
     let grid = GridMetrics {
         columns: 5,
         cell_height_ratio: 9.0 / 16.0,
@@ -117,7 +94,6 @@ pub fn compute_layout(screen_width: f32, screen_height: f32, mode: ViewShapeMode
         screen_width: w,
         screen_height: h,
         carousel,
-        ryoku,
         grid,
     }
 }
@@ -125,7 +101,6 @@ pub fn compute_layout(screen_width: f32, screen_height: f32, mode: ViewShapeMode
 pub fn print_layout_json(w: f32, h: f32, mode: &str) {
     let shape_mode = match mode.to_lowercase().as_str() {
         "grid" | "gallery" => ViewShapeMode::GalleryGrid,
-        "ryoku" | "slices" => ViewShapeMode::RyokuSlices,
         _ => ViewShapeMode::CoverflowSlanted,
     };
 

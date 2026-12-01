@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Effects
 import QtQuick.Controls
 import QtMultimedia
+import Qt5Compat.GraphicalEffects
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -36,7 +37,10 @@ PanelWindow {
     property int currentIndex: 0
     property string currentWallpaperPath: ""
     property string currentLockWallpaperPath: ""
-    property string viewMode: "carousel" // "carousel" | "ryoku" | "grid"
+    property string viewMode: "carousel" // "carousel" | "grid"
+    property string layoutPreset: "nexa" // "nexa" | "slices" | "depth" | "hex" | "wall" | "sandy" | "hand" | "collection" | "duel"
+    readonly property bool isSpecialPreset: root.layoutPreset !== "nexa"
+        && root.layoutPreset !== "wall"
     property string searchQuery: ""
     property int hueFilter: -1
     property string sortMode: "Newest"
@@ -73,25 +77,97 @@ PanelWindow {
     property string slideshowTarget: "Background"
     property string slideshowLastWallpaper: ""
     readonly property string slideshowFolder: homeDir + "/Pictures/Wallpapers/Slideshow"
+    readonly property string effectiveFolder: root.slideshowEnabled
+        ? root.slideshowFolder
+        : (root.currentFolder.length > 0 ? root.currentFolder : "")
+
+    onSlideshowEnabledChanged: {
+        if (root.slideshowEnabled) {
+            root.currentFolder = root.slideshowFolder;
+            root.reload();
+        }
+    }
+
+    function setSlideshowEnabled(on) {
+        const next = on === true;
+        root.slideshowEnabled = next;
+        Quickshell.execDetached([nexad, "wallpaper", "slideshow", "set", "enabled", next ? "true" : "false"]);
+        if (next) {
+            root.currentFolder = root.slideshowFolder;
+        } else if (root.currentFolder === root.slideshowFolder && !root.userSelectedFolder) {
+            root.currentFolder = "";
+        }
+        root.reload();
+    }
+
+    function updateSlideshow(key, val) {
+        Quickshell.execDetached([nexad, "wallpaper", "slideshow", "set", key, String(val)]);
+    }
+
+    function nextSlideshow() {
+        Quickshell.execDetached([nexad, "wallpaper", "slideshow", "next"]);
+    }
+
+    function refreshWallpapers() {
+        Quickshell.execDetached([nexad, "wallpaper", "refresh"]);
+        root.reload();
+    }
 
     function closeWallpaper() {
+        if (wallpaperSettingsPanel.visible) {
+            wallpaperSettingsPanel.close();
+            return;
+        }
         root.visible = false;
     }
 
     function setViewMode(mode) {
-        if (mode !== "carousel" && mode !== "ryoku" && mode !== "grid") return;
+        if (mode !== "carousel" && mode !== "grid") return;
         root.viewMode = mode;
-        viewStateFile.setText(JSON.stringify({ viewMode: mode }, null, 2));
+        if (mode === "grid" && root.layoutPreset !== "wall") {
+            root.layoutPreset = "wall";
+        } else if (mode === "carousel" && root.layoutPreset === "wall") {
+            root.layoutPreset = "nexa";
+        }
+        viewStateFile.setText(JSON.stringify({ viewMode: root.viewMode, layoutPreset: root.layoutPreset }, null, 2));
+        root.layoutMetrics = root.computePresetMetrics(root.layoutPreset);
         if (root.viewMode !== "grid") {
             carouselList.forceActiveFocus();
         }
     }
 
+    function setLayoutPreset(preset) {
+        const valid = ["nexa", "slices", "depth", "hex", "wall", "sandy", "hand", "collection", "duel"];
+        if (valid.indexOf(preset) < 0) return;
+        root.layoutPreset = preset;
+        root.viewMode = (preset === "wall") ? "grid" : "carousel";
+        viewStateFile.setText(JSON.stringify({ viewMode: root.viewMode, layoutPreset: root.layoutPreset }, null, 2));
+        root.layoutMetrics = root.computePresetMetrics(preset);
+        if (root.viewMode !== "grid") {
+            carouselList.forceActiveFocus();
+        }
+    }
+
+    function computePresetMetrics(preset) {
+        const w = root.width > 100 ? root.width : 1920;
+        const h = root.height > 100 ? root.height : 1080;
+        const small = w < 1400;
+        const baseH = Math.max(280, Math.min(440, h * 0.40));
+        switch (preset) {
+        case "slices":
+            return { card_width: small ? 188 : 220, card_height: baseH, selected_width: small ? 640 : 880, selected_height: baseH, side_width: small ? 188 : 220, item_spacing: 14, skew_factor: -0.305, media_center_offset: 0.32, tilt_deg: 0, arc_y: 0, scale_step: 0, corner_radius: 18 };
+        case "depth":
+            return { card_width: 380, card_height: baseH, selected_width: small ? 580 : 700, selected_height: baseH + 40, side_width: small ? 240 : 300, item_spacing: -28, skew_factor: 0, media_center_offset: 0.32, tilt_deg: 0, arc_y: 0, scale_step: 0.14, corner_radius: 16 };
+        case "duel":
+            return { card_width: 400, card_height: 420, selected_width: small ? 520 : 640, selected_height: 450, side_width: 400, item_spacing: 12, skew_factor: -0.35, media_center_offset: 0.32, tilt_deg: 0, arc_y: 0, scale_step: 0.02, corner_radius: 14 };
+        case "nexa":
+        default:
+            return { card_width: 400, card_height: 420, selected_width: 600, selected_height: 450, side_width: 200, item_spacing: 10, skew_factor: -0.35, media_center_offset: 0.32, tilt_deg: 0, arc_y: 0, scale_step: 0, corner_radius: 14 };
+        }
+    }
+
     function toggleViewMode() {
-        const order = ["carousel", "ryoku", "grid"];
-        const idx = order.indexOf(root.viewMode);
-        const next = order[(idx + 1) % order.length];
-        root.setViewMode(next);
+        root.setViewMode(root.viewMode === "carousel" ? "grid" : "carousel");
     }
 
     Shortcut {
@@ -122,18 +198,40 @@ PanelWindow {
         onActivated: root.toggleViewMode()
     }
 
+    function handleDirection(dx, dy) {
+        if (specialPresetLoader.active && specialPresetLoader.item && typeof specialPresetLoader.item.navigateDirection === "function") {
+            specialPresetLoader.item.navigateDirection(dx, dy);
+            return;
+        }
+        if (dx !== 0) root.stepIndex(dx);
+    }
+
     Shortcut {
         sequence: "Left"
         context: Qt.ApplicationShortcut
         enabled: root.visible && root.viewMode !== "grid" && !searchInput.activeFocus
-        onActivated: root.stepIndex(-1)
+        onActivated: root.handleDirection(-1, 0)
     }
 
     Shortcut {
         sequence: "Right"
         context: Qt.ApplicationShortcut
         enabled: root.visible && root.viewMode !== "grid" && !searchInput.activeFocus
-        onActivated: root.stepIndex(1)
+        onActivated: root.handleDirection(1, 0)
+    }
+
+    Shortcut {
+        sequence: "Up"
+        context: Qt.ApplicationShortcut
+        enabled: root.visible && root.viewMode !== "grid" && !searchInput.activeFocus
+        onActivated: root.handleDirection(0, -1)
+    }
+
+    Shortcut {
+        sequence: "Down"
+        context: Qt.ApplicationShortcut
+        enabled: root.visible && root.viewMode !== "grid" && !searchInput.activeFocus
+        onActivated: root.handleDirection(0, 1)
     }
 
     function handleApplyRequest() {
@@ -165,31 +263,32 @@ PanelWindow {
     // =========================================================================
     property var layoutMetrics: ({
         card_width: 400, card_height: 420, selected_width: 600, selected_height: 450,
-        side_width: 200, item_spacing: 10, skew_factor: -0.35, media_center_offset: 0.32
+        side_width: 200, item_spacing: 10, skew_factor: -0.35, media_center_offset: 0.32,
+        tilt_deg: 0, arc_y: 0, scale_step: 0, corner_radius: 14, is_grid: false
     })
-    property var ryokuMetrics: ({
-        card_width: 220, card_height: 390, selected_width: 900, selected_height: 390,
-        side_width: 220, item_spacing: 14, skew_factor: -0.305, media_center_offset: 0.32
-    })
-    readonly property var activeMetrics: root.viewMode === "ryoku" ? root.ryokuMetrics : root.layoutMetrics
+    readonly property var activeMetrics: root.layoutMetrics
     readonly property real selectedWidth: activeMetrics.selected_width || 600
     readonly property real selectedHeight: activeMetrics.selected_height || 450
     readonly property real sideWidth: activeMetrics.side_width || 200
     readonly property real cardHeight: activeMetrics.card_height || 420
-    readonly property real itemSpacing: activeMetrics.item_spacing || 10
-    readonly property real skewFactor: activeMetrics.skew_factor || -0.35
+    readonly property real itemSpacing: activeMetrics.item_spacing !== undefined ? activeMetrics.item_spacing : 10
+    readonly property real skewFactor: activeMetrics.skew_factor !== undefined ? activeMetrics.skew_factor : -0.35
+    readonly property real tiltDeg: activeMetrics.tilt_deg || 0
+    readonly property real arcY: activeMetrics.arc_y || 0
+    readonly property real scaleStep: activeMetrics.scale_step || 0
+    readonly property real cornerRadius: activeMetrics.corner_radius || 14
 
     Process {
         id: layoutProcess
-        command: [nexad, "wallpaper", "layout", "--width", String(root.width || 1920), "--height", String(root.height || 1080), "--mode", "carousel"]
+        command: [nexad, "wallpaper", "layout", "--width", String(root.width || 1920), "--height", String(root.height || 1080), "--mode", root.layoutPreset]
         running: false
         stdout: StdioCollector {
             onStreamFinished: {
                 if (!this.text || this.text.trim() === "") return;
                 try {
                     const parsed = JSON.parse(this.text.trim());
-                    if (parsed.carousel) root.layoutMetrics = parsed.carousel;
-                    if (parsed.ryoku) root.ryokuMetrics = parsed.ryoku;
+                    if (parsed.active) root.layoutMetrics = parsed.active;
+                    else if (parsed.carousel) root.layoutMetrics = parsed.carousel;
                 } catch (e) {}
             }
         }
@@ -268,8 +367,14 @@ PanelWindow {
         onLoaded: {
             try {
                 const st = JSON.parse(text());
-                if (st && (st.viewMode === "carousel" || st.viewMode === "ryoku" || st.viewMode === "grid")) {
+                if (st && (st.viewMode === "carousel" || st.viewMode === "grid")) {
                     root.viewMode = st.viewMode;
+                } else if (st && st.viewMode === "ryoku") {
+                    root.viewMode = "carousel";
+                }
+                if (st && st.layoutPreset) {
+                    root.layoutPreset = st.layoutPreset;
+                    root.layoutMetrics = root.computePresetMetrics(st.layoutPreset);
                 }
             } catch (e) {}
         }
@@ -279,8 +384,8 @@ PanelWindow {
     property var rawWallpapers: []
     Process {
         id: listProcess
-        command: root.currentFolder.length > 0
-            ? [nexad, "wallpaper", "list", root.currentFolder, "--json"]
+        command: root.effectiveFolder.length > 0
+            ? [nexad, "wallpaper", "list", root.effectiveFolder, "--json"]
             : [nexad, "wallpaper", "list", "--json"]
         running: false
         stdout: StdioCollector {
@@ -1068,49 +1173,29 @@ PanelWindow {
 
                             Rectangle { width: 1; height: 16; color: NexaUI.NexaColors.borderSubtle; anchors.verticalCenter: parent.verticalCenter }
 
-                            // 3-Way View Mode Switcher (Carousel | Ryoku | Grid)
-                            Row {
-                                spacing: 3
+                            // Wallpaper Settings Button (opens WallpaperSettingsPanel)
+                            Rectangle {
+                                id: settingsGearBtn
+                                width: 32; height: 32; radius: 8
                                 anchors.verticalCenter: parent.verticalCenter
+                                color: settingsGearMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                                border.width: 1
+                                border.color: wallpaperSettingsPanel.visible ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
 
-                                Repeater {
-                                    model: [
-                                        { id: "carousel", label: "Carousel" },
-                                        { id: "ryoku",    label: "Ryoku" },
-                                        { id: "grid",     label: "Grid" }
-                                    ]
-                                    delegate: Rectangle {
-                                        id: vmPill
-                                        required property var modelData
-                                        readonly property bool active: root.viewMode === modelData.id
-                                        height: 30
-                                        radius: 6
-                                        implicitWidth: vmLabel.implicitWidth + 14
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        color: active
-                                            ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16)
-                                            : (vmMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : "transparent")
-                                        border.width: active ? 1 : 0
-                                        border.color: NexaUI.NexaColors.primary
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰒓"
+                                    color: wallpaperSettingsPanel.visible ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
+                                    font.family: NexaUI.NexaTypography.familyIcon
+                                    font.pixelSize: 15
+                                }
 
-                                        Text {
-                                            id: vmLabel
-                                            anchors.centerIn: parent
-                                            text: vmPill.modelData.label
-                                            color: vmPill.active ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
-                                            font.family: NexaUI.NexaTypography.familyBody
-                                            font.pixelSize: NexaUI.NexaTypography.sizeXs
-                                            font.weight: vmPill.active ? NexaUI.NexaTypography.weightSemiBold : NexaUI.NexaTypography.weightMedium
-                                        }
-
-                                        MouseArea {
-                                            id: vmMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: root.setViewMode(vmPill.modelData.id)
-                                        }
-                                    }
+                                MouseArea {
+                                    id: settingsGearMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: wallpaperSettingsPanel.open("general")
                                 }
                             }
 
@@ -1410,7 +1495,9 @@ PanelWindow {
                     showHeader: false
                     searchQuery: root.searchQuery
                     hueFilter: root.hueFilter
-                    slideshowFolder: root.currentFolder.length > 0 ? root.currentFolder : root.slideshowFolder
+                    slideshowFolder: root.slideshowEnabled
+                        ? root.slideshowFolder
+                        : (root.currentFolder.length > 0 ? root.currentFolder : (root.homeDir + "/Pictures/Wallpapers"))
                     slideshowType: root.currentFilter || root.slideshowType
                     slideshowTarget: root.slideshowTarget
                     lastWallpaper: root.slideshowLastWallpaper || root.currentWallpaperPath
@@ -1426,7 +1513,7 @@ PanelWindow {
         ListView {
             id: carouselList
             anchors { fill: parent; topMargin: 112; bottomMargin: 82 }
-            visible: root.viewMode !== "grid"
+            visible: root.viewMode !== "grid" && !root.isSpecialPreset
             focus: true
             orientation: ListView.Horizontal
             spacing: 0
@@ -1455,7 +1542,11 @@ PanelWindow {
                 readonly property int distFromSelected: Math.abs(index - carouselList.currentIndex)
                 readonly property real cardJiggle: root.jiggleOffset / (1.0 + (distFromSelected * 0.4))
 
-                width: (selected ? root.selectedWidth : root.sideWidth) + root.itemSpacing
+                width: (selected
+                    ? root.selectedWidth
+                    : (root.layoutPreset === "duel"
+                        ? Math.max(140, 400 * Math.pow(0.88, distFromSelected))
+                        : root.sideWidth)) + root.itemSpacing
                 height: carouselList.height
                 z: selected ? 50 : (20 - Math.min(15, Math.abs(carouselList.currentIndex - index)))
                 opacity: selected ? 1.0 : (cardMouse.containsMouse ? 0.92 : Math.max(0.48, 0.78 - (distFromSelected * 0.07)))
@@ -1474,10 +1565,19 @@ PanelWindow {
                 Item {
                     id: skewContainer
                     anchors.centerIn: parent
+                    anchors.verticalCenterOffset: cardRoot.distFromSelected * root.arcY
                     width: Math.max(0, parent.width - root.itemSpacing)
                     height: cardRoot.selected ? root.selectedHeight : root.cardHeight
+                    rotation: (index - carouselList.currentIndex) * root.tiltDeg
+                    Behavior on anchors.verticalCenterOffset { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+                    Behavior on rotation { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
 
-                    scale: cardMouse.pressed ? 0.95 : (cardRoot.selected ? 1.0 : (cardMouse.containsMouse ? 0.98 : Math.max(0.86, 0.94 - (cardRoot.distFromSelected * 0.025))))
+                    scale: cardMouse.pressed ? 0.95
+                        : (cardRoot.selected ? 1.0
+                        : (cardMouse.containsMouse ? 0.98
+                        : (root.scaleStep > 0
+                            ? Math.max(0.68, 1.0 - (cardRoot.distFromSelected * root.scaleStep))
+                            : Math.max(0.86, 0.94 - (cardRoot.distFromSelected * 0.025)))))
                     Behavior on scale {
                         SpringAnimation {
                             spring: NexaUI.NexaMotion.effectiveSpring
@@ -1496,7 +1596,7 @@ PanelWindow {
                     }
 
                     transform: Matrix4x4 {
-                        property real skew: root.skewFactor + (cardRoot.cardJiggle * 0.04)
+                        property real skew: (root.layoutPreset === "duel" ? -0.35 : root.skewFactor) + (cardRoot.cardJiggle * 0.04)
                         matrix: Qt.matrix4x4(1, skew, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1)
                     }
 
@@ -1551,10 +1651,10 @@ PanelWindow {
                         }
                     }
 
-                    // Rounded Smooth Parallelogram Card Frame (radius: 18 in Ryoku, 14 in Carousel)
+                    // Rounded Smooth Parallelogram Card Frame
                     Rectangle {
                         anchors.fill: parent
-                        radius: root.viewMode === "ryoku" ? 18 : 14
+                        radius: root.cornerRadius
                         color: NexaUI.NexaColors.surfaceContainerLow
                         clip: true
                         border.width: cardRoot.selected ? 2 : 1
@@ -1735,6 +1835,38 @@ PanelWindow {
                         else root.stepIndex(-1);
                         acc = 0;
                     }
+                }
+            }
+        }
+
+        // ============================================================
+        // SPECIAL PRESET VIEWS (Loaded lazily from separate QML files)
+        // ============================================================
+        Loader {
+            id: specialPresetLoader
+            anchors { fill: parent; topMargin: 112; bottomMargin: 82; leftMargin: 24; rightMargin: 24 }
+            active: root.viewMode !== "grid" && root.isSpecialPreset
+            visible: active
+            source: {
+                switch (root.layoutPreset) {
+                case "slices": return Qt.resolvedUrl("SlicesWallpaperView.qml")
+                case "depth": return Qt.resolvedUrl("DepthWallpaperView.qml")
+                case "hex": return Qt.resolvedUrl("HexWallpaperView.qml")
+                case "sandy": return Qt.resolvedUrl("SandyWallpaperView.qml")
+                case "hand": return Qt.resolvedUrl("HandWallpaperView.qml")
+                case "collection": return Qt.resolvedUrl("CollectionWallpaperView.qml")
+                case "duel": return Qt.resolvedUrl("DuelWallpaperView.qml")
+                default: return ""
+                }
+            }
+            onLoaded: {
+                if (item) {
+                    item.wallModel = Qt.binding(() => filteredModel)
+                    item.currentIndex = Qt.binding(() => carouselList.currentIndex)
+                    item.activeWallpaperPath = Qt.binding(() => root.currentWallpaperPath)
+                    item.fileUrlFn = root.fileUrl
+                    item.selectIndex.connect(idx => { carouselList.currentIndex = idx })
+                    item.applyPath.connect(path => { root.applySelected(path) })
                 }
             }
         }
@@ -2025,5 +2157,10 @@ PanelWindow {
                 }
             }
         }
+    }
+
+    WallpaperSettingsPanel {
+        id: wallpaperSettingsPanel
+        wallpaperView: root
     }
 }

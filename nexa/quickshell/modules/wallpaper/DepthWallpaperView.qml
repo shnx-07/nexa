@@ -1,0 +1,176 @@
+import QtQuick
+import QtQuick.Effects
+import Quickshell.Widgets
+import "../../NewNexaUI" as NexaUI
+
+Item {
+    id: root
+
+    property var wallModel: null
+    property int currentIndex: 0
+    property string activeWallpaperPath: ""
+    property var fileUrlFn: function(p) { return p || "" }
+
+    signal selectIndex(int idx)
+    signal applyPath(string path)
+
+    readonly property real cardH: Math.max(280, Math.min(400, height * 0.62))
+    readonly property real cardW: Math.round(cardH * 0.62)
+    readonly property real stepX: cardW * 0.68
+
+    // Continuous animated scroll position for buttery-smooth 60-120fps depth glide
+    property real scrollPos: currentIndex
+    onCurrentIndexChanged: scrollPos = currentIndex
+    Behavior on scrollPos {
+        NumberAnimation { duration: 340; easing.type: Easing.OutCubic }
+    }
+
+    WheelHandler {
+        onWheel: event => {
+            if (!root.wallModel || root.wallModel.count === 0) return
+            const delta = Math.abs(event.angleDelta.y) >= Math.abs(event.angleDelta.x)
+                ? event.angleDelta.y : event.angleDelta.x;
+            if (delta > 0)
+                root.selectIndex((root.currentIndex - 1 + root.wallModel.count) % root.wallModel.count);
+            else if (delta < 0)
+                root.selectIndex((root.currentIndex + 1) % root.wallModel.count);
+        }
+    }
+
+    Item {
+        id: stage
+        anchors.fill: parent
+        clip: true
+
+        Repeater {
+            model: root.wallModel
+
+            delegate: Item {
+                id: depthCard
+                required property int index
+                required property var model
+
+                readonly property real d: index - root.scrollPos
+                readonly property real absD: Math.abs(d)
+                readonly property bool sel: root.currentIndex === index
+                readonly property bool isApplied: root.activeWallpaperPath.length > 0 && model.wallPath === root.activeWallpaperPath
+                readonly property string wallTypeLower: String(model.wallType || "image").toLowerCase()
+
+                // Slight perspective compression as cards recede
+                readonly property real offsetX: d * root.stepX * (1.0 - Math.min(0.18, absD * 0.04))
+
+                visible: absD <= 4.5
+                x: (stage.width * 0.5) + offsetX - (width * 0.5)
+                y: (stage.height * 0.5) - (height * 0.5)
+                width: root.cardW
+                height: root.cardH
+                scale: Math.max(0.56, 1.0 - absD * 0.12)
+                opacity: Math.max(0.0, 1.0 - Math.max(0, absD - 0.3) * 0.22)
+                z: 100 - Math.round(absD * 15)
+
+                // Soft shadow on foreground cards
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: -2
+                    radius: 11
+                    color: Qt.rgba(0, 0, 0, Math.max(0, 0.45 - depthCard.absD * 0.12))
+                    z: -1
+                }
+
+                ClippingRectangle {
+                    anchors.fill: parent
+                    radius: 10
+                    color: "#111215"
+
+                    WallpaperCardContent {
+                        anchors.fill: parent
+                        thumbSource: root.fileUrlFn(depthCard.model.wallThumb && depthCard.model.wallThumb.length > 0 ? depthCard.model.wallThumb : depthCard.model.wallPath)
+                        mediaSource: root.fileUrlFn(depthCard.model.wallProxy && depthCard.model.wallProxy.length > 0 ? depthCard.model.wallProxy : depthCard.model.wallPath)
+                        wallType: depthCard.model.wallType || "image"
+                        selected: depthCard.sel
+                        isApplied: depthCard.isApplied
+                        borderColor: "transparent"
+                        borderWidth: 0
+                        decodeWidth: depthCard.absD < 1.5 ? 520 : 280
+                        decodeHeight: depthCard.absD < 1.5 ? 820 : 440
+                    }
+
+                    // Depth darkening scrim on background cards
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "#000000"
+                        opacity: Math.min(0.48, Math.max(0, depthCard.absD - 0.15) * 0.16)
+                    }
+
+                    // Top-left type badge on center card
+                    Rectangle {
+                        visible: depthCard.sel
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.margins: 10
+                        z: 5
+                        width: typeLbl.implicitWidth + 10
+                        height: 18
+                        radius: 4
+                        color: Qt.rgba(0.06, 0.07, 0.08, 0.85)
+                        border.width: 1
+                        border.color: Qt.rgba(1, 1, 1, 0.2)
+                        Text {
+                            id: typeLbl
+                            anchors.centerIn: parent
+                            text: depthCard.wallTypeLower === "video" ? "VID" : (depthCard.wallTypeLower === "gif" ? "GIF" : "PIC")
+                            color: "#e6e8ec"
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 9
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    // Bottom filename bar on center card
+                    Rectangle {
+                        visible: depthCard.sel
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        z: 5
+                        height: 26
+                        color: Qt.rgba(0.05, 0.06, 0.08, 0.78)
+                        Text {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            text: depthCard.model.wallName || ""
+                            color: "#f0f2f5"
+                            font.family: NexaUI.NexaTypography.familyBody
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                // Crisp rim on foreground/applied card
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 10
+                    color: "transparent"
+                    border.width: depthCard.isApplied ? 2.0 : (depthCard.sel ? 1.5 : 1.0)
+                    border.color: depthCard.isApplied ? NexaUI.NexaColors.primary
+                        : (depthCard.sel ? Qt.rgba(1, 1, 1, 0.75) : Qt.rgba(1, 1, 1, 0.10))
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.selectIndex(depthCard.index)
+                    onDoubleClicked: {
+                        root.selectIndex(depthCard.index)
+                        root.applyPath(depthCard.model.wallPath)
+                    }
+                }
+            }
+        }
+    }
+}

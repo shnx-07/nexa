@@ -120,26 +120,19 @@ pub fn keylock_watch() {
     let mut handle = stdout.lock();
 
     loop {
-        sleep(Duration::from_millis(100));
-
-        // Exit cleanly if parent Quickshell died/reloaded (reparented to PID 1)
-        if unsafe { libc::getppid() } == 1 {
-            break;
-        }
+        sleep(Duration::from_millis(50));
 
         let caps = read_led_state("capslock");
         if caps != last_caps {
-            if writeln!(handle, "CAPS:{}", caps).is_err() || handle.flush().is_err() {
-                break;
-            }
+            let _ = writeln!(handle, "CAPS:{}", caps);
+            let _ = handle.flush();
             last_caps = caps;
         }
 
         let num = read_led_state("numlock");
         if num != last_num {
-            if writeln!(handle, "NUM:{}", num).is_err() || handle.flush().is_err() {
-                break;
-            }
+            let _ = writeln!(handle, "NUM:{}", num);
+            let _ = handle.flush();
             last_num = num;
         }
     }
@@ -162,11 +155,6 @@ pub fn handle(args: &[String]) {
 
     if args[0] == "profile" || args[0] == "info" {
         profile_info();
-        return;
-    }
-
-    if args[0] == "avatar" {
-        handle_avatar(&args[1..]);
         return;
     }
 
@@ -244,122 +232,6 @@ pub fn handle(args: &[String]) {
 
     if let Err(error) = result {
         eprintln!("{error}");
-    }
-}
-
-// ============================================================
-// AVATAR MANAGER (Zero-restart, replaces nexa-avatar.sh)
-// ============================================================
-
-fn resolve_avatar_path() -> Option<PathBuf> {
-    let home = env::var("HOME").ok()?;
-    let home_p = std::path::Path::new(&home);
-    let cfg_p = home_p.join(".config/nexa");
-    let candidates = [
-        home_p.join(".face"),
-        home_p.join(".face.icon"),
-        cfg_p.join("avatar.png"),
-        cfg_p.join("avatar.jpg"),
-        cfg_p.join("avatar.svg"),
-        cfg_p.join("avatar.webp"),
-        cfg_p.join("avatar.jpeg"),
-        cfg_p.join("config/avatars/cyber_neon.svg"),
-    ];
-    candidates.into_iter().find(|p| p.is_file())
-}
-
-fn handle_avatar(args: &[String]) {
-    let sub = args.first().map(|s| s.as_str()).unwrap_or("get");
-    match sub {
-        "get" => {
-            if let Some(p) = resolve_avatar_path() {
-                let home = env::var("HOME").unwrap_or_else(|_| ".".into());
-                let cache_avatar = PathBuf::from(&home).join(".cache/current_avatar");
-                if !cache_avatar.exists() {
-                    if let Some(parent) = cache_avatar.parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
-                    let _ = fs::copy(&p, &cache_avatar);
-                }
-                println!("{}", p.display());
-            }
-        }
-        "set" => {
-            let Some(chosen) = args.get(1).map(|s| s.trim()).filter(|s| !s.is_empty()) else {
-                eprintln!("Usage: nexad system avatar set <name-or-filepath>");
-                return;
-            };
-            let home = env::var("HOME").unwrap_or_else(|_| ".".into());
-            let cfg_dir = PathBuf::from(&home).join(".config/nexa");
-            let avatars_dir = cfg_dir.join("config/avatars");
-
-            let chosen_path = PathBuf::from(chosen);
-            let (src, preset_name) = if chosen_path.is_file() {
-                (chosen_path, String::new())
-            } else {
-                let mut found = None;
-                for ext in ["svg", "png", "jpg", "webp", "jpeg"] {
-                    let cand = avatars_dir.join(format!("{chosen}.{ext}"));
-                    if cand.is_file() {
-                        found = Some(cand);
-                        break;
-                    }
-                }
-                match found {
-                    Some(p) => (p, chosen.to_string()),
-                    None => {
-                        eprintln!("Avatar '{chosen}' not found");
-                        return;
-                    }
-                }
-            };
-
-            // Remove old avatar.* and ~/.face
-            if let Ok(entries) = fs::read_dir(&cfg_dir) {
-                for entry in entries.flatten() {
-                    if let Some(name) = entry.file_name().to_str() {
-                        if name.starts_with("avatar.") {
-                            let _ = fs::remove_file(entry.path());
-                        }
-                    }
-                }
-            }
-            let face = PathBuf::from(&home).join(".face");
-            let _ = fs::remove_file(&face);
-
-            let ext = src
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("png")
-                .to_lowercase();
-            let dest = cfg_dir.join(format!("avatar.{ext}"));
-            if let Err(e) = fs::copy(&src, &dest) {
-                eprintln!("Failed to copy avatar to {}: {e}", dest.display());
-                return;
-            }
-            let _ = fs::copy(&src, &face);
-            let cache_avatar = PathBuf::from(&home).join(".cache/current_avatar");
-            if let Some(parent) = cache_avatar.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::copy(&src, &cache_avatar);
-
-            let updated = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis();
-            let state = serde_json::json!({
-                "path": dest.to_string_lossy(),
-                "preset": preset_name,
-                "updated": updated,
-            });
-            let _ = crate::core::fs_utils::atomic_write(
-                cfg_dir.join("config/avatar.json"),
-                state.to_string(),
-            );
-            println!("{}", dest.display());
-        }
-        _ => eprintln!("Usage: nexad system avatar <get|set <name-or-path>>"),
     }
 }
 

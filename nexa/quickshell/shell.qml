@@ -9,6 +9,7 @@ import "modules/lockscreen" as LockScreenModule
 import "modules/nightlight" as NightLightModule
 import "modules/wallpaper" as WallpaperModule
 import "modules/waveform" as WaveformModule
+import "modules/visualizer" as VisualizerModule
 import "modules/dock" as DockModule
 import "modules/desktopWidgets" as DesktopWidgetsModule
 import "modules/recorder" as RecorderModule
@@ -21,6 +22,7 @@ ShellRoot {
         Services.DesktopTheme.manage = true
         // Ensure Battery service is initialized at startup
         const _ = Services.Battery.percentage
+        const __ = Services.NexaDaemon.connected
     }
 
     Connections {
@@ -35,6 +37,13 @@ ShellRoot {
         isLocked: lockScreen.locked
     }
     WaveformModule.DesktopWaveform {}
+    Variants {
+        model: Quickshell.screens
+        delegate: VisualizerModule.Visualizer {
+            required property var modelData
+            screen: modelData
+        }
+    }
     DockModule.Dock {}
     DesktopWidgetsModule.DesktopWidgets {}
     RecorderModule.RecordPill {}

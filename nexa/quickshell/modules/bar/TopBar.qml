@@ -148,6 +148,35 @@ PanelWindow {
     }
 
     Loader {
+        id: brightnessPopupLoader
+        active: false
+        source: "BrightnessPopup.qml"
+        property bool pendingToggle: false
+        property real pendingX: -1
+        property real pendingY: -1
+        onLoaded: {
+            if (pendingToggle && item) {
+                pendingToggle = false;
+                item.toggle(pendingX, pendingY);
+            }
+        }
+    }
+    QtObject {
+        id: brightnessPopup
+        readonly property int brightnessPct: Services.SystemState.brightness !== undefined ? Services.SystemState.brightness : 100
+        function toggle(ax, ay) {
+            if (!brightnessPopupLoader.active) {
+                brightnessPopupLoader.pendingX = ax !== undefined ? ax : -1;
+                brightnessPopupLoader.pendingY = ay !== undefined ? ay : -1;
+                brightnessPopupLoader.pendingToggle = true;
+                brightnessPopupLoader.active = true;
+            } else if (brightnessPopupLoader.item) {
+                brightnessPopupLoader.item.toggle(ax, ay);
+            }
+        }
+    }
+
+    Loader {
         id: powerPopupLoader
         active: false
         source: "../power/PowerPopup.qml"
@@ -397,7 +426,7 @@ PanelWindow {
         property bool showSep: false
 
         readonly property bool isShown: Services.BarConfig.isWidgetShown(wid)
-        readonly property bool nonIslandOnly: wid === "notifications" || wid === "music" || wid === "volume"
+        readonly property bool nonIslandOnly: wid === "notifications" || wid === "music" || wid === "volume" || wid === "brightness"
         visible: isShown && (!nonIslandOnly || !root.isIslandMode)
         implicitWidth: visible && loader.item ? (loader.item.implicitWidth + (showSep ? 8 : 0)) : 0
         implicitHeight: visible && loader.item ? loader.item.implicitHeight : 0
@@ -417,6 +446,7 @@ PanelWindow {
                     case "workspaces":    return workspacesComp;
                     case "notifications": return notificationsComp;
                     case "volume":        return volumeComp;
+                    case "brightness":    return brightnessComp;
                     case "clock":         return clockComp;
                     case "music":         return musicComp;
                     case "cpu":           return cpuComp;
@@ -563,6 +593,33 @@ PanelWindow {
             Text {
                 Layout.alignment: Qt.AlignVCenter
                 text: volumePopup.volumePct + "%"
+                font.family: NexaUI.NexaTypography.familyMono
+                font.pixelSize: 11
+                color: NexaUI.NexaColors.text
+            }
+        }
+    }
+
+    Component {
+        id: brightnessComp
+        BarPill {
+            id: bPill
+            extraWidth: 14
+            interactive: true
+            onClicked: {
+                const pt = bPill.mapToItem(surfaceContainer, bPill.width / 2, bPill.height / 2);
+                brightnessPopup.toggle(pt.x, pt.y);
+            }
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: "󰃠"
+                font.family: NexaUI.NexaTypography.familyIcon
+                font.pixelSize: 13
+                color: root.barAccent
+            }
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                text: brightnessPopup.brightnessPct + "%"
                 font.family: NexaUI.NexaTypography.familyMono
                 font.pixelSize: 11
                 color: NexaUI.NexaColors.text
@@ -966,6 +1023,15 @@ PanelWindow {
                     MouseArea {
                         anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                         onClicked: { const pt = vVolPill.mapToItem(surfaceContainer, vVolPill.width / 2, vVolPill.height / 2); volumePopup.toggle(pt.x, pt.y); }
+                    }
+                }
+                VerticalBarPill {
+                    id: vBrightPill
+                    visible: !root.isIslandMode
+                    Text { anchors.centerIn: parent; text: "󰃠"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: root.barAccent }
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: { const pt = vBrightPill.mapToItem(surfaceContainer, vBrightPill.width / 2, vBrightPill.height / 2); brightnessPopup.toggle(pt.x, pt.y); }
                     }
                 }
                 VerticalBarPill {

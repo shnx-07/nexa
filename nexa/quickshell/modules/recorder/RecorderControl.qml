@@ -2,6 +2,7 @@ import QtQuick
 
 import Quickshell
 import Quickshell.Io
+import "../../services" as Services
 
 
 Item {
@@ -64,14 +65,15 @@ Item {
 
 
     function refresh() {
+        if (Services.NexaDaemon.call("recorder.status", null, function(res) {
+            if (res) root.applyData(res);
+        }, function() {
+            if (!statusProcess.running)
+                statusProcess.exec([root.nexadPath, "recorder", "status"]);
+        })) return;
         if (statusProcess.running)
-            return
-
-        statusProcess.exec([
-            root.nexadPath,
-            "recorder",
-            "status"
-        ])
+            return;
+        statusProcess.exec([root.nexadPath, "recorder", "status"]);
     }
 
 

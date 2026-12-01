@@ -1,0 +1,21 @@
+{
+  "enabled": false,
+  "design": "shima",
+  "position": "bottom",
+  "iconSize": 42,
+  "edgeGap": 0,
+  "autoHide": false,
+  "magnify": true,
+  "magnification": 150,
+  "meltEdge": true,
+  "appsButton": true,
+  "reserveSpace": false,
+  "stayVisibleEmpty": true,
+  "pinnedApps": [
+    "kitty",
+    "firefox",
+    "code",
+    "thunar",
+    "org.quickshell"
+  ]
+}

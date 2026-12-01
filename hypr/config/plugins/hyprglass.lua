@@ -451,5 +451,8 @@ if hl.plugin and hl.plugin.hyprglass then
 	hg.layer("awww-daemon", {
 		exclude = true,
 	})
+	hg.layer("nexa-visualizer", {
+		exclude = true,
+	})
 end
 

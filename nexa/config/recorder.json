@@ -1,0 +1,17 @@
+{
+  "framerate": 60,
+  "framerateMode": "cfr",
+  "quality": "very_high",
+  "rateControl": "quality",
+  "maxResolution": "native",
+  "codec": "h264",
+  "encoder": "gpu",
+  "showCursor": true,
+  "colorRange": "limited",
+  "keyframeInterval": 2,
+  "container": "mp4",
+  "saveDir": "",
+  "audioCodec": "opus",
+  "audioBitrate": 0,
+  "snippingTool": "nexashot"
+}
