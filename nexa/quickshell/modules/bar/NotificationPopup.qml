@@ -155,6 +155,7 @@ PanelWindow {
                 clip: true
                 spacing: 8
                 model: root.items
+                NexaUI.NexaSmoothScroll {}
                 delegate: Rectangle {
                     required property var modelData
                     width: listArea.width

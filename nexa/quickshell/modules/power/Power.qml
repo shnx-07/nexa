@@ -17,13 +17,17 @@ Item {
     // ============================================================
     // POWER BUTTON
     // ============================================================
-    NexaUI.NexaButton {
-        id: button
+    Text {
+        anchors.centerIn: parent
+        text: "⏻"
+        font.family: NexaUI.NexaTypography.familyMono
+        font.pixelSize: 14
+        color: NexaUI.NexaColors.error
+    }
+
+    MouseArea {
         anchors.fill: parent
-        variant: "icon"
-        radius: height / 2
-        icon: "⏻"
-        iconColor: NexaUI.NexaColors.error
+        cursorShape: Qt.PointingHandCursor
         onClicked: {
             root.triggered()
             if (root.handleClickLocally) {

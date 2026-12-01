@@ -160,6 +160,12 @@ fn dispatch_rpc(
         "recorder.status" => Ok(recorder::status_json()),
 
         // System
+        "power.setProfile" => {
+            let profile = param_str(params, "profile").map_err(map_err)?;
+            crate::desktop::power::set_profile(profile)
+                .map(|_| json!({ "ok": true, "profile": profile }))
+                .map_err(map_err)
+        }
         "system.airplaneInfo" => to_json(system::airplane_info()).map_err(map_err),
         "system.airplaneToggle" => to_json(system::airplane_toggle()).map_err(map_err),
         "system.vpnInfo" => to_json(system::vpn_info()).map_err(map_err),

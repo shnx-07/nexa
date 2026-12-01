@@ -1011,39 +1011,46 @@ Item {
             anchors.right: parent.right
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 2.5
+            spacing: 2
             height: 16
 
+            property var smoothBars: [0, 0, 0, 0, 0, 0]
+            property real lastFrame: 0
+
+            FrameAnimation {
+                running: root.presentation === "compact" && root.playing && root.visible
+                onTriggered: {
+                    const dt = (compactEq.lastFrame > 0 && frameTime > compactEq.lastFrame)
+                        ? Math.min(0.05, frameTime - compactEq.lastFrame)
+                        : 0.016;
+                    compactEq.lastFrame = frameTime;
+                    const bars = Services.AudioVisualizer.bars || [];
+                    const next = compactEq.smoothBars.slice();
+                    for (let i = 0; i < 6; i++) {
+                        const t = i / 5.0;
+                        const bin = Math.round(1 + 10 * t);
+                        const raw = (bars.length > bin) ? Number(bars[bin]) : 0.0;
+                        const shape = 0.58 + 0.42 * Math.sin(Math.PI * (0.12 + 0.76 * t));
+                        const target = Math.min(1.0, Math.pow(Math.max(0, raw), 0.85) * 1.25 * shape);
+                        const speed = target > next[i] ? 26.0 : 12.0;
+                        next[i] = next[i] + (target - next[i]) * (1.0 - Math.exp(-speed * dt));
+                    }
+                    compactEq.smoothBars = next;
+                }
+                onRunningChanged: if (!running) compactEq.lastFrame = 0
+            }
+
             Repeater {
-                model: (root.presentation === "compact" && root.playing) ? 5 : 0
+                model: (root.presentation === "compact" && root.playing) ? 6 : 0
 
                 Rectangle {
                     required property int index
-                    width: 3
-                    radius: 1.5
+                    width: 2.2
+                    radius: 1.1
+                    antialiasing: true
                     anchors.verticalCenter: parent.verticalCenter
-
-                    readonly property real t: index / 4.0
-                    readonly property int bin: Math.round(1 + 8 * t)
-                    readonly property real rawVal: (root.playing && Services.AudioVisualizer.bars && Services.AudioVisualizer.bars.length > bin)
-                        ? Number(Services.AudioVisualizer.bars[bin])
-                        : 0.0
-                    readonly property real shape: 0.65 + 0.35 * Math.sin(Math.PI * (0.15 + 0.7 * t))
-                    readonly property real v: Math.min(1.0, rawVal * 1.35 * shape)
-
-                    height: Math.max(3, Math.round(3 + v * 13))
-
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: Qt.lighter(NexaUI.NexaColors.primary, 1.25) }
-                        GradientStop { position: 1.0; color: NexaUI.NexaColors.primary }
-                    }
-
-                    Behavior on height {
-                        NumberAnimation {
-                            duration: 65
-                            easing.type: Easing.OutQuad
-                        }
-                    }
+                    height: Math.max(3.0, 3.0 + (compactEq.smoothBars[index] || 0) * 12.5)
+                    color: Qt.lighter(NexaUI.NexaColors.primary, 1.08)
                 }
             }
         }
@@ -1258,73 +1265,11 @@ Item {
             }
         }
 
-        // Top-Right: 6-Bar Symmetrical Audio Visualizer Waveform (IslandBars style)
-        Row {
-            id: hoverTopEq
-            anchors.right: parent.right
-            anchors.rightMargin: 18
-            anchors.verticalCenter: hoverArtDeck.verticalCenter
-            spacing: 3.5
-            height: 36
-            z: 2
-
-            Repeater {
-                model: (root.presentation === "hover" && root.playing) ? 6 : 0
-
-                Item {
-                    required property int index
-                    width: 4
-                    height: parent.height
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    readonly property real t: index / 5.0
-                    readonly property int bin: Math.round(1 + 14 * t)
-                    readonly property real rawVal: (root.playing && Services.AudioVisualizer.bars && Services.AudioVisualizer.bars.length > bin)
-                        ? Number(Services.AudioVisualizer.bars[bin])
-                        : 0.0
-                    readonly property real shape: 0.62 + 0.38 * Math.sin(Math.PI * (0.15 + 0.7 * t))
-                    readonly property real v: Math.min(1.0, rawVal * 1.35 * shape)
-                    readonly property real barH: Math.max(6, Math.round(6 + v * 26))
-
-                    // Neon glow halo underlay
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 6
-                        height: parent.barH + 4
-                        radius: NexaUI.NexaTokens.radiusPill
-                        color: root.albumAccentColor
-                        opacity: root.playing ? 0.35 : 0.0
-
-                        Behavior on height {
-                            NumberAnimation { duration: 65; easing.type: Easing.OutQuad }
-                        }
-                    }
-
-                    // Solid 3D gradient bar
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 4
-                        height: parent.barH
-                        radius: NexaUI.NexaTokens.radiusPill
-                        antialiasing: true
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.lighter(root.albumAccentColor, 1.25) }
-                            GradientStop { position: 1.0; color: Qt.darker(root.albumAccentColor, 1.15) }
-                        }
-
-                        Behavior on height {
-                            NumberAnimation { duration: 65; easing.type: Easing.OutQuad }
-                        }
-                    }
-                }
-            }
-        }
-
         // Center: Metadata Stack (Player Tag, Title, Artist)
         Column {
             anchors.left: hoverArtDeck.right
             anchors.leftMargin: 16
-            anchors.right: hoverTopEq.left
+            anchors.right: parent.right
             anchors.rightMargin: 16
             anchors.verticalCenter: hoverArtDeck.verticalCenter
             spacing: 3

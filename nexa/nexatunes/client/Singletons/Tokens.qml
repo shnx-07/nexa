@@ -255,24 +255,32 @@ Singleton {
         var next = ({});
         try {
             const txt = paletteFile.text();
-            const parsed = txt && txt.length ? (JSON.parse(txt) || {}) : {};
-            const c = (parsed && parsed.colors && typeof parsed.colors === "object") ? parsed.colors : parsed;
-            if (c && typeof c === "object") {
-                next = {
-                    surface: c.surface || "",
-                    surfaceContainerLow: c.surfaceContainerLow || c.surface_container_low || "",
-                    onSurface: c.onSurface || c.on_surface || "",
-                    onSurfaceVariant: c.onSurfaceVariant || c.on_surface_variant || "",
-                    inverseSurface: c.inverseSurface || c.inverse_surface || "",
-                    inverseOnSurface: c.inverseOnSurface || c.inverse_on_surface || "",
-                    primary: c.primary || "",
-                    secondary: c.secondary || "",
-                    error: c.error || ""
-                };
+            if (txt && txt.length) {
+                const kv = ({});
+                const lines = txt.split(/\r?\n/);
+                for (let i = 0; i < lines.length; i++) {
+                    const m = lines[i].match(/^\s*([A-Z0-9_]+)\s*=\s*["']?([^"'\s]+)["']?/);
+                    if (m) kv[m[1]] = m[2];
+                }
+                if (kv.SURFACE || kv.PRIMARY) {
+                    next = {
+                        surface: kv.SURFACE || kv.BACKGROUND || "",
+                        surfaceContainerLow: kv.SURFACE_CONTAINER_LOW || kv.SURFACE_CONTAINER || "",
+                        onSurface: kv.TEXT || kv.BACKGROUND_TEXT || "",
+                        onSurfaceVariant: kv.MUTED_TEXT || kv.SURFACE_VARIANT || "",
+                        inverseSurface: kv.INVERSE_SURFACE || "",
+                        inverseOnSurface: kv.INVERSE_ON_SURFACE || "",
+                        primary: kv.PRIMARY || "",
+                        secondary: kv.SECONDARY || "",
+                        error: kv.ERROR || ""
+                    };
+                }
             }
         } catch (e) {
             next = {};
         }
+        if (JSON.stringify(next) === JSON.stringify(t.wall))
+            return;
         // the session's first palette has nothing to come from: land it solid
         const first = Object.keys(t.wall).length === 0;
         t.wallPrev = t.wall;
@@ -362,12 +370,20 @@ Singleton {
     }
     FileView {
         id: paletteFile
-        path: (Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache")) + "/nexa/theme/wallpaper-canonical.json"
+        path: (Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache")) + "/nexa/theme/palette"
         blockLoading: true
         watchChanges: true
         printErrors: false
         onFileChanged: reload()
         onLoaded: t.refreshWall()
+    }
+
+    Timer {
+        id: palettePollTimer
+        interval: 1000
+        repeat: true
+        running: true
+        onTriggered: paletteFile.reload()
     }
 
     Component.onCompleted: {

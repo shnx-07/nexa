@@ -6,6 +6,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Networking
 import "../../NewNexaUI" as NexaUI
+import "../../services" as Services
 
 PanelWindow {
     id: root
@@ -691,6 +692,8 @@ PanelWindow {
                     clip: true
                     visible: root.wifiEnabled
                     boundsBehavior: Flickable.StopAtBounds
+
+                    NexaUI.NexaSmoothScroll {}
 
                     Column {
                         id: netListCol

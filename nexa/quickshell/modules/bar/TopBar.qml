@@ -204,6 +204,39 @@ PanelWindow {
         }
     }
 
+    Loader {
+        id: performancePopupLoader
+        active: false
+        source: "PerformancePopup.qml"
+        property bool pendingToggle: false
+        property real pendingX: -1
+        property real pendingY: -1
+        onLoaded: {
+            if (pendingToggle && item) {
+                pendingToggle = false;
+                item.toggle(pendingX, pendingY);
+            }
+        }
+    }
+    QtObject {
+        id: performancePopup
+        function toggle(ax, ay) {
+            if (!performancePopupLoader.active) {
+                performancePopupLoader.pendingX = ax !== undefined ? ax : -1;
+                performancePopupLoader.pendingY = ay !== undefined ? ay : -1;
+                performancePopupLoader.pendingToggle = true;
+                performancePopupLoader.active = true;
+            } else if (performancePopupLoader.item) {
+                performancePopupLoader.item.toggle(ax, ay);
+            }
+        }
+    }
+    IpcHandler {
+        target: "performancePopup"
+        function toggle() { performancePopup.toggle(-1, -1); }
+        function open() { performancePopup.toggle(-1, -1); }
+    }
+
     IpcHandler {
         target: "powerPopup"
         function toggle() { powerPopup.toggle(-1, -1); }
@@ -386,15 +419,20 @@ PanelWindow {
         property int extraWidth: NexaUI.NexaTokens.spacingMd
         property bool flatInContinuous: !root.isIslandMode
         property bool interactive: false
-        readonly property alias hovered: pillMa.containsMouse
+        readonly property bool hovered: pillMa.containsMouse || pillHover.hovered
         signal clicked()
+
+        HoverHandler {
+            id: pillHover
+            enabled: pillBody.interactive
+        }
 
         implicitHeight: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
         implicitWidth: Math.max(implicitHeight, pillRow.implicitWidth + (flatInContinuous ? Math.min(extraWidth, 12) : extraWidth))
         width: implicitWidth
         height: implicitHeight
         radius: flatInContinuous ? Math.min(6, Services.BarConfig.cornerRadius) : (NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(height / 2, NexaUI.NexaTokens.radiusLg))
-        color: (interactive && pillMa.containsMouse)
+        color: (interactive && hovered)
             ? NexaUI.NexaColors.surfaceContainerHigh
             : (flatInContinuous ? "transparent" : NexaUI.NexaColors.surfaceContainer)
         border.width: (Services.BarConfig.barBorder && !flatInContinuous) ? NexaUI.NexaTokens.borderThin : 0
@@ -451,6 +489,7 @@ PanelWindow {
                     case "music":         return musicComp;
                     case "cpu":           return cpuComp;
                     case "memory":        return memoryComp;
+                    case "performance":   return performanceComp;
                     case "battery":       return batteryComp;
                     case "wifi":          return wifiComp;
                     case "bluetooth":     return bluetoothComp;
@@ -723,39 +762,54 @@ PanelWindow {
     }
 
     Component {
+        id: performanceComp
+        BarPill {
+            id: perfPill
+            interactive: true
+            extraWidth: 10
+            Text {
+                text: "󰓅"
+                font.family: NexaUI.NexaTypography.familyMono
+                font.pixelSize: 14
+                color: NexaUI.NexaColors.text
+            }
+            onClicked: {
+                const pos = perfPill.mapToItem(surfaceContainer, perfPill.width / 2, perfPill.height / 2);
+                performancePopup.toggle(pos.x, pos.y);
+            }
+        }
+    }
+
+    Component {
         id: batteryComp
-        BarPill { BatteryModule.Battery {} }
+        BarPill { interactive: true; BatteryModule.Battery {} }
     }
 
     Component {
         id: wifiComp
-        BarPill { extraWidth: 0; NetworkModule.Wifi {} }
+        BarPill { interactive: true; extraWidth: 6; NetworkModule.Wifi {} }
     }
 
     Component {
         id: bluetoothComp
-        BarPill { extraWidth: 0; NetworkModule.Bluetooth {} }
+        BarPill { interactive: true; extraWidth: 6; NetworkModule.Bluetooth {} }
     }
 
     Component {
         id: settingsComp
         BarPill {
-            extraWidth: 0
-            implicitWidth: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
-            Item {
-                implicitWidth: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
-                implicitHeight: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
-                NexaUI.NexaButton {
-                    anchors.fill: parent
-                    variant: "icon"
-                    icon: "󰒓"
-                    iconColor: NexaUI.NexaColors.text
-                    onClicked: Quickshell.execDetached([
-                        "qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell",
-                        "ipc", "call", "settings", "toggle"
-                    ])
-                }
+            interactive: true
+            extraWidth: 10
+            Text {
+                text: "󰒓"
+                font.family: NexaUI.NexaTypography.familyMono
+                font.pixelSize: 14
+                color: NexaUI.NexaColors.text
             }
+            onClicked: Quickshell.execDetached([
+                "qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell",
+                "ipc", "call", "settings", "toggle"
+            ])
         }
     }
 
@@ -763,8 +817,8 @@ PanelWindow {
         id: powerComp
         BarPill {
             id: pPill
-            extraWidth: 0
-            implicitWidth: Math.round(NexaUI.NexaTokens.controlHeightSm * root.scaleFactor)
+            interactive: true
+            extraWidth: 6
             PowerModule.Power {
                 handleClickLocally: root.isIslandMode
                 onTriggered: {

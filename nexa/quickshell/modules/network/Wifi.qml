@@ -174,8 +174,8 @@ Item {
             NexaUI.NexaTokens.radiusSm
 
         color:
-            (mouse.containsMouse || popup.visible)
-            ? NexaUI.NexaColors.surfaceContainerHighest
+            popup.visible
+            ? NexaUI.NexaColors.surfaceContainerHigh
             : "transparent"
 
         scale:

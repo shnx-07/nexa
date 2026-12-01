@@ -668,7 +668,7 @@ Item {
                     contentWidth: width
                     boundsBehavior: Flickable.StopAtBounds
 
-                    NexaUI.NexaScroll {}
+                    NexaUI.NexaSmoothScroll {}
 
                     ScrollBar.vertical: ScrollBar {
                         id: detailsScrollBar
@@ -940,7 +940,7 @@ Item {
                     contentWidth: width
                     boundsBehavior: Flickable.StopAtBounds
 
-                    NexaUI.NexaScroll {}
+                    NexaUI.NexaSmoothScroll {}
 
                     ScrollBar.vertical: ScrollBar {
                         id: forecastScrollBar
@@ -1426,6 +1426,7 @@ Item {
 
                 clip: true
                 spacing: 3
+                NexaUI.NexaSmoothScroll {}
                 model: root.locationResults
 
                 ScrollBar.vertical: ScrollBar {

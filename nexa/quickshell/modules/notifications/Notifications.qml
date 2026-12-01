@@ -259,6 +259,8 @@ Item {
             contentHeight: cardsGrid.implicitHeight + NexaUI.NexaTokens.spacingSm
             boundsBehavior: Flickable.StopAtBounds
 
+            NexaUI.NexaSmoothScroll {}
+
             ScrollBar.vertical: ScrollBar {
                 id: notifScrollBar
                 policy: ScrollBar.AsNeeded
