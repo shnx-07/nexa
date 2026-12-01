@@ -37,119 +37,147 @@ Item {
     readonly property int levelCount: Math.max(2, Math.min(128, count))
     readonly property var sourceBars: Services.AudioVisualizer.bars || []
 
+    // Pre-allocated reusable buffers (zero per-frame GC allocations)
+    property var _mappedBuf: new Array(128).fill(0.0)
+    property var _targetBuf: new Array(128).fill(0.0)
+    property var _curBuf: new Array(128).fill(0.0)
+    property int _matrixCount: Math.ceil(levelCount / 16)
+
     readonly property var sourceMap: {
         const n = root.levelCount;
         const srcLen = Math.max(1, root.sourceBars.length || 48);
         const half = (n - 1) / 2;
         const ring = root.continuous && root.ringRadius > 0;
-        const map = [];
+        const map = new Array(n);
         for (let i = 0; i < n; i++) {
             const norm = ring
                 ? Math.abs(i - n / 2) / (n / 2)
                 : (root.mirrored ? (half > 0 ? Math.abs(i - half) / half : 0) : i / (n - 1));
             const pos = Math.pow(norm, root.curve) * (srcLen - 1);
             const idx0 = Math.floor(pos);
-            map.push({ idx0: idx0, idx1: Math.min(srcLen - 1, idx0 + 1), frac: root.interpolate ? pos - idx0 : 0 });
+            map[i] = { idx0: idx0, idx1: Math.min(srcLen - 1, idx0 + 1), frac: root.interpolate ? pos - idx0 : 0 };
         }
         return map;
     }
 
     readonly property var waveEdge: {
         const n = root.levelCount;
-        const edges = [];
+        const edges = new Array(n);
         for (let i = 0; i < n; i++) {
             const edge = Math.min(1.0, Math.sin((i / (n - 1)) * Math.PI) * 2.0);
-            edges.push(edge * edge * (3.0 - 2.0 * edge));
+            edges[i] = edge * edge * (3.0 - 2.0 * edge);
         }
         return edges;
     }
 
-    function mapLevels(source) {
+    property bool settling: false
+
+    function updateTargetsInPlace() {
         const map = root.sourceMap;
-        const out = new Array(map.length).fill(0.0);
-        if (!source || source.length === 0) return out;
+        const n = map.length;
+        const src = root.active ? root.sourceBars : null;
+        const mapped = root._mappedBuf;
+        const target = root._targetBuf;
+
+        if (!src || src.length === 0) {
+            for (let i = 0; i < n; i++) {
+                mapped[i] = 0.0;
+                target[i] = 0.0;
+            }
+            root.settling = true;
+            return;
+        }
 
         const thr = root.threshold;
         const gam = root.gamma;
-        for (let i = 0; i < map.length; i++) {
-            const v0 = source[map[i].idx0] || 0.0;
-            const v1 = source[map[i].idx1] || 0.0;
-            const raw = Math.min(1.0, (v0 + (v1 - v0) * map[i].frac) * root.gain);
-            const val = raw < thr ? 0.0 : Math.pow((raw - thr) / (1 - thr), gam);
-            out[i] = Math.max(0.0, Math.min(1.0, val));
-        }
-        return out;
-    }
+        const gainVal = root.gain;
+        const invThr = 1.0 / (1.0 - thr);
 
-    function shapeWave(levels) {
-        const edges = root.waveEdge;
-        const n = levels.length;
-        const ring = root.ringRadius > 0;
-        const out = [];
         for (let i = 0; i < n; i++) {
-            const prev = i > 0 ? levels[i - 1] : (ring ? levels[n - 1] : levels[i]);
-            const next = i < n - 1 ? levels[i + 1] : (ring ? levels[0] : levels[i]);
-            const side = ring ? 0.14 : 0.25;
-            out.push((prev * side + levels[i] * (1 - 2 * side) + next * side) * (ring ? 1.0 : edges[i]));
+            const m = map[i];
+            const v0 = src[m.idx0] || 0.0;
+            const v1 = src[m.idx1] || 0.0;
+            const raw = Math.min(1.0, (v0 + (v1 - v0) * m.frac) * gainVal);
+            const val = raw < thr ? 0.0 : Math.pow((raw - thr) * invThr, gam);
+            mapped[i] = val < 0.0 ? 0.0 : (val > 1.0 ? 1.0 : val);
         }
-        return out;
+
+        if (root.continuous) {
+            const edges = root.waveEdge;
+            const ring = root.ringRadius > 0;
+            const side = ring ? 0.14 : 0.25;
+            const centerW = 1.0 - 2.0 * side;
+            for (let i = 0; i < n; i++) {
+                const prev = i > 0 ? mapped[i - 1] : (ring ? mapped[n - 1] : mapped[i]);
+                const next = i < n - 1 ? mapped[i + 1] : (ring ? mapped[0] : mapped[i]);
+                target[i] = (prev * side + mapped[i] * centerW + next * side) * (ring ? 1.0 : edges[i]);
+            }
+        } else {
+            for (let i = 0; i < n; i++) {
+                target[i] = mapped[i];
+            }
+        }
+
+        root.settling = true;
     }
 
-    readonly property var targets: {
-        const src = root.active ? root.sourceBars : null;
-        const out = mapLevels(src);
-        return root.continuous ? shapeWave(out) : out;
-    }
+    onActiveChanged: updateTargetsInPlace()
+    onContinuousChanged: updateTargetsInPlace()
+    onGainChanged: updateTargetsInPlace()
+    onLevelCountChanged: updateTargetsInPlace()
 
-    property var currentLevels: []
-    property bool settling: false
-
-    onTargetsChanged: settling = true
-
-    function packLevels(v, o) {
-        const m = [];
-        for (let k = 0; k < 16; k++) m.push(v[o + k] || 0.0);
-        return Qt.matrix4x4(m);
+    Connections {
+        target: Services.AudioVisualizer
+        function onFrameTick() {
+            root.updateTargetsInPlace();
+        }
     }
 
     function uploadLevels(v) {
-        for (let m = 0; m < Math.ceil(v.length / 16); m++) {
-            effect["levels" + m] = packLevels(v, m * 16);
-        }
+        const mats = root._matrixCount;
+        if (mats > 0) effect.levels0 = Qt.matrix4x4(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+        if (mats > 1) effect.levels1 = Qt.matrix4x4(v[16], v[17], v[18], v[19], v[20], v[21], v[22], v[23], v[24], v[25], v[26], v[27], v[28], v[29], v[30], v[31]);
+        if (mats > 2) effect.levels2 = Qt.matrix4x4(v[32], v[33], v[34], v[35], v[36], v[37], v[38], v[39], v[40], v[41], v[42], v[43], v[44], v[45], v[46], v[47]);
+        if (mats > 3) effect.levels3 = Qt.matrix4x4(v[48], v[49], v[50], v[51], v[52], v[53], v[54], v[55], v[56], v[57], v[58], v[59], v[60], v[61], v[62], v[63]);
+        if (mats > 4) effect.levels4 = Qt.matrix4x4(v[64], v[65], v[66], v[67], v[68], v[69], v[70], v[71], v[72], v[73], v[74], v[75], v[76], v[77], v[78], v[79]);
+        if (mats > 5) effect.levels5 = Qt.matrix4x4(v[80], v[81], v[82], v[83], v[84], v[85], v[86], v[87], v[88], v[89], v[90], v[91], v[92], v[93], v[94], v[95]);
+        if (mats > 6) effect.levels6 = Qt.matrix4x4(v[96], v[97], v[98], v[99], v[100], v[101], v[102], v[103], v[104], v[105], v[106], v[107], v[108], v[109], v[110], v[111]);
+        if (mats > 7) effect.levels7 = Qt.matrix4x4(v[112], v[113], v[114], v[115], v[116], v[117], v[118], v[119], v[120], v[121], v[122], v[123], v[124], v[125], v[126], v[127]);
     }
 
     Component.onCompleted: {
-        uploadLevels(new Array(128).fill(0.0));
-        settling = true;
+        uploadLevels(root._curBuf);
+        updateTargetsInPlace();
     }
 
     FrameAnimation {
         running: root.settling && root.visible
         onTriggered: {
-            const target = root.targets;
-            const cur = root.currentLevels;
-            const r = 1 - Math.pow(1 - root.rise, frameTime / 0.016);
-            const f = 1 - Math.pow(1 - root.fall, frameTime / 0.016);
-            const next = new Array(target.length);
+            const n = root.levelCount;
+            const target = root._targetBuf;
+            const cur = root._curBuf;
+            const dtRatio = frameTime / 0.016;
+            const r = 1.0 - Math.pow(1.0 - root.rise, dtRatio);
+            const f = 1.0 - Math.pow(1.0 - root.fall, dtRatio);
             let moving = false;
             let sum = 0.0;
 
-            for (let i = 0; i < target.length; i++) {
+            for (let i = 0; i < n; i++) {
                 const t = target[i];
-                let c = cur[i] || 0.0;
-                if (Math.abs(t - c) > 0.001) {
-                    c += (t - c) * (t > c ? r : f);
+                let c = cur[i];
+                const diff = t - c;
+                if (diff > 0.001 || diff < -0.001) {
+                    c += diff * (diff > 0.0 ? r : f);
                     moving = true;
                 } else {
                     c = t;
                 }
-                next[i] = c;
+                cur[i] = c;
                 sum += c;
             }
 
-            root.currentLevels = next;
-            root.energy = next.length > 0 ? sum / next.length : 0.0;
-            root.uploadLevels(next);
+            root.energy = sum / n;
+            root.uploadLevels(cur);
             if (!moving) root.settling = false;
         }
     }

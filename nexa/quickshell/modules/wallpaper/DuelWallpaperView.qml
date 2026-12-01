@@ -19,12 +19,32 @@ Item {
     readonly property real sideW: small ? 180 : 210
     readonly property real skewFactor: -0.26
 
-    // Continuous animated scroll position for buttery-smooth 60-120fps slide
+    property bool smoothJump: true
     property real scrollPos: currentIndex
-    onCurrentIndexChanged: scrollPos = currentIndex
+
+    onCurrentIndexChanged: {
+        if (Math.abs(currentIndex - scrollPos) > 16) {
+            smoothJump = false
+            scrollPos = currentIndex
+            smoothJump = true
+        } else {
+            scrollPos = currentIndex
+        }
+    }
+
+    function centerOnCurrent() {
+        smoothJump = false
+        scrollPos = currentIndex
+        smoothJump = true
+    }
+
     Behavior on scrollPos {
+        enabled: root.smoothJump
         NumberAnimation { duration: 340; easing.type: Easing.OutCubic }
     }
+
+    readonly property int poolSize: 15
+    readonly property int winStart: Math.round(root.scrollPos) - 7
 
     WheelHandler {
         onWheel: event => {
@@ -44,24 +64,34 @@ Item {
         clip: true
 
         Repeater {
-            model: root.wallModel
+            model: root.poolSize
 
             delegate: Item {
                 id: duelCard
                 required property int index
-                required property var model
 
-                readonly property real d: index - root.scrollPos
+                readonly property int rem: (((index - (root.winStart % root.poolSize)) % root.poolSize) + root.poolSize) % root.poolSize
+                readonly property int itemIndex: root.winStart + rem
+                readonly property bool validItem: root.wallModel !== null && itemIndex >= 0 && itemIndex < root.wallModel.count
+                readonly property var itemData: validItem ? root.wallModel.get(itemIndex) : null
+
+                readonly property real d: itemIndex - root.scrollPos
                 readonly property real absD: Math.abs(d)
                 readonly property real signD: d > 0 ? 1 : (d < 0 ? -1 : 0)
-                readonly property bool sel: root.currentIndex === index
-                readonly property bool isApplied: root.activeWallpaperPath.length > 0 && model.wallPath === root.activeWallpaperPath
-                readonly property string wallTypeLower: String(model.wallType || "image").toLowerCase()
+                readonly property bool inView: validItem && absD <= 5.5
+                readonly property bool sel: inView && root.currentIndex === itemIndex
+                readonly property string wPath: itemData ? (itemData.wallPath || "") : ""
+                readonly property string wThumb: itemData ? (itemData.wallThumb || "") : ""
+                readonly property string wProxy: itemData ? (itemData.wallProxy || "") : ""
+                readonly property string wName: itemData ? (itemData.wallName || "") : ""
+                readonly property string wType: itemData ? (itemData.wallType || "image") : "image"
+                readonly property bool isApplied: inView && root.activeWallpaperPath.length > 0 && wPath === root.activeWallpaperPath
+                readonly property string wallTypeLower: String(wType).toLowerCase()
 
                 readonly property real cardW: root.sideW + Math.max(0.0, 1.0 - absD) * (root.selW - root.sideW)
                 readonly property real offsetX: (d * root.sideW * 0.72) + (signD * Math.min(1.0, absD) * (root.selW - root.sideW) * 0.45)
 
-                visible: absD <= 5.5
+                visible: inView
                 x: (stage.width * 0.5) + offsetX - (width * 0.5)
                 y: (stage.height * 0.5) - (height * 0.5)
                 width: cardW
@@ -72,9 +102,9 @@ Item {
 
                 WallpaperCardContent {
                     anchors.fill: parent
-                    thumbSource: root.fileUrlFn(duelCard.model.wallThumb && duelCard.model.wallThumb.length > 0 ? duelCard.model.wallThumb : duelCard.model.wallPath)
-                    mediaSource: root.fileUrlFn(duelCard.model.wallProxy && duelCard.model.wallProxy.length > 0 ? duelCard.model.wallProxy : duelCard.model.wallPath)
-                    wallType: duelCard.model.wallType || "image"
+                    thumbSource: duelCard.inView ? root.fileUrlFn(duelCard.wThumb.length > 0 ? duelCard.wThumb : duelCard.wPath) : ""
+                    mediaSource: duelCard.inView ? root.fileUrlFn(duelCard.wProxy.length > 0 ? duelCard.wProxy : duelCard.wPath) : ""
+                    wallType: duelCard.wType
                     selected: duelCard.sel
                     isApplied: duelCard.isApplied
                     skewX: root.skewFactor
@@ -84,7 +114,6 @@ Item {
                     decodeHeight: 420
                 }
 
-                // Crisp parallelogram border matching NexaPerspectiveCard's centered skew vertices
                 Shape {
                     id: duelBorder
                     anchors.fill: parent
@@ -103,7 +132,6 @@ Item {
                     }
                 }
 
-                // Top-left type badge on center card
                 Rectangle {
                     visible: duelCard.sel
                     x: Math.round(-duelCard.height * root.skewFactor * 0.5) + 14
@@ -125,7 +153,6 @@ Item {
                     }
                 }
 
-                // Bottom filename pill on center card
                 Rectangle {
                     visible: duelCard.sel
                     x: Math.round(duelCard.height * root.skewFactor * 0.5) + 16
@@ -138,7 +165,7 @@ Item {
                         id: duelNameTxt
                         anchors.centerIn: parent
                         width: parent.width - 14
-                        text: duelCard.model.wallName || ""
+                        text: duelCard.wName
                         color: "#f0f2f5"
                         font.family: NexaUI.NexaTypography.familyBody
                         font.pixelSize: 11
@@ -150,10 +177,12 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.selectIndex(duelCard.index)
+                    onClicked: if (duelCard.validItem) root.selectIndex(duelCard.itemIndex)
                     onDoubleClicked: {
-                        root.selectIndex(duelCard.index)
-                        root.applyPath(duelCard.model.wallPath)
+                        if (duelCard.validItem) {
+                            root.selectIndex(duelCard.itemIndex)
+                            root.applyPath(duelCard.wPath)
+                        }
                     }
                 }
             }

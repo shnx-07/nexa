@@ -265,6 +265,25 @@ pub fn apply_desktop(
     opt_restore: bool,
     opt_no_theme: bool,
 ) -> Result<(), String> {
+    apply_desktop_inner(path, monitor, opt_restore, opt_no_theme, false)
+}
+
+pub fn apply_desktop_force(
+    path: &str,
+    monitor: Option<&str>,
+    opt_restore: bool,
+    opt_no_theme: bool,
+) -> Result<(), String> {
+    apply_desktop_inner(path, monitor, opt_restore, opt_no_theme, true)
+}
+
+fn apply_desktop_inner(
+    path: &str,
+    monitor: Option<&str>,
+    opt_restore: bool,
+    opt_no_theme: bool,
+    force_reapply: bool,
+) -> Result<(), String> {
     let resolved_path = if path == "next" || path == "shuffle" || path == "random" {
         resolve_shuffle(None).ok_or_else(|| "No wallpapers found for shuffle/next".to_string())?
     } else {
@@ -290,11 +309,12 @@ pub fn apply_desktop(
     let kind = classify(&resolved_path)
         .ok_or_else(|| format!("Unsupported wallpaper format: {}", resolved_path.display()))?;
 
-    let monitor_target = monitor.unwrap_or("*");
+    let settings = super::settings::load_settings();
+    let monitor_target = monitor.unwrap_or(settings.monitor_target.as_str());
 
     let (prev_kind, prev_thumb, current_wp) = load_current_wallpaper_state();
 
-    if !opt_restore && !current_wp.is_empty() && resolved_path.to_string_lossy() == current_wp {
+    if !force_reapply && !opt_restore && !current_wp.is_empty() && resolved_path.to_string_lossy() == current_wp {
         println!("desktop_wallpaper_unchanged={}", current_wp);
         return Ok(());
     }
@@ -355,7 +375,7 @@ pub fn apply_desktop(
 
     println!("desktop_wallpaper={}|{}", kind, resolved_path.display());
 
-    if opt_restore || opt_no_theme {
+    if opt_restore || opt_no_theme || !settings.auto_theme {
         return Ok(());
     }
 

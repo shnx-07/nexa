@@ -160,6 +160,38 @@ fn dispatch_rpc(
         "recorder.status" => Ok(recorder::status_json()),
 
         // System
+        "power.saver" => {
+            let mode = param_str(params, "mode").map_err(map_err)?;
+            let normalized = match mode.to_lowercase().as_str() {
+                "auto" => "auto".to_string(),
+                "on" | "enabled" | "always" | "true" => "enabled".to_string(),
+                "off" | "disabled" | "never" | "false" => "disabled".to_string(),
+                other => other.to_string(),
+            };
+            let updated = crate::state::update_state(|st| {
+                st.power_saver_mode = normalized;
+                crate::core::state::recompute_power_saver(st);
+            }).map_err(map_err)?;
+            Ok(json!({ "mode": updated.power_saver_mode, "active": updated.power_saver_active }))
+        }
+        "power.optics" => {
+            let enabled = params.get("enabled").and_then(|v| v.as_bool());
+            let updated = crate::state::update_state(|st| {
+                st.dynamic_optics_reduction = enabled.unwrap_or(!st.dynamic_optics_reduction);
+            }).map_err(map_err)?;
+            Ok(json!({ "enabled": updated.dynamic_optics_reduction }))
+        }
+        "hypr.idleGet" => {
+            let cfg = crate::hyprland::idle::load_config();
+            serde_json::to_value(cfg).map_err(|e| ("rpc_error".to_string(), e.to_string()))
+        }
+        "hypr.idleSet" => {
+            let cfg: crate::hyprland::idle::PowerConfig = serde_json::from_value(params.clone())
+                .map_err(|e| ("invalid_params".to_string(), e.to_string()))?;
+            crate::hyprland::idle::save_config(&cfg).map_err(map_err)?;
+            crate::hyprland::idle::sync_idle().map_err(map_err)?;
+            Ok(json!({ "ok": true }))
+        }
         "power.setProfile" => {
             let profile = param_str(params, "profile").map_err(map_err)?;
             crate::desktop::power::set_profile(profile)

@@ -49,6 +49,75 @@ PanelWindow {
     property string themeMode: "dark"
     property string themeStyle: "wallpaperFull"
 
+    // Persisted Wallpaper Engine Settings (backed by nexad wallpaper settings)
+    property var engineSettings: ({
+        fill_mode: "fill",
+        transition_effect: "random",
+        transition_duration_ms: 950,
+        monitor_target: "*",
+        video_mute: true,
+        video_volume: 50,
+        idle_pause_seconds: 0,
+        auto_theme: true,
+        recursive_scan: true,
+        default_sort: "Newest",
+        close_on_apply: true,
+        jump_to_active_on_open: true
+    })
+    property var availableMonitors: []
+    property var availableFolders: [{ label: "Wallpapers", path: "" }]
+    property var cacheStats: ({ cached_files: 0, cache_formatted: "0 B" })
+
+    readonly property string effectiveActiveWallpaperPath: {
+        const t = (root.applyTarget || "Background").toLowerCase();
+        if ((t === "lock screen" || t === "lockscreen" || t === "lock") && root.currentLockWallpaperPath.length > 0) {
+            return root.currentLockWallpaperPath;
+        }
+        return root.currentWallpaperPath;
+    }
+
+    function unescapeConfVal(raw) {
+        if (!raw) return "";
+        let s = raw.trim();
+        if ((s.startsWith("\"") && s.endsWith("\"")) || (s.startsWith("'") && s.endsWith("'"))) {
+            return s.substring(1, s.length - 1);
+        }
+        return s.replace(/\\(.)/g, "$1");
+    }
+
+    function loadEngineSettings() {
+        if (!engineSettingsGetProc.running) engineSettingsGetProc.running = true;
+    }
+
+    function updateEngineSettings(patch) {
+        const merged = Object.assign({}, root.engineSettings, patch || {});
+        root.engineSettings = merged;
+        if (patch && patch.default_sort && patch.default_sort !== root.sortMode) {
+            root.sortMode = patch.default_sort;
+            root.populateModel();
+        }
+        engineSettingsSetProc.command = [nexad, "wallpaper", "settings", "set", JSON.stringify(merged)];
+        engineSettingsSetProc.running = true;
+        if (patch && patch.recursive_scan !== undefined) {
+            Qt.callLater(root.reload);
+        }
+    }
+
+    function runEngineAction(subcmd, arg) {
+        const cmd = [nexad, "wallpaper", "settings", subcmd];
+        if (arg !== undefined && arg !== null && String(arg).length > 0) cmd.push(String(arg));
+        engineActionProc.command = cmd;
+        engineActionProc.running = true;
+    }
+
+    function setThemeStyleAndMode(style, mode) {
+        const nextStyle = style === "wallpaperAccents" ? "wallpaperAccents" : "wallpaperFull";
+        const nextMode = String(mode || root.themeMode).toLowerCase() === "light" ? "light" : "dark";
+        root.themeStyle = nextStyle;
+        root.themeMode = nextMode;
+        Quickshell.execDetached([nexad, "theme", "apply-style", nextStyle, nextMode]);
+    }
+
     function syncFolderToCurrentWallpaper() {
         if (root.userSelectedFolder || !root.currentWallpaperPath) return false;
         const inSlideshow = root.currentWallpaperPath === root.slideshowFolder || root.currentWallpaperPath.startsWith(root.slideshowFolder + "/");
@@ -75,6 +144,8 @@ PanelWindow {
     property string slideshowInterval: "30m"
     property string slideshowType: "All"
     property string slideshowTarget: "Background"
+    property string slideshowOrder: "shuffle"
+    property string slideshowSource: "slideshow"
     property string slideshowLastWallpaper: ""
     readonly property string slideshowFolder: homeDir + "/Pictures/Wallpapers/Slideshow"
     readonly property string effectiveFolder: root.slideshowEnabled
@@ -308,6 +379,8 @@ PanelWindow {
                 root.slideshowInterval = st.interval || "30m";
                 root.slideshowType = st.type_filter || "All";
                 root.slideshowTarget = st.apply_target || "Background";
+                root.slideshowOrder = st.order || "shuffle";
+                root.slideshowSource = st.source || "slideshow";
                 root.applyTarget = st.apply_target || "Background";
                 root.slideshowLastWallpaper = st.last_wallpaper || "";
             } catch (e) {}
@@ -322,7 +395,7 @@ PanelWindow {
         onLoaded: {
             const m = text().match(/WALLPAPER=(.+)/);
             if (m && m[1]) {
-                root.currentWallpaperPath = m[1].replace(/^["']|["']$/g, "").trim();
+                root.currentWallpaperPath = root.unescapeConfVal(m[1]);
                 if (root.syncFolderToCurrentWallpaper()) {
                     root.reload();
                 }
@@ -337,7 +410,7 @@ PanelWindow {
         onFileChanged: lockscreenConfView.reload()
         onLoaded: {
             const m = text().match(/WALLPAPER=(.+)/);
-            if (m && m[1]) root.currentLockWallpaperPath = m[1].replace(/^["']|["']$/g, "").trim();
+            if (m && m[1]) root.currentLockWallpaperPath = root.unescapeConfVal(m[1]);
         }
     }
 
@@ -380,13 +453,77 @@ PanelWindow {
         }
     }
 
+    function applyParsedEngineSettings(parsed) {
+        if (!parsed) return;
+        root.engineSettings = {
+            fill_mode: parsed.fill_mode || "fill",
+            transition_effect: parsed.transition_effect || "random",
+            transition_duration_ms: parsed.transition_duration_ms !== undefined ? parsed.transition_duration_ms : 950,
+            monitor_target: parsed.monitor_target || "*",
+            video_mute: parsed.video_mute !== undefined ? !!parsed.video_mute : true,
+            video_volume: parsed.video_volume !== undefined ? parsed.video_volume : 50,
+            idle_pause_seconds: parsed.idle_pause_seconds || 0,
+            auto_theme: parsed.auto_theme !== undefined ? !!parsed.auto_theme : true,
+            recursive_scan: parsed.recursive_scan !== undefined ? !!parsed.recursive_scan : true,
+            default_sort: parsed.default_sort || "Newest",
+            close_on_apply: parsed.close_on_apply !== undefined ? !!parsed.close_on_apply : true,
+            jump_to_active_on_open: parsed.jump_to_active_on_open !== undefined ? !!parsed.jump_to_active_on_open : true
+        };
+        if (Array.isArray(parsed.monitors)) root.availableMonitors = parsed.monitors;
+        if (Array.isArray(parsed.folders) && parsed.folders.length > 0) root.availableFolders = parsed.folders;
+        if (parsed.cache) root.cacheStats = parsed.cache;
+    }
+
+    Process {
+        id: engineSettingsGetProc
+        command: [nexad, "wallpaper", "settings", "get"]
+        running: false
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (!this.text || this.text.trim() === "") return;
+                try {
+                    const parsed = JSON.parse(this.text.trim());
+                    const firstLoad = !root.loaded;
+                    root.applyParsedEngineSettings(parsed);
+                    if (firstLoad && parsed.default_sort) {
+                        root.sortMode = parsed.default_sort;
+                    }
+                } catch (e) {}
+            }
+        }
+    }
+
+    Process {
+        id: engineSettingsSetProc
+        command: ["true"]
+        running: false
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (!this.text || this.text.trim() === "") return;
+                try { root.applyParsedEngineSettings(JSON.parse(this.text.trim())); } catch (e) {}
+            }
+        }
+    }
+
+    Process {
+        id: engineActionProc
+        command: ["true"]
+        running: false
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.loadEngineSettings();
+                root.reload();
+            }
+        }
+    }
+
     // Rust Wallpaper List Scanner
     property var rawWallpapers: []
     Process {
         id: listProcess
         command: root.effectiveFolder.length > 0
-            ? [nexad, "wallpaper", "list", root.effectiveFolder, "--json"]
-            : [nexad, "wallpaper", "list", "--json"]
+            ? [nexad, "wallpaper", "list", root.effectiveFolder, "--sort", root.sortMode, "--json"]
+            : [nexad, "wallpaper", "list", "--sort", root.sortMode, "--json"]
         running: false
         stdout: StdioCollector {
             onStreamFinished: {
@@ -443,7 +580,7 @@ PanelWindow {
 
         if (root.isCurrentlyApplied(p, target)) {
             console.log("[WallpaperView] Wallpaper is already applied to target (" + target + "):", p);
-            root.closeWallpaper();
+            if (root.engineSettings.close_on_apply !== false) root.closeWallpaper();
             return;
         }
 
@@ -455,10 +592,12 @@ PanelWindow {
         if (t === "background" || t === "both") {
             root.currentWallpaperPath = p;
         }
-        if (t === "lock screen" || t === "lock" || t === "both") {
+        if (t === "lock screen" || t === "lock" || t === "lockscreen" || t === "both") {
             root.currentLockWallpaperPath = p;
         }
-        root.closeWallpaper();
+        if (root.engineSettings.close_on_apply !== false) {
+            root.closeWallpaper();
+        }
     }
 
     function toggleSlideshow() {
@@ -629,31 +768,123 @@ PanelWindow {
             batch.push({
                 wallType: it.kind, wallPath: it.path, wallThumb: it.thumb,
                 wallProxy: it.proxy, wallName: it.name, formattedSize: it.formatted_size,
-                sizeBytes: it.size_bytes || 0, id: it.id || i,
+                sizeBytes: it.size_bytes || 0, mtimeSecs: it.mtime_secs || 0, id: it.id || i,
                 primaryColor: it.primary_color || "", hue: it.hue !== undefined ? it.hue : -1
             });
         }
 
-        // Sorting
-        if (root.sortMode === "Name") {
+        // Sorting (Newest, Oldest, Name, Size)
+        if (root.sortMode === "Newest") {
+            batch.sort((a, b) => (b.mtimeSecs || 0) - (a.mtimeSecs || 0) || (a.wallName || "").localeCompare(b.wallName || ""));
+        } else if (root.sortMode === "Oldest") {
+            batch.sort((a, b) => (a.mtimeSecs || 0) - (b.mtimeSecs || 0) || (a.wallName || "").localeCompare(b.wallName || ""));
+        } else if (root.sortMode === "Name") {
             batch.sort((a, b) => (a.wallName || "").localeCompare(b.wallName || ""));
         } else if (root.sortMode === "Size") {
             batch.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
         }
 
-        // Find active wallpaper index
+        const activePath = root.effectiveActiveWallpaperPath;
+        const activeName = activePath ? activePath.split("/").pop() : "";
+
+        // Find active wallpaper index (exact path first, then filename fallback)
+        let matched = false;
         for (let j = 0; j < batch.length; ++j) {
-            if (batch[j].wallPath === root.currentWallpaperPath) {
+            if (batch[j].wallPath === activePath) {
                 targetIdx = j;
+                matched = true;
                 break;
+            }
+        }
+        if (!matched && activeName.length > 0) {
+            for (let j = 0; j < batch.length; ++j) {
+                if (batch[j].wallName === activeName) {
+                    targetIdx = j;
+                    break;
+                }
             }
         }
 
         if (batch.length > 0) {
             filteredModel.append(batch);
         }
-        carouselList.currentIndex = Math.min(targetIdx, Math.max(0, filteredModel.count - 1));
+        const clampedIdx = Math.min(targetIdx, Math.max(0, filteredModel.count - 1));
+        root.positionAllViewsOnIndex(clampedIdx);
         infoDebounce.restart();
+    }
+
+    property bool instantPositioning: false
+    property int pendingTargetIndex: -1
+
+    Timer {
+        id: postPolishCenterTimer
+        interval: 16
+        repeat: false
+        onTriggered: {
+            const tIdx = root.pendingTargetIndex;
+            if (tIdx >= 0 && tIdx < filteredModel.count) {
+                carouselList.currentIndex = tIdx;
+                carouselList.forceLayout();
+                carouselList.positionViewAtIndex(tIdx, ListView.Center);
+                carouselList.forceLayout();
+            }
+            root.instantPositioning = false;
+            if (tIdx >= 0 && tIdx < filteredModel.count && carouselList.currentIndex !== tIdx) {
+                carouselList.currentIndex = tIdx;
+            }
+        }
+    }
+
+    function findActiveIndexInModel() {
+        const activePath = root.effectiveActiveWallpaperPath;
+        if (!activePath || filteredModel.count <= 0) return -1;
+        const activeName = activePath.split("/").pop();
+        for (let i = 0; i < filteredModel.count; ++i) {
+            const it = filteredModel.get(i);
+            if (it && it.wallPath === activePath) return i;
+        }
+        if (activeName && activeName.length > 0) {
+            for (let i = 0; i < filteredModel.count; ++i) {
+                const it = filteredModel.get(i);
+                if (it && it.wallName === activeName) return i;
+            }
+        }
+        return -1;
+    }
+
+    function positionAllViewsOnIndex(idx) {
+        if (filteredModel.count <= 0 || idx < 0) return;
+        const targetIdx = Math.min(idx, filteredModel.count - 1);
+        root.pendingTargetIndex = targetIdx;
+        root.instantPositioning = true;
+
+        // Pass 1: jump to targetIdx & instantiate target delegate with SpringAnimation disabled
+        carouselList.currentIndex = targetIdx;
+        carouselList.forceLayout();
+        carouselList.positionViewAtIndex(targetIdx, ListView.Center);
+
+        // Pass 2: relayout instantiated target delegate at full selectedWidth and center precisely
+        carouselList.forceLayout();
+        carouselList.positionViewAtIndex(targetIdx, ListView.Center);
+        carouselList.forceLayout();
+
+        postPolishCenterTimer.restart();
+
+        Qt.callLater(() => {
+            if (specialPresetLoader.active && specialPresetLoader.item && typeof specialPresetLoader.item.centerOnCurrent === "function") {
+                specialPresetLoader.item.centerOnCurrent();
+            }
+            if (slideshowLoader.item && typeof slideshowLoader.item.syncCurrentSelection === "function") {
+                slideshowLoader.item.syncCurrentSelection();
+            }
+        });
+    }
+
+    function focusActiveWallpaper() {
+        const idx = root.findActiveIndexInModel();
+        if (idx >= 0) {
+            root.positionAllViewsOnIndex(idx);
+        }
     }
 
     onCurrentFilterChanged: {
@@ -675,10 +906,21 @@ PanelWindow {
         if (!layoutProcess.running) layoutProcess.running = true;
     }
 
-    Component.onCompleted: reload()
+    Component.onCompleted: {
+        loadEngineSettings();
+        reload();
+    }
     onVisibleChanged: if (visible) {
         root.userSelectedFolder = false;
+        if (searchInput.text.length > 0) {
+            searchInput.text = "";
+            root.searchQuery = "";
+        }
+        root.loadEngineSettings();
         root.syncFolderToCurrentWallpaper();
+        if (root.engineSettings.jump_to_active_on_open !== false) {
+            root.focusActiveWallpaper();
+        }
         reload();
         if (root.viewMode !== "grid") {
             carouselList.forceActiveFocus();
@@ -1116,7 +1358,7 @@ PanelWindow {
                                     clip: true
                                     onTextChanged: {
                                         root.searchQuery = text;
-                                        root.populateModel();
+                                        searchDebounce.restart();
                                     }
                                     Keys.onPressed: event => {
                                         if (event.key === Qt.Key_Escape) {
@@ -1296,21 +1538,46 @@ PanelWindow {
 
                         Rectangle { width: 1; height: 16; color: NexaUI.NexaColors.borderSubtle; anchors.verticalCenter: parent.verticalCenter }
 
-                        // Folder Selector Dropdown
+    Timer {
+        id: searchDebounce
+        interval: 85
+        repeat: false
+        onTriggered: root.populateModel()
+    }
+
+                        // Folder Selector Dropdown (Dynamically populated from Rust)
                         DropUpSelector {
                             direction: "down"
                             label: "📁"
-                            currentValue: root.currentFolder.length > 0 ? "Slideshow" : "Wallpapers"
-                            options: ["Wallpapers", "Slideshow"]
+                            currentValue: {
+                                if (root.currentFolder.length === 0) return "All Wallpapers";
+                                const parts = root.currentFolder.split("/");
+                                return parts[parts.length - 1] || "All Wallpapers";
+                            }
+                            options: {
+                                const labels = [];
+                                for (let i = 0; i < root.availableFolders.length; ++i) {
+                                    labels.push(root.availableFolders[i].label);
+                                }
+                                if (labels.indexOf("Slideshow") < 0) labels.push("Slideshow");
+                                return labels;
+                            }
                             customHeight: 28
-                            menuWidth: 140
+                            menuWidth: 165
                             anchors.verticalCenter: parent.verticalCenter
                             onSelected: v => {
                                 root.userSelectedFolder = true;
-                                if (v === "Slideshow") {
+                                if (v === "All Wallpapers" || v === "Wallpapers") {
+                                    root.currentFolder = "";
+                                } else if (v === "Slideshow") {
                                     root.currentFolder = root.slideshowFolder;
                                 } else {
-                                    root.currentFolder = "";
+                                    for (let i = 0; i < root.availableFolders.length; ++i) {
+                                        if (root.availableFolders[i].label === v) {
+                                            root.currentFolder = root.availableFolders[i].path;
+                                            break;
+                                        }
+                                    }
                                 }
                                 root.reload();
                             }
@@ -1323,7 +1590,7 @@ PanelWindow {
                             direction: "down"
                             label: "Sort:"
                             currentValue: root.sortMode
-                            options: ["Newest", "Name", "Size"]
+                            options: ["Newest", "Oldest", "Name", "Size"]
                             customHeight: 28
                             menuWidth: 120
                             anchors.verticalCenter: parent.verticalCenter
@@ -1493,6 +1760,7 @@ PanelWindow {
             sourceComponent: Component {
                 SlideshowWallpaperView {
                     showHeader: false
+                    externalModel: filteredModel
                     searchQuery: root.searchQuery
                     hueFilter: root.hueFilter
                     slideshowFolder: root.slideshowEnabled
@@ -1500,7 +1768,9 @@ PanelWindow {
                         : (root.currentFolder.length > 0 ? root.currentFolder : (root.homeDir + "/Pictures/Wallpapers"))
                     slideshowType: root.currentFilter || root.slideshowType
                     slideshowTarget: root.slideshowTarget
-                    lastWallpaper: root.slideshowLastWallpaper || root.currentWallpaperPath
+                    lastWallpaper: root.slideshowEnabled
+                        ? (root.slideshowLastWallpaper || root.currentWallpaperPath)
+                        : root.effectiveActiveWallpaperPath
                     onApplyWallpaper: path => root.applySelected(path)
                     onCloseRequested: () => root.closeWallpaper()
                 }
@@ -1520,11 +1790,11 @@ PanelWindow {
             model: filteredModel
             cacheBuffer: 500
             keyNavigationWraps: true
-            highlightRangeMode: ListView.StrictlyEnforceRange
+            highlightRangeMode: root.instantPositioning ? ListView.NoHighlightRange : ListView.StrictlyEnforceRange
             preferredHighlightBegin: (width / 2) - ((root.selectedWidth + root.itemSpacing) / 2)
             preferredHighlightEnd: (width / 2) + ((root.selectedWidth + root.itemSpacing) / 2)
             highlightMoveVelocity: -1
-            highlightMoveDuration: 320
+            highlightMoveDuration: root.instantPositioning ? 0 : 320
             flickDeceleration: 1800
             maximumFlickVelocity: 2500
 
@@ -1536,6 +1806,9 @@ PanelWindow {
             delegate: Item {
                 id: cardRoot
                 readonly property bool selected: ListView.isCurrentItem
+                readonly property bool isCurrentlyActiveWall: root.effectiveActiveWallpaperPath.length > 0
+                    && (model.wallPath === root.effectiveActiveWallpaperPath
+                        || (model.wallName && root.effectiveActiveWallpaperPath.endsWith("/" + model.wallName)))
                 readonly property bool isImage: (model.wallType || "").toLowerCase() === "image"
                 readonly property bool isVideo: (model.wallType || "").toLowerCase() === "video"
                 readonly property bool isGif: (model.wallType || "").toLowerCase() === "gif"
@@ -1553,6 +1826,7 @@ PanelWindow {
 
                 // Motion & Physics Integration with NexaMotion
                 Behavior on width {
+                    enabled: !root.instantPositioning
                     SpringAnimation {
                         spring: NexaUI.NexaMotion.effectiveSpring
                         damping: NexaUI.NexaMotion.effectiveDamping
@@ -1657,8 +1931,8 @@ PanelWindow {
                         radius: root.cornerRadius
                         color: NexaUI.NexaColors.surfaceContainerLow
                         clip: true
-                        border.width: cardRoot.selected ? 2 : 1
-                        border.color: cardRoot.selected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.alpha(NexaUI.NexaColors.onSurface, 0.16)
+                        border.width: (cardRoot.selected || cardRoot.isCurrentlyActiveWall) ? 2 : 1
+                        border.color: (cardRoot.selected || cardRoot.isCurrentlyActiveWall) ? NexaUI.NexaColors.primary : NexaUI.NexaColors.alpha(NexaUI.NexaColors.onSurface, 0.16)
 
                         // 1. Static Image / Thumbnail (Always present behind video so NO white screen!)
                         Image {
@@ -1765,6 +2039,29 @@ PanelWindow {
                             }
                         }
 
+                        // Floating Active Wallpaper Badge (Top-Right)
+                        Rectangle {
+                            visible: cardRoot.isCurrentlyActiveWall
+                            anchors { right: parent.right; top: parent.top; margins: 12 }
+                            height: 22
+                            radius: 6
+                            color: NexaUI.NexaColors.primary
+                            implicitWidth: activeCoverTxt.implicitWidth + 14
+                            transform: Matrix4x4 {
+                                property real skew: -root.skewFactor
+                                matrix: Qt.matrix4x4(1, skew, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1)
+                            }
+                            Text {
+                                id: activeCoverTxt
+                                anchors.centerIn: parent
+                                text: "ACTIVE"
+                                color: NexaUI.NexaColors.onPrimary
+                                font.family: NexaUI.NexaTypography.familyMono
+                                font.pixelSize: 9
+                                font.weight: Font.Bold
+                            }
+                        }
+
                         // Floating Glass Chip 2: Bottom-Left Filename
                         Rectangle {
                             anchors { left: parent.left; bottom: parent.bottom; margins: 12 }
@@ -1863,10 +2160,13 @@ PanelWindow {
                 if (item) {
                     item.wallModel = Qt.binding(() => filteredModel)
                     item.currentIndex = Qt.binding(() => carouselList.currentIndex)
-                    item.activeWallpaperPath = Qt.binding(() => root.currentWallpaperPath)
+                    item.activeWallpaperPath = Qt.binding(() => root.effectiveActiveWallpaperPath)
                     item.fileUrlFn = root.fileUrl
                     item.selectIndex.connect(idx => { carouselList.currentIndex = idx })
                     item.applyPath.connect(path => { root.applySelected(path) })
+                    if (typeof item.centerOnCurrent === "function") {
+                        Qt.callLater(() => item.centerOnCurrent())
+                    }
                 }
             }
         }

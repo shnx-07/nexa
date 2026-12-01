@@ -19,6 +19,15 @@ Item {
     readonly property string curType: root.curItem ? String(root.curItem.wallType || "image").toLowerCase() : "image"
     readonly property bool curApplied: root.curItem && root.activeWallpaperPath.length > 0 && root.curItem.wallPath === root.activeWallpaperPath
 
+    function centerOnCurrent() {
+        Qt.callLater(() => {
+            if (root.wallModel && root.wallModel.count > 0 && root.currentIndex >= 0) {
+                strip.positionViewAtIndex(root.currentIndex, ListView.Center)
+                previewFrame.syncCurrent()
+            }
+        })
+    }
+
     // Center dark stage (Ryoku Sandy style)
     Item {
         id: stageArea

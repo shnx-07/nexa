@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import "../../../NewNexaUI" as NexaUI
 
 RowLayout {
@@ -31,6 +32,43 @@ RowLayout {
     signal shuffleWallpaperRequested()
     signal openGalleryRequested()
     signal applyRequested()
+
+    property var engineCfg: ({
+        fill_mode: "fill",
+        transition_effect: "random",
+        transition_duration_ms: 950,
+        video_mute: true
+    })
+
+    function saveEnginePatch(patch) {
+        const next = Object.assign({}, root.engineCfg, patch || {});
+        root.engineCfg = next;
+        wallSettingsSetProc.command = [NexaUI.NexaTokens.nexadBin, "wallpaper", "settings", "set", JSON.stringify(next)];
+        wallSettingsSetProc.running = true;
+    }
+
+    Process {
+        id: wallSettingsGetProc
+        command: [NexaUI.NexaTokens.nexadBin, "wallpaper", "settings", "get"]
+        running: false
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (!this.text || this.text.trim() === "") return;
+                try {
+                    const p = JSON.parse(this.text.trim());
+                    root.engineCfg = p;
+                } catch (e) {}
+            }
+        }
+    }
+
+    Process {
+        id: wallSettingsSetProc
+        command: ["true"]
+        running: false
+    }
+
+    Component.onCompleted: wallSettingsGetProc.running = true
 
     // ── LEFT: WALLPAPER CONTROLS & DETAILS ────────────────────────────────────
     NexaUI.NexaCard {
@@ -323,6 +361,89 @@ RowLayout {
                             icon: "󰹑"
                             text: "Open Gallery"
                             onClicked: root.openGalleryRequested()
+                        }
+                    }
+                }
+            }
+
+            // Wallpaper Engine Fit & Transition Quick Controls
+            NexaUI.NexaCard {
+                Layout.fillWidth: true
+                customHeight: 132
+                customRadius: NexaUI.NexaTokens.radiusMd
+                customColor: NexaUI.NexaColors.surfaceContainer
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: NexaUI.NexaTokens.spacingMd
+                    spacing: 8
+
+                    Text {
+                        text: "Display Fit & GPU Transition"
+                        font.family: NexaUI.NexaTypography.familyBody
+                        font.pixelSize: NexaUI.NexaTypography.sizeSm
+                        font.weight: NexaUI.NexaTypography.weightSemiBold
+                        color: NexaUI.NexaColors.text
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Text {
+                            text: "Fit:"
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 10
+                            color: NexaUI.NexaColors.mutedText
+                            Layout.preferredWidth: 46
+                        }
+
+                        Repeater {
+                            model: [
+                                { id: "fill", label: "Fill" },
+                                { id: "fit", label: "Contain" },
+                                { id: "stretch", label: "Stretch" },
+                                { id: "center", label: "Center" }
+                            ]
+                            delegate: NexaUI.NexaButton {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                customHeight: 28
+                                variant: (root.engineCfg.fill_mode || "fill") === modelData.id ? "filled" : "outline"
+                                text: modelData.label
+                                onClicked: root.saveEnginePatch({ fill_mode: modelData.id })
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Text {
+                            text: "Shader:"
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 10
+                            color: NexaUI.NexaColors.mutedText
+                            Layout.preferredWidth: 46
+                        }
+
+                        Repeater {
+                            model: [
+                                { id: "random", label: "Random" },
+                                { id: "fade", label: "Fade" },
+                                { id: "iris", label: "Iris" },
+                                { id: "glitch", label: "Glitch" },
+                                { id: "none", label: "Instant" }
+                            ]
+                            delegate: NexaUI.NexaButton {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                customHeight: 28
+                                variant: (root.engineCfg.transition_effect || "random") === modelData.id ? "filled" : "outline"
+                                text: modelData.label
+                                onClicked: root.saveEnginePatch({ transition_effect: modelData.id })
+                            }
                         }
                     }
                 }

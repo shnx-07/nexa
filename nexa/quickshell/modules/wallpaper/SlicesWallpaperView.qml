@@ -20,6 +20,34 @@ Item {
     readonly property real sideW: small ? 132 : 156
     readonly property real skewFactor: -0.26
 
+    property bool instantPositioning: false
+
+    Timer {
+        id: slicesPostPolishTimer
+        interval: 16
+        repeat: false
+        onTriggered: {
+            if (root.wallModel && root.wallModel.count > 0 && root.currentIndex >= 0) {
+                list.currentIndex = root.currentIndex
+                list.forceLayout()
+                list.positionViewAtIndex(root.currentIndex, ListView.Center)
+                list.forceLayout()
+            }
+            root.instantPositioning = false
+        }
+    }
+
+    function centerOnCurrent() {
+        if (!root.wallModel || root.wallModel.count === 0 || root.currentIndex < 0) return
+        root.instantPositioning = true
+        list.currentIndex = root.currentIndex
+        list.forceLayout()
+        list.positionViewAtIndex(root.currentIndex, ListView.Center)
+        list.forceLayout()
+        list.positionViewAtIndex(root.currentIndex, ListView.Center)
+        slicesPostPolishTimer.restart()
+    }
+
     WheelHandler {
         onWheel: event => {
             if (!root.wallModel || root.wallModel.count === 0) return
@@ -41,13 +69,13 @@ Item {
         cacheBuffer: 800
         keyNavigationWraps: true
         interactive: false
-        highlightRangeMode: ListView.StrictlyEnforceRange
+        highlightRangeMode: root.instantPositioning ? ListView.NoHighlightRange : ListView.StrictlyEnforceRange
         preferredHighlightBegin: (width / 2) - (root.selW / 2)
         preferredHighlightEnd: (width / 2) + (root.selW / 2)
-        highlightMoveDuration: 300
+        highlightMoveDuration: root.instantPositioning ? 0 : 300
         header: Item { width: Math.max(0, (list.width / 2) - (root.selW / 2)) }
         footer: Item { width: Math.max(0, (list.width / 2) - (root.selW / 2)) }
-        Component.onCompleted: Qt.callLater(() => list.positionViewAtIndex(root.currentIndex, ListView.Center))
+        Component.onCompleted: root.centerOnCurrent()
 
         delegate: Item {
             id: sliceWrap
@@ -63,7 +91,7 @@ Item {
             height: list.height
             z: sel ? 10 : (sliceMouse.containsMouse ? 5 : Math.max(1, 4 - Math.min(3, dist)))
 
-            Behavior on width { SpringAnimation { spring: 3.6; damping: 0.48 } }
+            Behavior on width { enabled: !root.instantPositioning; SpringAnimation { spring: 3.6; damping: 0.48 } }
 
             // Jiggle state triggered on hover enter or selection
             property real jiggleTilt: 0

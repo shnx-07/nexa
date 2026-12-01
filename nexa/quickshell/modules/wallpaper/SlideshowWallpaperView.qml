@@ -10,6 +10,9 @@ import "../../NewNexaUI" as NexaUI
 Item {
     id: root
 
+    property var externalModel: null
+    readonly property var activeGridModel: root.externalModel ? root.externalModel : folderModel
+
     property string slideshowFolder: Quickshell.env("HOME") + "/Pictures/Wallpapers/Slideshow"
     property string slideshowType: "All"
     property string slideshowTarget: "Background"
@@ -19,17 +22,17 @@ Item {
     property bool showHeader: true
 
     readonly property string selectedWallpaperPath: {
-        if (grid.currentIndex >= 0 && grid.currentIndex < folderModel.count) {
-            const it = folderModel.get(grid.currentIndex);
-            return it && it.filePath ? String(it.filePath) : "";
+        if (grid.currentIndex >= 0 && grid.currentIndex < root.activeGridModel.count) {
+            const it = root.activeGridModel.get(grid.currentIndex);
+            return it ? String(it.wallPath || it.filePath || "") : "";
         }
         return "";
     }
 
     readonly property string selectedWallpaperTitle: {
-        if (grid.currentIndex >= 0 && grid.currentIndex < folderModel.count) {
-            const it = folderModel.get(grid.currentIndex);
-            const n = it ? it.fileName : "";
+        if (grid.currentIndex >= 0 && grid.currentIndex < root.activeGridModel.count) {
+            const it = root.activeGridModel.get(grid.currentIndex);
+            const n = it ? (it.wallName || it.fileName || "") : "";
             if (!n) return "";
             let s = String(n);
             const dot = s.lastIndexOf(".");
@@ -102,7 +105,7 @@ Item {
     }
 
     function reload() {
-        if (!slideshowListProcess.running) slideshowListProcess.running = true;
+        if (!root.externalModel && !slideshowListProcess.running) slideshowListProcess.running = true;
         if (!layoutProcess.running) layoutProcess.running = true;
     }
 
@@ -157,9 +160,9 @@ Item {
     onHueFilterChanged: filterAndPopulateModel()
     onLastWallpaperChanged: syncCurrentSelection()
 
-    Component.onCompleted: { root.reload(); grid.forceActiveFocus(); }
+    Component.onCompleted: { root.reload(); grid.forceActiveFocus(); root.syncCurrentSelection(); }
     onVisibleChanged: if (visible) {
-        if (folderModel.count === 0) {
+        if (!root.externalModel && folderModel.count === 0) {
             root.reload();
         }
         grid.forceActiveFocus();
@@ -167,20 +170,25 @@ Item {
     }
 
     function applySelected() {
-        if (folderModel.count <= 0 || grid.currentIndex < 0 || grid.currentIndex >= folderModel.count) return;
-        const it = folderModel.get(grid.currentIndex);
-        if (it && it.filePath) root.applyWallpaper(it.filePath);
+        if (root.activeGridModel.count <= 0 || grid.currentIndex < 0 || grid.currentIndex >= root.activeGridModel.count) return;
+        const it = root.activeGridModel.get(grid.currentIndex);
+        const p = it ? (it.wallPath || it.filePath || "") : "";
+        if (p) root.applyWallpaper(p);
     }
 
     function syncCurrentSelection() {
-        if (!root.lastWallpaper || folderModel.count <= 0) return;
-        for (let i = 0; i < folderModel.count; ++i) {
-            const it = folderModel.get(i);
+        if (!root.lastWallpaper || root.activeGridModel.count <= 0) return;
+        for (let i = 0; i < root.activeGridModel.count; ++i) {
+            const it = root.activeGridModel.get(i);
             if (!it) continue;
-            const p = it.filePath;
-            if (p === root.lastWallpaper || (p && root.lastWallpaper.endsWith("/" + it.fileName))) {
+            const p = it.wallPath || it.filePath || "";
+            const n = it.wallName || it.fileName || "";
+            if (p === root.lastWallpaper || (n && root.lastWallpaper.endsWith("/" + n))) {
                 grid.currentIndex = i;
-                grid.positionViewAtIndex(i, GridView.Contain);
+                grid.positionViewAtIndex(i, GridView.Center);
+                Qt.callLater(() => {
+                    if (grid.currentIndex === i) grid.positionViewAtIndex(i, GridView.Center);
+                });
                 return;
             }
         }
@@ -368,7 +376,7 @@ Item {
         readonly property int cols: root.gridMetrics.columns || 5
         cellWidth: width / cols
         cellHeight: Math.round(cellWidth * (root.gridMetrics.cell_height_ratio || 0.5625)) + 12
-        model: folderModel
+        model: root.activeGridModel
 
         NexaUI.NexaScroll {}
 
@@ -380,14 +388,14 @@ Item {
             readonly property bool isHighlighted: isSelected || isHovered
             z: isHighlighted ? 10 : 1
 
-            readonly property string itemFileName: model.fileName || ""
-            readonly property string itemFilePath: model.filePath || ""
+            readonly property string itemFileName: model.wallName || model.fileName || ""
+            readonly property string itemFilePath: model.wallPath || model.filePath || ""
             readonly property string fileBaseName: {
                 const idx = itemFileName.lastIndexOf(".");
                 return idx > 0 ? itemFileName.substring(0, idx) : itemFileName;
             }
-            readonly property string resolvedThumb: root.fileUrl(model.wallThumb || model.filePath)
-            readonly property bool isCurrent: root.lastWallpaper.length > 0 && (root.lastWallpaper === itemFilePath || root.lastWallpaper.endsWith("/" + itemFileName))
+            readonly property string resolvedThumb: root.fileUrl(model.wallThumb || itemFilePath)
+            readonly property bool isCurrent: root.lastWallpaper.length > 0 && (root.lastWallpaper === itemFilePath || (itemFileName.length > 0 && root.lastWallpaper.endsWith("/" + itemFileName)))
             readonly property bool isVideoFile: (model.wallType || "").toLowerCase() === "video"
             readonly property bool isGifFile: (model.wallType || "").toLowerCase() === "gif"
 
@@ -444,7 +452,7 @@ Item {
                     // GIF playback on hover/selection
                     AnimatedImage {
                         anchors.fill: parent
-                        source: (delegateRoot.isGifFile && delegateRoot.isHighlighted) ? (model.fileURL || "") : ""
+                        source: (delegateRoot.isGifFile && delegateRoot.isHighlighted) ? root.fileUrl(delegateRoot.itemFilePath) : ""
                         fillMode: Image.PreserveAspectCrop
                         playing: delegateRoot.isGifFile && delegateRoot.isHighlighted
                         visible: delegateRoot.isGifFile && delegateRoot.isHighlighted
@@ -461,7 +469,7 @@ Item {
                                 anchors.fill: parent
                                 MediaPlayer {
                                     id: gridPlayer
-                                    source: root.fileUrl(model.wallProxy && model.wallProxy.length > 0 ? model.wallProxy : model.filePath)
+                                    source: root.fileUrl(model.wallProxy && model.wallProxy.length > 0 ? model.wallProxy : delegateRoot.itemFilePath)
                                     loops: MediaPlayer.Infinite
                                     audioOutput: AudioOutput { muted: true }
                                     videoOutput: gridVideoOut
@@ -548,9 +556,9 @@ Item {
         Keys.onPressed: event => {
             const cols = grid.cols;
             if (event.key === Qt.Key_Left) { if (grid.currentIndex > 0) grid.currentIndex--; event.accepted = true; }
-            else if (event.key === Qt.Key_Right) { if (grid.currentIndex < folderModel.count - 1) grid.currentIndex++; event.accepted = true; }
+            else if (event.key === Qt.Key_Right) { if (grid.currentIndex < root.activeGridModel.count - 1) grid.currentIndex++; event.accepted = true; }
             else if (event.key === Qt.Key_Up) { if (grid.currentIndex - cols >= 0) grid.currentIndex -= cols; event.accepted = true; }
-            else if (event.key === Qt.Key_Down) { if (grid.currentIndex + cols < folderModel.count) grid.currentIndex += cols; event.accepted = true; }
+            else if (event.key === Qt.Key_Down) { if (grid.currentIndex + cols < root.activeGridModel.count) grid.currentIndex += cols; event.accepted = true; }
             else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { root.applySelected(); event.accepted = true; }
             else if (event.key === Qt.Key_Escape) { root.closeRequested(); event.accepted = true; }
         }

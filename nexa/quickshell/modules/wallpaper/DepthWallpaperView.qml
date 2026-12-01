@@ -18,12 +18,32 @@ Item {
     readonly property real cardW: Math.round(cardH * 0.62)
     readonly property real stepX: cardW * 0.68
 
-    // Continuous animated scroll position for buttery-smooth 60-120fps depth glide
+    property bool smoothJump: true
     property real scrollPos: currentIndex
-    onCurrentIndexChanged: scrollPos = currentIndex
+
+    onCurrentIndexChanged: {
+        if (Math.abs(currentIndex - scrollPos) > 16) {
+            smoothJump = false
+            scrollPos = currentIndex
+            smoothJump = true
+        } else {
+            scrollPos = currentIndex
+        }
+    }
+
+    function centerOnCurrent() {
+        smoothJump = false
+        scrollPos = currentIndex
+        smoothJump = true
+    }
+
     Behavior on scrollPos {
+        enabled: root.smoothJump
         NumberAnimation { duration: 340; easing.type: Easing.OutCubic }
     }
+
+    readonly property int poolSize: 15
+    readonly property int winStart: Math.round(root.scrollPos) - 7
 
     WheelHandler {
         onWheel: event => {
@@ -43,23 +63,32 @@ Item {
         clip: true
 
         Repeater {
-            model: root.wallModel
+            model: root.poolSize
 
             delegate: Item {
                 id: depthCard
                 required property int index
-                required property var model
 
-                readonly property real d: index - root.scrollPos
+                readonly property int rem: (((index - (root.winStart % root.poolSize)) % root.poolSize) + root.poolSize) % root.poolSize
+                readonly property int itemIndex: root.winStart + rem
+                readonly property bool validItem: root.wallModel !== null && itemIndex >= 0 && itemIndex < root.wallModel.count
+                readonly property var itemData: validItem ? root.wallModel.get(itemIndex) : null
+
+                readonly property real d: itemIndex - root.scrollPos
                 readonly property real absD: Math.abs(d)
-                readonly property bool sel: root.currentIndex === index
-                readonly property bool isApplied: root.activeWallpaperPath.length > 0 && model.wallPath === root.activeWallpaperPath
-                readonly property string wallTypeLower: String(model.wallType || "image").toLowerCase()
+                readonly property bool inView: validItem && absD <= 4.5
+                readonly property bool sel: inView && root.currentIndex === itemIndex
+                readonly property string wPath: itemData ? (itemData.wallPath || "") : ""
+                readonly property string wThumb: itemData ? (itemData.wallThumb || "") : ""
+                readonly property string wProxy: itemData ? (itemData.wallProxy || "") : ""
+                readonly property string wName: itemData ? (itemData.wallName || "") : ""
+                readonly property string wType: itemData ? (itemData.wallType || "image") : "image"
+                readonly property bool isApplied: inView && root.activeWallpaperPath.length > 0 && wPath === root.activeWallpaperPath
+                readonly property string wallTypeLower: String(wType).toLowerCase()
 
-                // Slight perspective compression as cards recede
                 readonly property real offsetX: d * root.stepX * (1.0 - Math.min(0.18, absD * 0.04))
 
-                visible: absD <= 4.5
+                visible: inView
                 x: (stage.width * 0.5) + offsetX - (width * 0.5)
                 y: (stage.height * 0.5) - (height * 0.5)
                 width: root.cardW
@@ -68,7 +97,6 @@ Item {
                 opacity: Math.max(0.0, 1.0 - Math.max(0, absD - 0.3) * 0.22)
                 z: 100 - Math.round(absD * 15)
 
-                // Soft shadow on foreground cards
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: -2
@@ -84,9 +112,9 @@ Item {
 
                     WallpaperCardContent {
                         anchors.fill: parent
-                        thumbSource: root.fileUrlFn(depthCard.model.wallThumb && depthCard.model.wallThumb.length > 0 ? depthCard.model.wallThumb : depthCard.model.wallPath)
-                        mediaSource: root.fileUrlFn(depthCard.model.wallProxy && depthCard.model.wallProxy.length > 0 ? depthCard.model.wallProxy : depthCard.model.wallPath)
-                        wallType: depthCard.model.wallType || "image"
+                        thumbSource: depthCard.inView ? root.fileUrlFn(depthCard.wThumb.length > 0 ? depthCard.wThumb : depthCard.wPath) : ""
+                        mediaSource: depthCard.inView ? root.fileUrlFn(depthCard.wProxy.length > 0 ? depthCard.wProxy : depthCard.wPath) : ""
+                        wallType: depthCard.wType
                         selected: depthCard.sel
                         isApplied: depthCard.isApplied
                         borderColor: "transparent"
@@ -95,14 +123,12 @@ Item {
                         decodeHeight: depthCard.absD < 1.5 ? 820 : 440
                     }
 
-                    // Depth darkening scrim on background cards
                     Rectangle {
                         anchors.fill: parent
                         color: "#000000"
                         opacity: Math.min(0.48, Math.max(0, depthCard.absD - 0.15) * 0.16)
                     }
 
-                    // Top-left type badge on center card
                     Rectangle {
                         visible: depthCard.sel
                         anchors.left: parent.left
@@ -126,7 +152,6 @@ Item {
                         }
                     }
 
-                    // Bottom filename bar on center card
                     Rectangle {
                         visible: depthCard.sel
                         anchors.left: parent.left
@@ -141,7 +166,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.leftMargin: 10
                             anchors.rightMargin: 10
-                            text: depthCard.model.wallName || ""
+                            text: depthCard.wName
                             color: "#f0f2f5"
                             font.family: NexaUI.NexaTypography.familyBody
                             font.pixelSize: 11
@@ -151,7 +176,6 @@ Item {
                     }
                 }
 
-                // Crisp rim on foreground/applied card
                 Rectangle {
                     anchors.fill: parent
                     radius: 10
@@ -164,10 +188,12 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.selectIndex(depthCard.index)
+                    onClicked: if (depthCard.validItem) root.selectIndex(depthCard.itemIndex)
                     onDoubleClicked: {
-                        root.selectIndex(depthCard.index)
-                        root.applyPath(depthCard.model.wallPath)
+                        if (depthCard.validItem) {
+                            root.selectIndex(depthCard.itemIndex)
+                            root.applyPath(depthCard.wPath)
+                        }
                     }
                 }
             }

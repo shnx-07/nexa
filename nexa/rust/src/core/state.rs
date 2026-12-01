@@ -125,7 +125,7 @@ pub fn recompute_power_saver(state: &mut SettingsState) {
     let is_saver = match state.power_saver_mode.as_str() {
         "enabled" | "always" | "on" => true,
         "disabled" | "never" | "off" => false,
-        _ => state.on_battery || state.power_profile == "power-saver" || state.power_profile == "powersave",
+        _ => state.on_battery,
     };
     state.power_saver_active = is_saver;
 }

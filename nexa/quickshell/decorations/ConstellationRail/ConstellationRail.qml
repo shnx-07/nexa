@@ -140,7 +140,7 @@ Item {
         to: 1.0
         duration: Math.max(1600, 7500 / Math.max(0.1, root.railSpeed * (root.isAudioActive ? (1.3 * root.audioSpeedMult) : 1.0)))
         loops: Animation.Infinite
-        running: root.visible && root.railStyle === "constellation"
+        running: root.visible && root.isAudioActive && root.railStyle === "constellation"
     }
 
     // Set 2: Slower beads drift phase (50% slower = 2x duration)
@@ -152,7 +152,7 @@ Item {
         to: 1.0
         duration: Math.max(3200, 15000 / Math.max(0.1, root.railSpeed * (root.isAudioActive ? (1.3 * root.audioSpeedMult) : 1.0)))
         loops: Animation.Infinite
-        running: root.visible && root.railStyle === "constellation"
+        running: root.visible && root.isAudioActive && root.railStyle === "constellation"
     }
 
     // Wave oscillation phase (ripples the wave when music plays)
@@ -172,14 +172,14 @@ Item {
     property real slowBeadPulseScale: 1.0
 
     SequentialAnimation on fastBeadPulseScale {
-        running: root.visible && (root.isMusicPlaying || root.particleCount > 0) && root.railStyle === "constellation"
+        running: root.visible && root.isMusicPlaying && root.particleCount > 0 && root.railStyle === "constellation"
         loops: Animation.Infinite
         NumberAnimation { from: 0.90; to: 1.15; duration: 750; easing.type: Easing.InOutSine }
         NumberAnimation { from: 1.15; to: 0.90; duration: 750; easing.type: Easing.InOutSine }
     }
 
     SequentialAnimation on slowBeadPulseScale {
-        running: root.visible && (root.isMusicPlaying || root.particleCount > 0) && root.railStyle === "constellation"
+        running: root.visible && root.isMusicPlaying && root.particleCount > 0 && root.railStyle === "constellation"
         loops: Animation.Infinite
         NumberAnimation { from: 0.92; to: 1.20; duration: 950; easing.type: Easing.InOutSine }
         NumberAnimation { from: 1.20; to: 0.92; duration: 950; easing.type: Easing.InOutSine }

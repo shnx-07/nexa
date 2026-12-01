@@ -100,12 +100,10 @@ pub fn run_autostart() -> Result<(), String> {
         );
     }
 
-    // hypridle (screen idle management)
-    if !is_running_exact("hypridle") {
-        let _ = spawn_detached("hypridle", &[], &[]);
-    }
+    // Ensure legacy hypridle is stopped (replaced by native Rust idle engine inside `nexad power watch`)
+    crate::hyprland::idle::kill_legacy_hypridle();
 
-    // Native power & battery daemon
+    // Native power, idle, lid & battery daemon
     if !is_running_pattern("nexad.*power.*watch") && !is_running_pattern("nexad.*battery.*watch") {
         let _ = spawn_detached(&nexad_bin, &["power", "watch"], &[]);
     }
@@ -141,7 +139,7 @@ pub fn print_status() {
         .unwrap_or(false);
     let playerctld_running = is_running_exact("playerctld");
     let cliphist_running = is_running_pattern("store-text") || is_running_pattern("cliphist store");
-    let hypridle_running = is_running_exact("hypridle");
+    let power_daemon_running = is_running_pattern("nexad.*power.*watch") || is_running_pattern("nexad.*battery.*watch");
     let wallpaper_running = is_running_exact("skwd-paper");
 
     println!("  • QuickShell UI:      {}", if qs_running { "Running (Active)" } else { "Stopped" });
@@ -149,7 +147,7 @@ pub fn print_status() {
     println!("  • Wallpaper Engine:   {}", if wallpaper_running { "Active (skwd-paper)" } else { "Standby / Restored" });
     println!("  • Media (playerctld): {}", if playerctld_running { "Running" } else { "Stopped" });
     println!("  • Clipboard History:  {}", if cliphist_running { "Running (cliphist)" } else { "Stopped" });
-    println!("  • Idle / ScreenLock:  {}", if hypridle_running { "Running (hypridle)" } else { "Stopped" });
+    println!("  • Idle & Power Engine:{}", if power_daemon_running { "Running (Native Rust)" } else { "Stopped" });
     println!("\nUsage:");
     println!("  nexad hypr autostart run     (Execute staged boot sequence)");
     println!("  nexad hypr autostart status  (Check daemon health)\n");

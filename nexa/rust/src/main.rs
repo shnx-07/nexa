@@ -82,25 +82,51 @@ fn main() {
             }
             match args[2].as_str() {
                 "list" | "list-json" => {
-                    let mut filter = None;
-                    let mut dir = None;
+                    let mut opts = wallpaper::ListQueryOptions::default();
                     let mut as_json = args[2] == "list-json";
 
-                    for arg in &args[3..] {
-                        if arg == "--json" {
-                            as_json = true;
-                        } else if matches!(arg.to_lowercase().as_str(), "all" | "image" | "gif" | "video") {
-                            filter = Some(arg.as_str());
-                        } else if !arg.starts_with("--") {
-                            dir = Some(arg.as_str());
+                    let mut i = 3;
+                    while i < args.len() {
+                        match args[i].as_str() {
+                            "--json" => as_json = true,
+                            "--sort" if i + 1 < args.len() => {
+                                opts.sort = Some(args[i + 1].clone());
+                                i += 1;
+                            }
+                            "--search" if i + 1 < args.len() => {
+                                opts.search = Some(args[i + 1].clone());
+                                i += 1;
+                            }
+                            "--hue" if i + 1 < args.len() => {
+                                opts.hue = args[i + 1].parse::<i32>().ok();
+                                i += 1;
+                            }
+                            arg if matches!(arg.to_lowercase().as_str(), "all" | "image" | "gif" | "video") => {
+                                opts.filter = Some(arg.to_string());
+                            }
+                            arg if !arg.starts_with("--") => {
+                                opts.custom_dir = Some(arg.to_string());
+                            }
+                            _ => {}
                         }
+                        i += 1;
+                    }
+
+                    if opts.sort.is_none() {
+                        opts.sort = Some(wallpaper::load_settings().default_sort);
                     }
 
                     if as_json {
-                        wallpaper::print_list_json(filter, dir);
+                        wallpaper::print_list_json_with_options(&opts);
                     } else {
-                        wallpaper::print_list(dir);
+                        wallpaper::print_list(opts.custom_dir.as_deref());
                     }
+                }
+                "settings" => {
+                    wallpaper::handle_settings_cli(&args[3..]);
+                }
+                "thumb-worker" => {
+                    wallpaper::run_thumb_worker(args.get(3).map(String::as_str));
                 }
                 "layout" => {
                     let mut width = 1920.0f32;

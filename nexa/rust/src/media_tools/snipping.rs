@@ -39,7 +39,50 @@ fn timestamp() -> String {
     crate::core::system::format_timestamp(now as i64)
 }
 
+fn configured_snipping_tool() -> String {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let cfg_path = PathBuf::from(home).join(".config/nexa/config/recorder.json");
+    if let Ok(raw) = fs::read_to_string(cfg_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(tool) = val.get("snippingTool").and_then(|v| v.as_str()) {
+                return tool.trim().to_lowercase();
+            }
+        }
+    }
+    "simple".to_string()
+}
+
 pub fn capture() {
+    if configured_snipping_tool() == "nexashot" {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        let shell_qml = PathBuf::from(&home).join(".config/nexa/quickshell/nexashot/shell.qml");
+        if shell_qml.exists() {
+            use std::os::unix::process::CommandExt;
+            use std::process::Stdio;
+            let mut cmd = Command::new("quickshell");
+            cmd.arg("-p")
+                .arg(&shell_qml)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0);
+            match cmd.spawn() {
+                Ok(_) => {
+                    print_json(&SnippingResponse {
+                        success: true,
+                        action: "capture",
+                        path: None,
+                        message: "Launched Nexashot".to_string(),
+                    });
+                    return;
+                }
+                Err(error) => {
+                    eprintln!("Failed to launch Nexashot ({error}), falling back to simple");
+                }
+            }
+        }
+    }
+
     // ============================================================
     // SELECT REGION
     // ============================================================

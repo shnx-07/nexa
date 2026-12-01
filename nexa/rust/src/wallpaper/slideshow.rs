@@ -14,13 +14,25 @@ use std::{
 pub struct SlideshowConfig {
     pub enabled: bool,
     pub paused: bool,
-    pub interval: String,     // "1m", "5m", "10m", "15m", "30m", "1h"
+    pub interval: String,     // "1m", "5m", "10m", "15m", "30m", "1h", "2h"
     pub type_filter: String,  // "All", "Image", "GIF", "Video"
     pub apply_target: String, // "Background", "Lock Screen", "Both"
+    #[serde(default = "default_slideshow_order")]
+    pub order: String,        // "shuffle" | "sequential"
+    #[serde(default = "default_slideshow_source")]
+    pub source: String,       // "slideshow" | "library"
     #[serde(default)]
     pub last_wallpaper: String,
     #[serde(default)]
     pub last_changed: u64,
+}
+
+fn default_slideshow_order() -> String {
+    "shuffle".to_string()
+}
+
+fn default_slideshow_source() -> String {
+    "slideshow".to_string()
 }
 
 impl Default for SlideshowConfig {
@@ -31,9 +43,11 @@ impl Default for SlideshowConfig {
             interval: "10m".to_string(),
             type_filter: "All".to_string(),
             apply_target: "Background".to_string(),
+            order: default_slideshow_order(),
+            source: default_slideshow_source(),
             last_wallpaper: String::new(),
             last_changed: 0,
-            }
+        }
     }
 }
 
@@ -143,7 +157,11 @@ fn notify_empty_folder() {
 
 pub fn next() -> Result<String, String> {
     let cfg = load_config();
-    let dir = slideshow_dir();
+    let dir = if cfg.source.eq_ignore_ascii_case("library") {
+        super::list::wallpaper_dir()
+    } else {
+        slideshow_dir()
+    };
 
     if !dir.exists() {
         let _ = fs::create_dir_all(&dir);
@@ -178,27 +196,39 @@ pub fn next() -> Result<String, String> {
     if candidates.is_empty() {
         notify_empty_folder();
         return Err(
-            "No matching wallpapers found in ~/Pictures/Wallpapers/Slideshow".to_string(),
+            "No matching wallpapers found in slideshow source directory".to_string(),
         );
     }
 
-    let last_wall = get_last_wallpaper();
-    let eligible: Vec<&PathBuf> = if candidates.len() > 1 && !last_wall.is_empty() {
-        let filtered: Vec<&PathBuf> = candidates
-            .iter()
-            .filter(|p| p.to_string_lossy() != last_wall)
-            .collect();
-        if filtered.is_empty() {
-            candidates.iter().collect()
-        } else {
-            filtered
-        }
+    let last_wall = if !get_last_wallpaper().is_empty() {
+        get_last_wallpaper()
     } else {
-        candidates.iter().collect()
+        cfg.last_wallpaper.clone()
     };
 
-    let idx = random_index(eligible.len());
-    let selected_path = eligible[idx];
+    let selected_path: &PathBuf = if cfg.order.eq_ignore_ascii_case("sequential") {
+        if let Some(pos) = candidates.iter().position(|p| p.to_string_lossy() == last_wall) {
+            &candidates[(pos + 1) % candidates.len()]
+        } else {
+            &candidates[0]
+        }
+    } else {
+        let eligible: Vec<&PathBuf> = if candidates.len() > 1 && !last_wall.is_empty() {
+            let filtered: Vec<&PathBuf> = candidates
+                .iter()
+                .filter(|p| p.to_string_lossy() != last_wall)
+                .collect();
+            if filtered.is_empty() {
+                candidates.iter().collect()
+            } else {
+                filtered
+            }
+        } else {
+            candidates.iter().collect()
+        };
+        let idx = random_index(eligible.len());
+        eligible[idx]
+    };
     let selected_str = selected_path.to_string_lossy().to_string();
     set_last_wallpaper(&selected_str);
 
@@ -249,37 +279,49 @@ pub fn handle_set(args: &[String]) -> Result<(), String> {
 
     while i < args.len() {
         match args[i].as_str() {
-            "--enabled" => {
+            "--enabled" | "enabled" => {
                 if i + 1 < args.len() {
                     cfg.enabled = args[i + 1] == "true" || args[i + 1] == "1";
                     i += 1;
                 }
             }
-            "--paused" => {
+            "--paused" | "paused" => {
                 if i + 1 < args.len() {
                     cfg.paused = args[i + 1] == "true" || args[i + 1] == "1";
                     i += 1;
                 }
             }
-            "--interval" => {
+            "--interval" | "interval" => {
                 if i + 1 < args.len() {
                     cfg.interval = args[i + 1].clone();
                     i += 1;
                 }
             }
-            "--type" => {
+            "--type" | "type" => {
                 if i + 1 < args.len() {
                     cfg.type_filter = args[i + 1].clone();
                     i += 1;
                 }
             }
-            "--target" => {
+            "--target" | "target" => {
                 if i + 1 < args.len() {
                     cfg.apply_target = args[i + 1].clone();
                     i += 1;
                 }
             }
-            "--current" | "--last-wallpaper" | "--wallpaper" => {
+            "--order" | "order" => {
+                if i + 1 < args.len() {
+                    cfg.order = args[i + 1].clone();
+                    i += 1;
+                }
+            }
+            "--source" | "source" => {
+                if i + 1 < args.len() {
+                    cfg.source = args[i + 1].clone();
+                    i += 1;
+                }
+            }
+            "--current" | "--last-wallpaper" | "--wallpaper" | "current" => {
                 if i + 1 < args.len() {
                     let wall = args[i + 1].clone();
                     set_last_wallpaper(&wall);
@@ -366,6 +408,7 @@ pub fn parse_interval_secs(interval: &str) -> u64 {
         "15m" => 900,
         "30m" => 1800,
         "1h" => 3600,
+        "2h" => 7200,
         _ => 600,
     }
 }

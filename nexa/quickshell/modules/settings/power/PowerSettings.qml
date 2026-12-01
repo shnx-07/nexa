@@ -14,9 +14,29 @@ Item {
 
     signal requestClose()
 
-    readonly property string configPath: Quickshell.env("HOME") + "/.config/nexa/config/power.json"
+    // ────────────────────────────────────────────────────────────
+    // WIFI-POPUP THEME PALETTE (1:1 Ryoku Amber / Obsidian Tokens)
+    // ────────────────────────────────────────────────────────────
+    readonly property color bg: NexaUI.NexaColors.surfaceContainerLow
+    readonly property color cardBorder: NexaUI.NexaColors.border
+    readonly property color ink: NexaUI.NexaColors.text
+    readonly property color sumi: NexaUI.NexaColors.mutedText
+    readonly property color sep: NexaUI.NexaColors.borderSubtle
+    readonly property color fillIdle: NexaUI.NexaColors.surfaceContainerHigh
+    readonly property color fillHover: NexaUI.NexaColors.surfaceContainerHighest
+    readonly property color fillActive: NexaUI.NexaColors.primaryContainer
+    readonly property color seal: NexaUI.NexaColors.primary
+    readonly property string mono: NexaUI.NexaTypography.familyMono
+    readonly property string bodyFont: NexaUI.NexaTypography.familyBody
+    readonly property string displayFont: NexaUI.NexaTypography.familyDisplay
+    readonly property string iconFont: NexaUI.NexaTypography.familyIcon
 
-    // Configuration state
+    // Active subtab: 0 = Screen & Sleep, 1 = Power & Performance, 2 = Alerts & Health
+    property int activeTab: 0
+
+    // ────────────────────────────────────────────────────────────
+    // PERSISTED POWER & SLEEP CONFIG STATE
+    // ────────────────────────────────────────────────────────────
     property int screenOffBattery: 300
     property int screenOffAc: 600
     property int lockBattery: 180
@@ -29,14 +49,65 @@ Item {
     property int warningPercent: 25
     property int criticalPercent: 10
 
-    // Toast status
+    // Extended Native Rust Engine Options
+    property bool dimEnabled: true
+    property int dimPercent: 10
+    property bool lockOnSleep: true
+    property string sleepMode: "suspend"
+    property string lidBattery: "sleep"
+    property string lidAc: "clamshell"
+    property bool mediaInhibit: true
+    property bool stayAwake: false
+    property double stayAwakeUntil: 0
+
+    // Live Hardware Capabilities & Engine Telemetry
+    property bool canSuspend: true
+    property bool canHibernate: false
+    property bool canSuspendThenHibernate: false
+    property bool hasLidSwitch: true
+    property bool daemonRunning: true
+
+    // Live Battery Readings
+    readonly property bool isCharging: Services.SystemState.batteryCharging
+    readonly property bool onBattery: Services.SystemState.onBattery
+    readonly property int batteryPercent: Math.round(Services.SystemState.batteryPercentage)
+    readonly property real batteryWatts: Services.SystemState.batteryWatts
+    readonly property int batteryHealth: Math.round(Services.SystemState.batteryHealth)
+    readonly property int timeToFull: Services.SystemState.batteryTimeToFull
+    readonly property int timeToEmpty: Services.SystemState.batteryTimeToEmpty
+
+    // Toast Notification
     property string toastMessage: ""
     property bool toastVisible: false
+    property bool savingInFlight: false
+
+    function rad(n) {
+        if (NexaUI.NexaTokens.nexaRounding === 0) return 0;
+        return Math.max(0, Math.round(n * (NexaUI.NexaTokens.nexaRounding / 10.0)));
+    }
 
     function showToast(msg) {
         toastMessage = msg;
         toastVisible = true;
         toastTimer.restart();
+    }
+
+    function formatTimeout(sec) {
+        if (sec <= 0) return "Never";
+        if (sec < 60) return sec + "s";
+        if (sec % 3600 === 0) {
+            var h = sec / 3600;
+            return h === 1 ? "1 hr" : h + " hrs";
+        }
+        return Math.round(sec / 60) + " min";
+    }
+
+    function formatMinutesEta(mins) {
+        if (!mins || mins <= 0) return "Calculating...";
+        var h = Math.floor(mins / 60);
+        var m = mins % 60;
+        if (h > 0) return h + "h " + m + "m";
+        return m + " min";
     }
 
     Timer {
@@ -46,20 +117,52 @@ Item {
         onTriggered: root.toastVisible = false
     }
 
-    // Live battery / power readings
-    readonly property bool isCharging: Services.Battery ? Services.Battery.charging : false
-    readonly property int batteryPercent: Services.Battery ? Math.round(Services.Battery.percentage) : 100
+    Timer {
+        id: saveGuardTimer
+        interval: 600
+        repeat: false
+        onTriggered: root.savingInFlight = false
+    }
 
-    function rad(n) {
-        if (NexaUI.NexaTokens.nexaRounding === 0) return 0;
-        return Math.max(0, Math.round(n * (NexaUI.NexaTokens.nexaRounding / 10.0)));
+    function applyIdleConfig(c) {
+        if (!c) return;
+        root.screenOffBattery = c.screen_off_battery !== undefined ? c.screen_off_battery : 300;
+        root.screenOffAc = c.screen_off_ac !== undefined ? c.screen_off_ac : 600;
+        root.lockBattery = c.lock_battery !== undefined ? c.lock_battery : 180;
+        root.lockAc = c.lock_ac !== undefined ? c.lock_ac : 300;
+        root.sleepBattery = c.sleep_battery !== undefined ? c.sleep_battery : 900;
+        root.sleepAc = c.sleep_ac !== undefined ? c.sleep_ac : 1800;
+        root.batterySaverEnabled = c.battery_saver_enabled !== undefined ? c.battery_saver_enabled : true;
+        root.batterySaverThreshold = c.battery_saver_threshold !== undefined ? c.battery_saver_threshold : 20;
+        root.lowBatteryAlerts = c.low_battery_alerts !== undefined ? c.low_battery_alerts : true;
+        root.warningPercent = c.warning_percent !== undefined ? c.warning_percent : 25;
+        root.criticalPercent = c.critical_percent !== undefined ? c.critical_percent : 10;
+
+        root.dimEnabled = c.dim_enabled !== undefined ? c.dim_enabled : true;
+        root.dimPercent = c.dim_percent !== undefined ? c.dim_percent : 10;
+        root.lockOnSleep = c.lock_on_sleep !== undefined ? c.lock_on_sleep : true;
+        root.sleepMode = c.sleep_mode !== undefined ? c.sleep_mode : "suspend";
+        root.lidBattery = c.lid_battery !== undefined ? c.lid_battery : "sleep";
+        root.lidAc = c.lid_ac !== undefined ? c.lid_ac : "clamshell";
+        root.mediaInhibit = c.media_inhibit !== undefined ? c.media_inhibit : true;
+        root.stayAwake = c.stay_awake_active !== undefined ? !!c.stay_awake_active : (c.stay_awake !== undefined ? !!c.stay_awake : false);
+        root.stayAwakeUntil = c.stay_awake_until !== undefined ? c.stay_awake_until : 0;
+
+        if (c.can_suspend !== undefined) root.canSuspend = !!c.can_suspend;
+        if (c.can_hibernate !== undefined) root.canHibernate = !!c.can_hibernate;
+        if (c.can_suspend_then_hibernate !== undefined) root.canSuspendThenHibernate = !!c.can_suspend_then_hibernate;
+        if (c.has_lid_switch !== undefined) root.hasLidSwitch = !!c.has_lid_switch;
+        if (c.daemon_running !== undefined) root.daemonRunning = !!c.daemon_running;
     }
 
     function loadConfig() {
         loadProcess.running = true;
     }
 
-    function saveConfig() {
+    function saveConfig(customToast) {
+        root.savingInFlight = true;
+        saveGuardTimer.restart();
+
         var cfg = {
             "screen_off_battery": root.screenOffBattery,
             "screen_off_ac": root.screenOffAc,
@@ -71,12 +174,44 @@ Item {
             "battery_saver_threshold": root.batterySaverThreshold,
             "low_battery_alerts": root.lowBatteryAlerts,
             "warning_percent": root.warningPercent,
-            "critical_percent": root.criticalPercent
+            "critical_percent": root.criticalPercent,
+            "dim_enabled": root.dimEnabled,
+            "dim_percent": root.dimPercent,
+            "lock_on_sleep": root.lockOnSleep,
+            "sleep_mode": root.sleepMode,
+            "lid_battery": root.lidBattery,
+            "lid_ac": root.lidAc,
+            "media_inhibit": root.mediaInhibit,
+            "stay_awake": root.stayAwake,
+            "stay_awake_until": Math.floor(root.stayAwakeUntil)
         };
-        var jsonStr = JSON.stringify(cfg);
-        saveProcess.command = [NexaUI.NexaTokens.nexadBin, "hypr", "idle", "set", jsonStr];
+
+        saveProcess.command = [NexaUI.NexaTokens.nexadBin, "hypr", "idle", "set", JSON.stringify(cfg)];
         saveProcess.running = true;
-        showToast("Power settings saved & synced");
+        root.showToast(customToast ? customToast : "Saved & hot-reloaded in Rust engine");
+    }
+
+    function setStayAwakeDuration(seconds, label) {
+        root.stayAwake = true;
+        if (seconds <= 0) {
+            root.stayAwakeUntil = 0;
+        } else {
+            root.stayAwakeUntil = Math.floor(Date.now() / 1000) + seconds;
+        }
+        root.saveConfig("Stay Awake: " + label);
+    }
+
+    readonly property string configPath: Quickshell.env("HOME") + "/.config/nexa/config/power.json"
+
+    FileView {
+        id: powerConfigWatcher
+        path: root.configPath
+        watchChanges: true
+        onFileChanged: {
+            if (!root.savingInFlight) {
+                loadProcess.running = true;
+            }
+        }
     }
 
     Process {
@@ -86,20 +221,9 @@ Item {
             onStreamFinished: {
                 if (this.text && this.text.trim() !== "") {
                     try {
-                        var c = JSON.parse(this.text);
-                        root.screenOffBattery = c.screen_off_battery !== undefined ? c.screen_off_battery : 300;
-                        root.screenOffAc = c.screen_off_ac !== undefined ? c.screen_off_ac : 600;
-                        root.lockBattery = c.lock_battery !== undefined ? c.lock_battery : 180;
-                        root.lockAc = c.lock_ac !== undefined ? c.lock_ac : 300;
-                        root.sleepBattery = c.sleep_battery !== undefined ? c.sleep_battery : 900;
-                        root.sleepAc = c.sleep_ac !== undefined ? c.sleep_ac : 1800;
-                        root.batterySaverEnabled = c.battery_saver_enabled !== undefined ? c.battery_saver_enabled : true;
-                        root.batterySaverThreshold = c.battery_saver_threshold !== undefined ? c.battery_saver_threshold : 20;
-                        root.lowBatteryAlerts = c.low_battery_alerts !== undefined ? c.low_battery_alerts : true;
-                        root.warningPercent = c.warning_percent !== undefined ? c.warning_percent : 25;
-                        root.criticalPercent = c.critical_percent !== undefined ? c.critical_percent : 10;
+                        root.applyIdleConfig(JSON.parse(this.text));
                     } catch (e) {
-                        console.warn("PowerSettings: failed to parse JSON", e);
+                        console.warn("PowerSettings: failed to parse config JSON", e);
                     }
                 }
             }
@@ -116,27 +240,30 @@ Item {
     }
 
     // ────────────────────────────────────────────────────────────
-    // REUSABLE INVERTED BONE CHIP
+    // REUSABLE WIFI-THEME COMPONENTS
     // ────────────────────────────────────────────────────────────
+
     component PowerChip: Rectangle {
         id: pc
         property string chipText: ""
         property string iconText: ""
         property bool isSelected: false
+        property bool chipEnabled: true
+        property string disabledHint: ""
         signal clicked()
 
-        implicitWidth: pcLayout.implicitWidth + 24
+        implicitWidth: pcLayout.implicitWidth + 22
         height: 30
-        radius: root.rad(15)
+        radius: root.rad(5)
+        opacity: pc.chipEnabled ? 1.0 : 0.48
 
-        // Ryoku-style Inverted Bone plate when selected
         color: pc.isSelected
-            ? NexaUI.NexaColors.text
-            : (pcHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
-        border.width: pc.isSelected ? 0 : 1
-        border.color: pc.isSelected ? "transparent" : NexaUI.NexaColors.border
+            ? root.fillActive
+            : (pcHov.containsMouse && pc.chipEnabled ? root.fillHover : "transparent")
+        border.width: 1
+        border.color: pc.isSelected ? root.seal : root.cardBorder
 
-        Behavior on color { ColorAnimation { duration: 140 } }
+        Behavior on color { ColorAnimation { duration: 130 } }
 
         RowLayout {
             id: pcLayout
@@ -146,17 +273,17 @@ Item {
             Text {
                 visible: pc.iconText !== ""
                 text: pc.iconText
-                font.family: NexaUI.NexaTypography.familyIcon
+                font.family: root.iconFont
                 font.pixelSize: 13
-                color: pc.isSelected ? NexaUI.NexaColors.surface : NexaUI.NexaColors.primary
+                color: pc.isSelected ? root.seal : root.sumi
             }
 
             Text {
                 text: pc.chipText
-                font.family: NexaUI.NexaTypography.familyMono
+                font.family: root.mono
                 font.pixelSize: 11
                 font.weight: pc.isSelected ? Font.Bold : Font.Normal
-                color: pc.isSelected ? NexaUI.NexaColors.surface : NexaUI.NexaColors.text
+                color: pc.isSelected ? root.seal : root.ink
             }
         }
 
@@ -164,1172 +291,1417 @@ Item {
             id: pcHov
             anchors.fill: parent
             hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: pc.clicked()
+            cursorShape: pc.chipEnabled ? Qt.PointingHandCursor : Qt.ForbiddenCursor
+            onClicked: {
+                if (pc.chipEnabled) {
+                    pc.clicked();
+                } else if (pc.disabledHint !== "") {
+                    root.showToast(pc.disabledHint);
+                }
+            }
+        }
+    }
+
+    component SectionCard: Rectangle {
+        id: sc
+        property string iconGlyph: ""
+        property string titleText: ""
+        property string subtitleText: ""
+        property bool hasHeaderToggle: false
+        property bool headerChecked: false
+        signal headerToggled()
+        default property alias bodyContent: bodyCol.data
+
+        Layout.fillWidth: true
+        implicitHeight: outerCardCol.implicitHeight + 28
+        radius: root.rad(8)
+        color: root.bg
+        border.width: 1
+        border.color: root.cardBorder
+
+        ColumnLayout {
+            id: outerCardCol
+            anchors.fill: parent
+            anchors.margins: 14
+            spacing: 14
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Rectangle {
+                    width: 36
+                    height: 36
+                    radius: root.rad(6)
+                    color: root.fillActive
+                    border.width: 1
+                    border.color: root.seal
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: sc.iconGlyph
+                        font.family: root.iconFont
+                        font.pixelSize: 17
+                        color: root.seal
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+
+                    Text {
+                        text: sc.titleText
+                        font.family: root.displayFont
+                        font.pixelSize: 14
+                        font.bold: true
+                        color: root.ink
+                    }
+
+                    Text {
+                        text: sc.subtitleText
+                        font.family: root.bodyFont
+                        font.pixelSize: 11
+                        color: root.sumi
+                    }
+                }
+
+                NexaUI.NexaToggle {
+                    visible: sc.hasHeaderToggle
+                    checked: sc.headerChecked
+                    onToggled: sc.headerToggled()
+                }
+            }
+
+            ColumnLayout {
+                id: bodyCol
+                Layout.fillWidth: true
+                spacing: 12
+            }
+        }
+    }
+
+    component SubLabel: RowLayout {
+        property string labelText: ""
+        property bool isActiveSource: false
+        Layout.fillWidth: true
+        spacing: 8
+
+        Text {
+            text: parent.labelText
+            font.family: root.mono
+            font.pixelSize: 10
+            font.bold: true
+            color: root.sumi
+        }
+
+        Rectangle {
+            visible: parent.isActiveSource
+            height: 16
+            width: activeTagTxt.implicitWidth + 10
+            radius: root.rad(4)
+            color: root.fillActive
+            border.width: 1
+            border.color: root.seal
+
+            Text {
+                id: activeTagTxt
+                anchors.centerIn: parent
+                text: "ACTIVE"
+                font.family: root.mono
+                font.pixelSize: 8
+                font.bold: true
+                color: root.seal
+            }
+        }
+
+        Item { Layout.fillWidth: true }
+    }
+
+    component CardDivider: Rectangle {
+        Layout.fillWidth: true
+        height: 1
+        color: root.sep
+        opacity: 0.65
+    }
+
+    component InlineToggleRow: RowLayout {
+        id: itr
+        property string titleText: ""
+        property string descText: ""
+        property bool checked: false
+        signal toggled()
+
+        Layout.fillWidth: true
+        spacing: 12
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+
+            Text {
+                text: itr.titleText
+                font.family: root.bodyFont
+                font.pixelSize: 12
+                font.bold: true
+                color: root.ink
+            }
+
+            Text {
+                text: itr.descText
+                font.family: root.bodyFont
+                font.pixelSize: 11
+                color: root.sumi
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+        }
+
+        NexaUI.NexaToggle {
+            checked: itr.checked
+            onToggled: itr.toggled()
+        }
+    }
+
+    component TelemetryRow: RowLayout {
+        property string keyLabel: ""
+        property string valLabel: ""
+        property bool highlightVal: false
+        Layout.fillWidth: true
+
+        Text {
+            text: parent.keyLabel
+            font.family: root.bodyFont
+            font.pixelSize: 12
+            color: root.sumi
+            Layout.preferredWidth: 160
+        }
+
+        Text {
+            text: parent.valLabel
+            font.family: root.mono
+            font.pixelSize: 12
+            font.bold: parent.highlightVal
+            color: parent.highlightVal ? root.seal : root.ink
+            Layout.fillWidth: true
         }
     }
 
     // ────────────────────────────────────────────────────────────
-    // MAIN SCROLLABLE CONTENT
+    // MAIN PAGE STRUCTURE: PINNED HEADER + SUBTABS + CONTENT
     // ────────────────────────────────────────────────────────────
-    Flickable {
+    ColumnLayout {
         anchors.fill: parent
         anchors.margins: 18
-        contentWidth: width
-        contentHeight: contentCol.implicitHeight + 40
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
+        spacing: 12
 
-        NexaUI.NexaSmoothScroll {}
+        // ── 1. Pinned Live Telemetry & Stay-Awake Card ───────────
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: heroCol.implicitHeight + 24
+            radius: root.rad(8)
+            color: root.bg
+            border.width: 1
+            border.color: root.stayAwake ? root.seal : root.cardBorder
 
-        ColumnLayout {
-            id: contentCol
-            width: parent.width
-            spacing: 16
+            ColumnLayout {
+                id: heroCol
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 10
 
-            // ────────────────────────────────────────────────────────
-            // 1. LIVE POWER & BATTERY TELEMETRY HERO CARD
-            // ────────────────────────────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: heroCol.implicitHeight + 28
-                radius: root.rad(14)
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
-
-                ColumnLayout {
-                    id: heroCol
-                    anchors.fill: parent
-                    anchors.margins: 14
+                RowLayout {
+                    Layout.fillWidth: true
                     spacing: 12
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 14
+                    // Status Icon Box
+                    Rectangle {
+                        width: 40
+                        height: 40
+                        radius: root.rad(6)
+                        color: (root.isCharging || !root.onBattery)
+                            ? root.fillActive
+                            : (root.batteryPercent <= 20 ? NexaUI.NexaColors.errorContainer : root.fillIdle)
+                        border.width: 1
+                        border.color: (root.isCharging || !root.onBattery) ? root.seal : root.cardBorder
 
-                        Rectangle {
-                            width: 44
-                            height: 44
-                            radius: root.rad(22)
-                            color: root.isCharging ? NexaUI.NexaColors.primaryContainer : (root.batteryPercent <= 20 ? NexaUI.NexaColors.errorContainer : NexaUI.NexaColors.surfaceContainerHigh)
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: root.isCharging ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
+                        Text {
+                            anchors.centerIn: parent
+                            text: root.stayAwake
+                                ? "󰅶"
+                                : ((root.isCharging || !root.onBattery) ? "󱐋" : (root.batteryPercent <= 20 ? "󰂃" : "󰁹"))
+                            font.family: root.iconFont
+                            font.pixelSize: 18
+                            color: (root.isCharging || !root.onBattery || root.stayAwake)
+                                ? root.seal
+                                : (root.batteryPercent <= 20 ? NexaUI.NexaColors.error : root.ink)
+                        }
+                    }
+
+                    // Live Summary Text
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        RowLayout {
+                            spacing: 8
 
                             Text {
-                                anchors.centerIn: parent
-                                text: root.isCharging ? "󱐋" : (root.batteryPercent > 20 ? "󰁹" : "󰂃")
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: 20
-                                color: root.isCharging ? NexaUI.NexaColors.primary : (root.batteryPercent <= 20 ? NexaUI.NexaColors.error : NexaUI.NexaColors.text)
+                                text: root.onBattery
+                                    ? ("Running on Battery (" + root.batteryPercent + "%)")
+                                    : (root.isCharging
+                                        ? ("Plugged In & Charging (" + root.batteryPercent + "%)")
+                                        : ("Plugged Into AC (" + root.batteryPercent + "%)"))
+                                font.family: root.displayFont
+                                font.pixelSize: 15
+                                font.bold: true
+                                color: root.ink
+                            }
+
+                            Rectangle {
+                                visible: root.batteryWatts > 0.1
+                                height: 18
+                                width: wattTxt.implicitWidth + 12
+                                radius: root.rad(4)
+                                color: root.fillIdle
+                                border.width: 1
+                                border.color: root.sep
+
+                                Text {
+                                    id: wattTxt
+                                    anchors.centerIn: parent
+                                    text: root.batteryWatts.toFixed(1) + " W"
+                                    font.family: root.mono
+                                    font.pixelSize: 9
+                                    color: root.sumi
+                                }
+                            }
+
+                            Rectangle {
+                                visible: root.batterySaverEnabled && root.onBattery && root.batteryPercent <= root.batterySaverThreshold
+                                height: 18
+                                width: safeBadgeTxt.implicitWidth + 12
+                                radius: root.rad(4)
+                                color: NexaUI.NexaColors.errorContainer
+                                border.width: 1
+                                border.color: NexaUI.NexaColors.error
+
+                                Text {
+                                    id: safeBadgeTxt
+                                    anchors.centerIn: parent
+                                    text: "SAFE MODE"
+                                    font.family: root.mono
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                    color: NexaUI.NexaColors.onErrorContainer
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: root.stayAwake
+                                ? "Stay Awake Override Engaged · Screen light, lock & sleep timers paused"
+                                : ("Native Rust Engine · "
+                                    + (root.onBattery ? "Battery" : "AC") + " Rules · "
+                                    + "Screen: " + root.formatTimeout(root.onBattery ? root.screenOffBattery : root.screenOffAc)
+                                    + " · Lock: " + root.formatTimeout(root.onBattery ? root.lockBattery : root.lockAc)
+                                    + " · Sleep: " + root.formatTimeout(root.onBattery ? root.sleepBattery : root.sleepAc))
+                            font.family: root.mono
+                            font.pixelSize: 10
+                            color: root.stayAwake ? root.seal : root.sumi
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    // Stay Awake (Caffeine) Quick Toggle Pill
+                    Rectangle {
+                        implicitWidth: awakeRow.implicitWidth + 20
+                        height: 30
+                        radius: root.rad(5)
+                        color: root.stayAwake
+                            ? root.fillActive
+                            : (awakeHov.containsMouse ? root.fillHover : root.fillIdle)
+                        border.width: 1
+                        border.color: root.stayAwake ? root.seal : root.cardBorder
+
+                        RowLayout {
+                            id: awakeRow
+                            anchors.centerIn: parent
+                            spacing: 6
+
+                            Text {
+                                text: "󰅶"
+                                font.family: root.iconFont
+                                font.pixelSize: 13
+                                color: root.stayAwake ? root.seal : root.sumi
+                            }
+
+                            Text {
+                                text: root.stayAwake ? "Awake: ON" : "Stay Awake"
+                                font.family: root.mono
+                                font.pixelSize: 10
+                                font.weight: root.stayAwake ? Font.Bold : Font.Medium
+                                color: root.stayAwake ? root.seal : root.ink
+                            }
+                        }
+
+                        MouseArea {
+                            id: awakeHov
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.stayAwake = !root.stayAwake;
+                                root.stayAwakeUntil = 0;
+                                root.saveConfig(root.stayAwake ? "Stay Awake enabled (timers paused)" : "Stay Awake disabled (timers active)");
+                            }
+                        }
+                    }
+
+                    // Sync Engine Pill
+                    Rectangle {
+                        implicitWidth: syncRow.implicitWidth + 18
+                        height: 30
+                        radius: root.rad(5)
+                        color: syncHov.containsMouse ? root.fillHover : root.fillIdle
+                        border.width: 1
+                        border.color: root.cardBorder
+
+                        RowLayout {
+                            id: syncRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            Text {
+                                text: "󰑐"
+                                font.family: root.iconFont
+                                font.pixelSize: 13
+                                color: root.seal
+                            }
+
+                            Text {
+                                text: "Sync"
+                                font.family: root.mono
+                                font.pixelSize: 10
+                                color: root.ink
+                            }
+                        }
+
+                        MouseArea {
+                            id: syncHov
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.saveConfig("Synced Native Rust Power Engine");
+                                root.loadConfig();
+                            }
+                        }
+                    }
+                }
+
+                // Stay Awake Duration Selector Strip (shown when Stay Awake is ON)
+                RowLayout {
+                    visible: root.stayAwake
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Text {
+                        text: "KEEP AWAKE DURATION:"
+                        font.family: root.mono
+                        font.pixelSize: 9
+                        font.bold: true
+                        color: root.sumi
+                    }
+
+                    PowerChip {
+                        chipText: "Indefinite"
+                        isSelected: root.stayAwake && root.stayAwakeUntil === 0
+                        onClicked: root.setStayAwakeDuration(0, "Indefinite")
+                    }
+
+                    PowerChip {
+                        chipText: "30 min"
+                        isSelected: false
+                        onClicked: root.setStayAwakeDuration(1800, "30 minutes")
+                    }
+
+                    PowerChip {
+                        chipText: "1 hour"
+                        isSelected: false
+                        onClicked: root.setStayAwakeDuration(3600, "1 hour")
+                    }
+
+                    PowerChip {
+                        chipText: "2 hours"
+                        isSelected: false
+                        onClicked: root.setStayAwakeDuration(7200, "2 hours")
+                    }
+
+                    Item { Layout.fillWidth: true }
+                }
+
+                // Charge Bar
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 5
+                    radius: 2.5
+                    color: root.fillIdle
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: Math.max(6, parent.width * (Math.min(100, Math.max(0, root.batteryPercent)) / 100.0))
+                        radius: 2.5
+                        color: (!root.onBattery || root.isCharging)
+                            ? root.seal
+                            : (root.batteryPercent <= 20 ? NexaUI.NexaColors.error : root.seal)
+
+                        Behavior on width {
+                            NumberAnimation { duration: 280; easing.type: Easing.OutCubic }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 2. Segmented Tab Bar (1:1 WifiPopup Subtabs Style) ───
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Repeater {
+                model: [
+                    { idx: 0, icon: "󰒲", label: "Screen & Sleep" },
+                    { idx: 1, icon: "󰓅", label: "Power & Performance" },
+                    { idx: 2, icon: "󰂄", label: "Alerts & Health" }
+                ]
+
+                Rectangle {
+                    id: tabBtn
+                    required property var modelData
+                    readonly property bool selected: root.activeTab === modelData.idx
+
+                    Layout.fillWidth: true
+                    height: 32
+                    radius: root.rad(6)
+                    color: selected
+                        ? root.fillActive
+                        : (tabMouse.containsMouse ? root.fillHover : root.fillIdle)
+                    border.width: 1
+                    border.color: selected ? root.seal : root.sep
+
+                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                    RowLayout {
+                        anchors.centerIn: parent
+                        spacing: 7
+
+                        Text {
+                            text: tabBtn.modelData.icon
+                            font.family: root.iconFont
+                            font.pixelSize: 13
+                            color: tabBtn.selected ? root.seal : root.sumi
+                        }
+
+                        Text {
+                            text: tabBtn.modelData.label
+                            font.family: root.mono
+                            font.pixelSize: 11
+                            font.weight: tabBtn.selected ? Font.Bold : Font.Normal
+                            color: tabBtn.selected ? root.seal : root.ink
+                        }
+                    }
+
+                    MouseArea {
+                        id: tabMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.activeTab = tabBtn.modelData.idx;
+                            tabFlickable.contentY = 0;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 3. Scrollable Tab Content ────────────────────────────
+        Flickable {
+            id: tabFlickable
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: width
+            contentHeight: activeTabStack.implicitHeight + 28
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            NexaUI.NexaSmoothScroll {}
+
+            ColumnLayout {
+                id: activeTabStack
+                width: parent.width
+                spacing: 14
+
+                // ════════════════════════════════════════════════
+                // TAB 0: SCREEN & SLEEP (TIMEOUTS, LOCK, SLEEP, LID)
+                // ════════════════════════════════════════════════
+                ColumnLayout {
+                    visible: root.activeTab === 0
+                    Layout.fillWidth: true
+                    spacing: 14
+
+                    // Card A: Screen Light & Smart Pre-Off Dimming
+                    SectionCard {
+                        iconGlyph: "󰛨"
+                        titleText: "Screen Light & Backlight Timeout"
+                        subtitleText: "Turns off display backlight & DPMS when idle to preserve panel life"
+
+                        InlineToggleRow {
+                            titleText: "Smart Pre-Off Dimming"
+                            descText: "Gently dims display before turning off; restores exact brightness on input"
+                            checked: root.dimEnabled
+                            onToggled: {
+                                root.dimEnabled = !root.dimEnabled;
+                                root.saveConfig();
+                            }
+                        }
+
+                        RowLayout {
+                            visible: root.dimEnabled
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                text: "DIM LEVEL:"
+                                font.family: root.mono
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: root.sumi
+                                Layout.rightMargin: 4
+                            }
+
+                            Repeater {
+                                model: [5, 10, 20, 30]
+                                PowerChip {
+                                    required property int modelData
+                                    chipText: modelData + "%"
+                                    isSelected: root.dimPercent === modelData
+                                    onClicked: {
+                                        root.dimPercent = modelData;
+                                        root.saveConfig();
+                                    }
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+                        }
+
+                        CardDivider {}
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 7
+
+                            SubLabel {
+                                labelText: "WHEN RUNNING ON BATTERY"
+                                isActiveSource: root.onBattery
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { label: "1 min", val: 60 },
+                                        { label: "2 min", val: 120 },
+                                        { label: "3 min", val: 180 },
+                                        { label: "5 min", val: 300 },
+                                        { label: "10 min", val: 600 },
+                                        { label: "15 min", val: 900 },
+                                        { label: "Never", val: 0 }
+                                    ]
+                                    PowerChip {
+                                        required property var modelData
+                                        chipText: modelData.label
+                                        isSelected: root.screenOffBattery === modelData.val
+                                        onClicked: {
+                                            root.screenOffBattery = modelData.val;
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
                             }
                         }
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 3
+                            spacing: 7
+
+                            SubLabel {
+                                labelText: "WHEN PLUGGED INTO POWER (AC)"
+                                isActiveSource: !root.onBattery
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { label: "3 min", val: 180 },
+                                        { label: "5 min", val: 300 },
+                                        { label: "10 min", val: 600 },
+                                        { label: "15 min", val: 900 },
+                                        { label: "30 min", val: 1800 },
+                                        { label: "Never", val: 0 }
+                                    ]
+                                    PowerChip {
+                                        required property var modelData
+                                        chipText: modelData.label
+                                        isSelected: root.screenOffAc === modelData.val
+                                        onClicked: {
+                                            root.screenOffAc = modelData.val;
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Card B: Inactivity Screen Lock
+                    SectionCard {
+                        iconGlyph: "󰌾"
+                        titleText: "Inactivity Screen Lock"
+                        subtitleText: "Locks session automatically after idle inactivity or before system sleep"
+
+                        InlineToggleRow {
+                            titleText: "Lock Automatically on Sleep & Lid Close"
+                            descText: "Secures your session via logind PrepareForSleep before RAM suspend"
+                            checked: root.lockOnSleep
+                            onToggled: {
+                                root.lockOnSleep = !root.lockOnSleep;
+                                root.saveConfig();
+                            }
+                        }
+
+                        CardDivider {}
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 7
+
+                            SubLabel {
+                                labelText: "ON BATTERY, LOCK AFTER"
+                                isActiveSource: root.onBattery
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { label: "1 min", val: 60 },
+                                        { label: "2 min", val: 120 },
+                                        { label: "3 min", val: 180 },
+                                        { label: "5 min", val: 300 },
+                                        { label: "10 min", val: 600 },
+                                        { label: "Never", val: 0 }
+                                    ]
+                                    PowerChip {
+                                        required property var modelData
+                                        chipText: modelData.label
+                                        isSelected: root.lockBattery === modelData.val
+                                        onClicked: {
+                                            root.lockBattery = modelData.val;
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 7
+
+                            SubLabel {
+                                labelText: "WHEN PLUGGED IN, LOCK AFTER"
+                                isActiveSource: !root.onBattery
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { label: "2 min", val: 120 },
+                                        { label: "5 min", val: 300 },
+                                        { label: "10 min", val: 600 },
+                                        { label: "15 min", val: 900 },
+                                        { label: "30 min", val: 1800 },
+                                        { label: "Never", val: 0 }
+                                    ]
+                                    PowerChip {
+                                        required property var modelData
+                                        chipText: modelData.label
+                                        isSelected: root.lockAc === modelData.val
+                                        onClicked: {
+                                            root.lockAc = modelData.val;
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Card C: Sleep & Suspend Device
+                    SectionCard {
+                        iconGlyph: "󰤄"
+                        titleText: "Sleep & Suspend Device"
+                        subtitleText: "Places laptop into low-power sleep state after extended inactivity"
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 7
+
+                            SubLabel {
+                                labelText: "SLEEP ACTION MODE"
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                PowerChip {
+                                    chipText: "Suspend (RAM)"
+                                    iconText: "󰤄"
+                                    isSelected: root.sleepMode === "suspend"
+                                    onClicked: {
+                                        root.sleepMode = "suspend";
+                                        root.saveConfig();
+                                    }
+                                }
+
+                                PowerChip {
+                                    chipText: "Suspend → Hibernate"
+                                    iconText: "󰋊"
+                                    isSelected: root.sleepMode === "suspend-then-hibernate"
+                                    chipEnabled: root.canSuspendThenHibernate
+                                    disabledHint: "Unavailable: requires a disk swap partition/file (zram-only detected)"
+                                    onClicked: {
+                                        root.sleepMode = "suspend-then-hibernate";
+                                        root.saveConfig();
+                                    }
+                                }
+
+                                PowerChip {
+                                    chipText: "Hibernate (Disk)"
+                                    iconText: "󰋊"
+                                    isSelected: root.sleepMode === "hibernate"
+                                    chipEnabled: root.canHibernate
+                                    disabledHint: "Unavailable: requires a disk swap partition/file (zram-only detected)"
+                                    onClicked: {
+                                        root.sleepMode = "hibernate";
+                                        root.saveConfig();
+                                    }
+                                }
+                            }
+                        }
+
+                        CardDivider {}
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 7
+
+                            SubLabel {
+                                labelText: "ON BATTERY, SUSPEND AFTER"
+                                isActiveSource: root.onBattery
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { label: "5 min", val: 300 },
+                                        { label: "10 min", val: 600 },
+                                        { label: "15 min", val: 900 },
+                                        { label: "30 min", val: 1800 },
+                                        { label: "1 hour", val: 3600 },
+                                        { label: "Never", val: 0 }
+                                    ]
+                                    PowerChip {
+                                        required property var modelData
+                                        chipText: modelData.label
+                                        isSelected: root.sleepBattery === modelData.val
+                                        onClicked: {
+                                            root.sleepBattery = modelData.val;
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 7
+
+                            SubLabel {
+                                labelText: "WHEN PLUGGED IN, SUSPEND AFTER"
+                                isActiveSource: !root.onBattery
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { label: "15 min", val: 900 },
+                                        { label: "30 min", val: 1800 },
+                                        { label: "1 hour", val: 3600 },
+                                        { label: "2 hours", val: 7200 },
+                                        { label: "Never", val: 0 }
+                                    ]
+                                    PowerChip {
+                                        required property var modelData
+                                        chipText: modelData.label
+                                        isSelected: root.sleepAc === modelData.val
+                                        onClicked: {
+                                            root.sleepAc = modelData.val;
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Card D: Laptop Lid Close & Media Inhibitors
+                    SectionCard {
+                        iconGlyph: "󰌢"
+                        titleText: "Lid Close & Media Inhibitors"
+                        subtitleText: "Independent AC vs. Battery lid behavior and active playback protection"
+
+                        ColumnLayout {
+                            visible: root.hasLidSwitch
+                            Layout.fillWidth: true
+                            spacing: 7
+
+                            SubLabel {
+                                labelText: "WHEN LID CLOSES ON BATTERY"
+                                isActiveSource: root.onBattery
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { label: "Sleep", val: "sleep", icon: "󰤄" },
+                                        { label: "Lock Only", val: "lock", icon: "󰌾" },
+                                        { label: "Do Nothing", val: "ignore", icon: "󰒲" }
+                                    ]
+                                    PowerChip {
+                                        required property var modelData
+                                        chipText: modelData.label
+                                        iconText: modelData.icon
+                                        isSelected: root.lidBattery === modelData.val
+                                        onClicked: {
+                                            root.lidBattery = modelData.val;
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            visible: root.hasLidSwitch
+                            Layout.fillWidth: true
+                            spacing: 7
+
+                            SubLabel {
+                                labelText: "WHEN LID CLOSES PLUGGED IN (AC)"
+                                isActiveSource: !root.onBattery
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { label: "Clamshell (Ext. Display)", val: "clamshell", icon: "󰍹" },
+                                        { label: "Sleep", val: "sleep", icon: "󰤄" },
+                                        { label: "Lock Only", val: "lock", icon: "󰌾" },
+                                        { label: "Do Nothing", val: "ignore", icon: "󰒲" }
+                                    ]
+                                    PowerChip {
+                                        required property var modelData
+                                        chipText: modelData.label
+                                        iconText: modelData.icon
+                                        isSelected: root.lidAc === modelData.val
+                                        onClicked: {
+                                            root.lidAc = modelData.val;
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: root.lidAc === "clamshell"
+                                text: "Clamshell disables the internal laptop panel when an external monitor is attached, or safely sleeps if none is connected."
+                                font.family: root.bodyFont
+                                font.pixelSize: 10
+                                color: root.sumi
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        CardDivider { visible: root.hasLidSwitch }
+
+                        InlineToggleRow {
+                            titleText: "Keep Awake During Active Media Playback"
+                            descText: "Prevents dim, screen-off, lock, and suspend while audio/video players report Playing"
+                            checked: root.mediaInhibit
+                            onToggled: {
+                                root.mediaInhibit = !root.mediaInhibit;
+                                root.saveConfig();
+                            }
+                        }
+                    }
+                }
+
+                // ════════════════════════════════════════════════
+                // TAB 1: POWER & PERFORMANCE
+                // ════════════════════════════════════════════════
+                ColumnLayout {
+                    visible: root.activeTab === 1
+                    Layout.fillWidth: true
+                    spacing: 14
+
+                    // Card A: Dynamic Power-Saver & CPU Governor
+                    SectionCard {
+                        iconGlyph: "󰌪"
+                        titleText: "Dynamic Power-Saver & CPU Scaling"
+                        subtitleText: "Controls QML shader throttling and hardware CPU frequency governor"
+
+                        // Status Banner
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: saverBannerRow.implicitHeight + 16
+                            radius: root.rad(5)
+                            color: Services.SystemState.powerSaverActive
+                                ? root.fillActive
+                                : root.fillIdle
+                            border.width: 1
+                            border.color: Services.SystemState.powerSaverActive ? root.seal : root.sep
 
                             RowLayout {
+                                id: saverBannerRow
+                                anchors.fill: parent
+                                anchors.margins: 8
                                 spacing: 8
 
                                 Text {
-                                    text: root.isCharging ? "Plugged In & Charging (" + root.batteryPercent + "%)" : "Running on Battery (" + root.batteryPercent + "%)"
-                                    font.family: NexaUI.NexaTypography.familyDisplay
-                                    font.pixelSize: 16
-                                    font.bold: true
-                                    color: NexaUI.NexaColors.text
-                                }
-
-                                Rectangle {
-                                    visible: root.batterySaverEnabled && !root.isCharging && root.batteryPercent <= root.batterySaverThreshold
-                                    height: 20
-                                    width: bSaverTxt.implicitWidth + 14
-                                    radius: root.rad(10)
-                                    color: NexaUI.NexaColors.errorContainer
-                                    border.width: 1
-                                    border.color: NexaUI.NexaColors.error
-
-                                    Text {
-                                        id: bSaverTxt
-                                        anchors.centerIn: parent
-                                        text: "󰂃 Safe Mode Active"
-                                        font.family: NexaUI.NexaTypography.familyMono
-                                        font.pixelSize: 10
-                                        font.bold: true
-                                        color: NexaUI.NexaColors.onErrorContainer
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: Services.SystemState.powerSaverActive
-                                    ? "Active Profile: Dynamic Power-Saver Active (GPU Shaders & Blurs Throttled)"
-                                    : (root.isCharging ? "Active Profile: AC High Performance & Full Visual Fidelity" : "Active Profile: Balanced Battery Mode")
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
-                            }
-                        }
-
-                        // Sync Daemon Pill
-                        Rectangle {
-                            implicitWidth: syncTxt.implicitWidth + 28
-                            height: 32
-                            radius: root.rad(16)
-                            color: syncHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: NexaUI.NexaColors.border
-
-                            RowLayout {
-                                anchors.centerIn: parent
-                                spacing: 6
-
-                                Text {
-                                    text: "󰑐"
-                                    font.family: NexaUI.NexaTypography.familyIcon
-                                    font.pixelSize: 13
-                                    color: NexaUI.NexaColors.primary
+                                    text: Services.SystemState.powerSaverActive ? "󰌪" : "󰓅"
+                                    font.family: root.iconFont
+                                    font.pixelSize: 14
+                                    color: Services.SystemState.powerSaverActive ? root.seal : root.sumi
                                 }
 
                                 Text {
-                                    id: syncTxt
-                                    text: "Sync Daemon"
-                                    font.family: NexaUI.NexaTypography.familyBody
+                                    Layout.fillWidth: true
+                                    text: Services.SystemState.powerSaverActive
+                                        ? "Power-Saver Engaged: Multi-pass shaders, ambient blurs & animations are throttled."
+                                        : "Full Visual Fidelity: All multi-pass shaders, shadows & glass optics are active."
+                                    font.family: root.bodyFont
                                     font.pixelSize: 11
-                                    font.weight: Font.Medium
-                                    color: NexaUI.NexaColors.text
+                                    color: root.ink
+                                    wrapMode: Text.WordWrap
                                 }
-                            }
-
-                            MouseArea {
-                                id: syncHov
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.saveConfig()
-                            }
-                        }
-                    }
-
-                    // Battery Level Visual Bar
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 6
-                        radius: 3
-                        color: NexaUI.NexaColors.surfaceContainerHighest
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            width: Math.max(8, parent.width * (Math.min(100, Math.max(0, root.batteryPercent)) / 100.0))
-                            radius: 3
-                            color: root.isCharging ? NexaUI.NexaColors.primary : (root.batteryPercent <= 20 ? NexaUI.NexaColors.error : NexaUI.NexaColors.primary)
-
-                            Behavior on width {
-                                NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ────────────────────────────────────────────────────────
-            // 2. DYNAMIC POWER-SAVER & VISUAL OPTIMIZATION
-            // ────────────────────────────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: dynSaverCol.implicitHeight + 28
-                radius: root.rad(14)
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
-
-                ColumnLayout {
-                    id: dynSaverCol
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 14
-
-                    // Header Row
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-
-                        Rectangle {
-                            width: 40
-                            height: 40
-                            radius: root.rad(20)
-                            color: Services.SystemState.powerSaverActive ? Qt.rgba(0.2, 0.8, 0.4, 0.15) : NexaUI.NexaColors.primaryContainer
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: Services.SystemState.powerSaverActive ? "#4ade80" : NexaUI.NexaColors.border
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: Services.SystemState.powerSaverActive ? "󰌪" : "󱐋"
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: 18
-                                color: Services.SystemState.powerSaverActive ? "#4ade80" : NexaUI.NexaColors.primary
                             }
                         }
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 1
+                            spacing: 7
 
-                            Text {
-                                text: "Dynamic Power-Saver & Visual Optimization"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
+                            SubLabel { labelText: "DYNAMIC POWER-SAVER MODE" }
 
-                            Text {
-                                text: "Toggles off heavy QML blurs and multi-pass shaders when on battery or saver mode"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                PowerChip {
+                                    chipText: "Auto (When on Battery)"
+                                    iconText: "󰁹"
+                                    isSelected: Services.SystemState.powerSaverMode === "auto"
+                                    onClicked: {
+                                        Services.SystemState.powerSaverMode = "auto";
+                                        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "saver", "auto"]);
+                                        root.showToast("Dynamic Power-Saver: Auto");
+                                    }
+                                }
+
+                                PowerChip {
+                                    chipText: "Always Enabled"
+                                    iconText: "󰌪"
+                                    isSelected: Services.SystemState.powerSaverMode === "enabled"
+                                    onClicked: {
+                                        Services.SystemState.powerSaverMode = "enabled";
+                                        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "saver", "enabled"]);
+                                        root.showToast("Dynamic Power-Saver: Always Enabled");
+                                    }
+                                }
+
+                                PowerChip {
+                                    chipText: "Disabled (Full Fidelity)"
+                                    iconText: "󰓅"
+                                    isSelected: Services.SystemState.powerSaverMode === "disabled"
+                                    onClicked: {
+                                        Services.SystemState.powerSaverMode = "disabled";
+                                        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "saver", "disabled"]);
+                                        root.showToast("Dynamic Power-Saver: Disabled");
+                                    }
+                                }
                             }
                         }
 
-                        // Status Badge
-                        Rectangle {
-                            height: 26
-                            implicitWidth: statusBadgeText.implicitWidth + 20
-                            radius: root.rad(13)
-                            color: Services.SystemState.powerSaverActive ? Qt.rgba(0.2, 0.8, 0.4, 0.15) : NexaUI.NexaColors.surfaceContainerHigh
-                            border.width: 1
-                            border.color: Services.SystemState.powerSaverActive ? "#4ade80" : NexaUI.NexaColors.border
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 7
 
-                            Text {
-                                id: statusBadgeText
-                                anchors.centerIn: parent
-                                text: Services.SystemState.powerSaverActive ? "🌿 Power-Saver Active" : "⚡ Standard / Performance"
-                                font.family: NexaUI.NexaTypography.familyMono
-                                font.pixelSize: 10
-                                font.bold: true
-                                color: Services.SystemState.powerSaverActive ? "#4ade80" : NexaUI.NexaColors.primary
+                            SubLabel { labelText: "HARDWARE CPU POWER PROFILE" }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                PowerChip {
+                                    chipText: "Power Saver"
+                                    iconText: "󰌪"
+                                    isSelected: Services.SystemState.powerProfile === "power-saver"
+                                    onClicked: {
+                                        Services.SystemState.powerProfile = "power-saver";
+                                        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "profile", "power-saver"]);
+                                        root.showToast("CPU Profile: Power Saver");
+                                    }
+                                }
+
+                                PowerChip {
+                                    chipText: "Balanced"
+                                    iconText: "󰾅"
+                                    isSelected: Services.SystemState.powerProfile === "balanced"
+                                    onClicked: {
+                                        Services.SystemState.powerProfile = "balanced";
+                                        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "profile", "balanced"]);
+                                        root.showToast("CPU Profile: Balanced");
+                                    }
+                                }
+
+                                PowerChip {
+                                    chipText: "Performance"
+                                    iconText: "󰓅"
+                                    isSelected: Services.SystemState.powerProfile === "performance"
+                                    onClicked: {
+                                        Services.SystemState.powerProfile = "performance";
+                                        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "profile", "performance"]);
+                                        root.showToast("CPU Profile: Performance");
+                                    }
+                                }
+                            }
+                        }
+
+                        CardDivider {}
+
+                        InlineToggleRow {
+                            titleText: "Dynamic GPU Optics & Shader Throttling"
+                            descText: "Bypass multi-pass blurs and contact shadows automatically when Power-Saver is active"
+                            checked: Services.SystemState.dynamicOpticsReduction
+                            onToggled: {
+                                var nextOpt = !Services.SystemState.dynamicOpticsReduction;
+                                Services.SystemState.dynamicOpticsReduction = nextOpt;
+                                Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "optics", nextOpt ? "on" : "off"]);
+                                root.showToast("GPU optics throttling updated");
                             }
                         }
                     }
 
-                    // Live Status Banner
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: 34
-                        radius: root.rad(8)
-                        color: Services.SystemState.powerSaverActive ? Qt.rgba(0.2, 0.8, 0.4, 0.08) : NexaUI.NexaColors.surfaceContainerHigh
-                        border.width: 1
-                        border.color: Services.SystemState.powerSaverActive ? Qt.rgba(0.2, 0.8, 0.4, 0.25) : NexaUI.NexaColors.border
+                    // Card B: Safe Mode (Auto Battery Saver)
+                    SectionCard {
+                        iconGlyph: "󰂃"
+                        titleText: "Safe Mode (Auto Battery Saver)"
+                        subtitleText: "Switches CPU governor to Power Saver below threshold & restores previous profile on AC"
+                        hasHeaderToggle: true
+                        headerChecked: root.batterySaverEnabled
+                        onHeaderToggled: {
+                            root.batterySaverEnabled = !root.batterySaverEnabled;
+                            root.saveConfig();
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 7
+                            opacity: root.batterySaverEnabled ? 1.0 : 0.45
+
+                            SubLabel { labelText: "ENGAGE SAFE MODE AUTOMATICALLY BELOW" }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: [10, 15, 20, 25, 30]
+                                    PowerChip {
+                                        required property int modelData
+                                        chipText: modelData + "% Battery"
+                                        chipEnabled: root.batterySaverEnabled
+                                        isSelected: root.batterySaverThreshold === modelData
+                                        onClicked: {
+                                            root.batterySaverThreshold = modelData;
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ════════════════════════════════════════════════
+                // TAB 2: ALERTS & HEALTH
+                // ════════════════════════════════════════════════
+                ColumnLayout {
+                    visible: root.activeTab === 2
+                    Layout.fillWidth: true
+                    spacing: 14
+
+                    // Card A: Battery Telemetry & Engine Health (WifiPopup KV style)
+                    SectionCard {
+                        iconGlyph: "󰁹"
+                        titleText: "Battery Telemetry & Engine Diagnostics"
+                        subtitleText: "Live hardware telemetry reported by nexad sysfs watcher"
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            TelemetryRow {
+                                keyLabel: "Power Source"
+                                valLabel: root.onBattery ? "Internal Battery" : (root.isCharging ? "AC Mains (Charging)" : "AC Mains (Full / Bypass)")
+                                highlightVal: !root.onBattery
+                            }
+
+                            TelemetryRow {
+                                keyLabel: "Charge Level"
+                                valLabel: root.batteryPercent + "%"
+                            }
+
+                            TelemetryRow {
+                                keyLabel: "Battery Health"
+                                valLabel: root.batteryHealth + "% of design capacity"
+                            }
+
+                            TelemetryRow {
+                                keyLabel: "Power Draw / Rate"
+                                valLabel: root.batteryWatts > 0.05 ? (root.batteryWatts.toFixed(2) + " W") : "0.0 W (Trickle / Idle)"
+                            }
+
+                            TelemetryRow {
+                                visible: root.onBattery && root.timeToEmpty > 0
+                                keyLabel: "Estimated Runtime"
+                                valLabel: root.formatMinutesEta(root.timeToEmpty)
+                            }
+
+                            TelemetryRow {
+                                visible: root.isCharging && root.timeToFull > 0
+                                keyLabel: "Time Until Full"
+                                valLabel: root.formatMinutesEta(root.timeToFull)
+                            }
+
+                            TelemetryRow {
+                                keyLabel: "Idle & Sleep Backend"
+                                valLabel: root.daemonRunning ? "Native Rust (Wayland ext-idle-notify-v1)" : "Standby"
+                                highlightVal: root.daemonRunning
+                            }
+                        }
+                    }
+
+                    // Card B: Low-Battery & Charging Alerts
+                    SectionCard {
+                        iconGlyph: "󰂄"
+                        titleText: "Low-Battery & Charging Alerts"
+                        subtitleText: "Audio chimes, Island OSD warnings, and critical discharge thresholds"
+                        hasHeaderToggle: true
+                        headerChecked: root.lowBatteryAlerts
+                        onHeaderToggled: {
+                            root.lowBatteryAlerts = !root.lowBatteryAlerts;
+                            root.saveConfig();
+                        }
 
                         RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            spacing: 8
+                            Layout.fillWidth: true
+                            opacity: root.lowBatteryAlerts ? 1.0 : 0.45
+                            spacing: 12
 
-                            Text {
-                                text: Services.SystemState.powerSaverActive ? "󰂄" : "󱐋"
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: 14
-                                color: Services.SystemState.powerSaverActive ? "#4ade80" : NexaUI.NexaColors.primary
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                Text {
+                                    text: "First Warning Threshold"
+                                    font.family: root.bodyFont
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: root.ink
+                                }
+
+                                Text {
+                                    text: "Plays reminder chime and displays Island battery warning"
+                                    font.family: root.bodyFont
+                                    font.pixelSize: 11
+                                    color: root.sumi
+                                }
                             }
+
+                            RowLayout {
+                                spacing: 6
+                                Repeater {
+                                    model: [15, 20, 25, 30]
+                                    PowerChip {
+                                        required property int modelData
+                                        chipText: modelData + "%"
+                                        chipEnabled: root.lowBatteryAlerts
+                                        isSelected: root.warningPercent === modelData
+                                        onClicked: {
+                                            root.warningPercent = modelData;
+                                            if (root.criticalPercent >= modelData) {
+                                                root.criticalPercent = Math.max(5, modelData - 5);
+                                            }
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        CardDivider {}
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            opacity: root.lowBatteryAlerts ? 1.0 : 0.45
+                            spacing: 12
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                Text {
+                                    text: "Critical Battery Threshold"
+                                    font.family: root.bodyFont
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: root.ink
+                                }
+
+                                Text {
+                                    text: "Urgent notification before imminent power-off"
+                                    font.family: root.bodyFont
+                                    font.pixelSize: 11
+                                    color: root.sumi
+                                }
+                            }
+
+                            RowLayout {
+                                spacing: 6
+                                Repeater {
+                                    model: [5, 8, 10, 12]
+                                    PowerChip {
+                                        required property int modelData
+                                        chipText: modelData + "%"
+                                        chipEnabled: root.lowBatteryAlerts
+                                        isSelected: root.criticalPercent === modelData
+                                        onClicked: {
+                                            root.criticalPercent = modelData;
+                                            root.saveConfig();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        CardDivider {}
+
+                        RowLayout {
+                            Layout.fillWidth: true
 
                             Text {
                                 Layout.fillWidth: true
-                                text: Services.SystemState.powerSaverActive
-                                    ? "Power saving engaged: Multi-pass shaders, ambient blurs, and frame animations are throttled."
-                                    : "Full fidelity active: All multi-pass shaders, directional shadows, and glass optics rendering."
-                                font.family: NexaUI.NexaTypography.familyBody
+                                text: "Verify desktop notification & chime delivery"
+                                font.family: root.bodyFont
                                 font.pixelSize: 11
-                                color: NexaUI.NexaColors.text
-                            }
-                        }
-                    }
-
-                    // Policy Selector
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-
-                        Text {
-                            text: "DYNAMIC POWER-SAVER MODE"
-                            font.family: NexaUI.NexaTypography.familyMono
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: NexaUI.NexaColors.mutedText
-                        }
-
-                        RowLayout {
-                            spacing: 8
-
-                            PowerChip {
-                                chipText: "Auto (When on Battery)"
-                                iconText: "󰁹"
-                                isSelected: Services.SystemState.powerSaverMode === "auto"
-                                onClicked: {
-                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "saver", "auto"]);
-                                    root.showToast("Dynamic Power-Saver: Auto");
-                                }
+                                color: root.sumi
                             }
 
-                            PowerChip {
-                                chipText: "Always Enabled"
-                                iconText: "🌿"
-                                isSelected: Services.SystemState.powerSaverMode === "enabled"
-                                onClicked: {
-                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "saver", "enabled"]);
-                                    root.showToast("Dynamic Power-Saver: Always Enabled");
-                                }
-                            }
+                            Rectangle {
+                                implicitWidth: testBtnRow.implicitWidth + 22
+                                height: 30
+                                radius: root.rad(5)
+                                color: testHov.containsMouse ? root.fillHover : root.fillIdle
+                                border.width: 1
+                                border.color: root.cardBorder
 
-                            PowerChip {
-                                chipText: "Disabled (Full Fidelity)"
-                                iconText: "󰓅"
-                                isSelected: Services.SystemState.powerSaverMode === "disabled"
-                                onClicked: {
-                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "saver", "disabled"]);
-                                    root.showToast("Dynamic Power-Saver: Disabled");
-                                }
-                            }
+                                RowLayout {
+                                    id: testBtnRow
+                                    anchors.centerIn: parent
+                                    spacing: 6
 
-                            Item { Layout.fillWidth: true }
-                        }
-                    }
+                                    Text {
+                                        text: "󰂃"
+                                        font.family: root.iconFont
+                                        font.pixelSize: 13
+                                        color: root.seal
+                                    }
 
-                    // CPU Governor Profile Selector
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-
-                        Text {
-                            text: "HARDWARE POWER PROFILE (CPU FREQUENCY SCALING)"
-                            font.family: NexaUI.NexaTypography.familyMono
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: NexaUI.NexaColors.mutedText
-                        }
-
-                        RowLayout {
-                            spacing: 8
-
-                            PowerChip {
-                                chipText: "Power Saver"
-                                iconText: "󰌪"
-                                isSelected: Services.SystemState.powerProfile === "power-saver"
-                                onClicked: {
-                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "profile", "power-saver"]);
-                                    root.showToast("CPU Profile: Power Saver");
-                                }
-                            }
-
-                            PowerChip {
-                                chipText: "Balanced"
-                                iconText: "󰾅"
-                                isSelected: Services.SystemState.powerProfile === "balanced"
-                                onClicked: {
-                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "profile", "balanced"]);
-                                    root.showToast("CPU Profile: Balanced");
-                                }
-                            }
-
-                            PowerChip {
-                                chipText: "Performance"
-                                iconText: "󰓅"
-                                isSelected: Services.SystemState.powerProfile === "performance"
-                                onClicked: {
-                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "profile", "performance"]);
-                                    root.showToast("CPU Profile: Performance");
-                                }
-                            }
-
-                            Item { Layout.fillWidth: true }
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 1
-                        color: NexaUI.NexaColors.border
-                        opacity: 0.5
-                    }
-
-                    // Dynamic GPU Optics Throttling Toggle
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Text {
-                                text: "Dynamic GPU Optics & Shader Throttling"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
-                            Text {
-                                text: "Automatically bypass multi-pass shaders and contact shadow blurs when power-saver is active"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
-                            }
-                        }
-
-                        NexaUI.NexaToggle {
-                            checked: Services.SystemState.dynamicOpticsReduction
-                            onToggled: {
-                                Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "power", "optics", "toggle"]);
-                                root.showToast("Dynamic GPU optics throttling updated");
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ────────────────────────────────────────────────────────
-            // 3. SCREEN LIGHT & DISPLAY TIMEOUT
-            // ────────────────────────────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: lightCol.implicitHeight + 28
-                radius: root.rad(14)
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
-
-                ColumnLayout {
-                    id: lightCol
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 14
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-
-                        Rectangle {
-                            width: 40
-                            height: 40
-                            radius: root.rad(20)
-                            color: NexaUI.NexaColors.primaryContainer
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: NexaUI.NexaColors.border
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "󰌵"
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: 18
-                                color: NexaUI.NexaColors.primary
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 1
-
-                            Text {
-                                text: "Screen Light & Backlight Timeout"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
-
-                            Text {
-                                text: "Turns off display backlight when idle to preserve power and panel life"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
-                            }
-                        }
-                    }
-
-                    // On Battery Chips
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        Text {
-                            text: "WHEN RUNNING ON BATTERY"
-                            font.family: NexaUI.NexaTypography.familyMono
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: NexaUI.NexaColors.mutedText
-                        }
-
-                        RowLayout {
-                            spacing: 6
-                            Repeater {
-                                model: [
-                                    { label: "1 min", secs: 60 },
-                                    { label: "2 min", secs: 120 },
-                                    { label: "3 min", secs: 180 },
-                                    { label: "5 min", secs: 300 },
-                                    { label: "10 min", secs: 600 },
-                                    { label: "15 min", secs: 900 },
-                                    { label: "Never", secs: 0 }
-                                ]
-                                PowerChip {
-                                    required property var modelData
-                                    chipText: modelData.label
-                                    isSelected: root.screenOffBattery === modelData.secs
-                                    onClicked: {
-                                        root.screenOffBattery = modelData.secs;
-                                        root.saveConfig();
+                                    Text {
+                                        text: "Send Test Alert"
+                                        font.family: root.mono
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                        color: root.ink
                                     }
                                 }
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
-                    }
 
-                    // When Plugged In AC Chips
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        Text {
-                            text: "WHEN PLUGGED INTO POWER (AC)"
-                            font.family: NexaUI.NexaTypography.familyMono
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: NexaUI.NexaColors.mutedText
-                        }
-
-                        RowLayout {
-                            spacing: 6
-                            Repeater {
-                                model: [
-                                    { label: "3 min", secs: 180 },
-                                    { label: "5 min", secs: 300 },
-                                    { label: "10 min", secs: 600 },
-                                    { label: "15 min", secs: 900 },
-                                    { label: "30 min", secs: 1800 },
-                                    { label: "Never", secs: 0 }
-                                ]
-                                PowerChip {
-                                    required property var modelData
-                                    chipText: modelData.label
-                                    isSelected: root.screenOffAc === modelData.secs
+                                MouseArea {
+                                    id: testHov
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        root.screenOffAc = modelData.secs;
-                                        root.saveConfig();
+                                        Quickshell.execDetached([
+                                            "notify-send", "-a", "NEXA Power", "-i", "battery-low",
+                                            "Battery Alert (Test)",
+                                            "Current charge: " + root.batteryPercent + "%. Native Rust power alerts are working."
+                                        ]);
+                                        root.showToast("Test alert dispatched");
                                     }
-                                }
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
-                    }
-                }
-            }
-
-            // ────────────────────────────────────────────────────────
-            // 4. SLEEP & SYSTEM SUSPEND
-            // ────────────────────────────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: sleepCol.implicitHeight + 28
-                radius: root.rad(14)
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
-
-                ColumnLayout {
-                    id: sleepCol
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 14
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-
-                        Rectangle {
-                            width: 40
-                            height: 40
-                            radius: root.rad(20)
-                            color: NexaUI.NexaColors.primaryContainer
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: NexaUI.NexaColors.border
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "󰤄"
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: 18
-                                color: NexaUI.NexaColors.primary
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 1
-
-                            Text {
-                                text: "Sleep & Suspend Device"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
-
-                            Text {
-                                text: "Places device into low-power RAM suspend state after inactivity"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
-                            }
-                        }
-                    }
-
-                    // On Battery Sleep Chips
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        Text {
-                            text: "ON BATTERY, SUSPEND AFTER"
-                            font.family: NexaUI.NexaTypography.familyMono
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: NexaUI.NexaColors.mutedText
-                        }
-
-                        RowLayout {
-                            spacing: 6
-                            Repeater {
-                                model: [
-                                    { label: "5 min", secs: 300 },
-                                    { label: "10 min", secs: 600 },
-                                    { label: "15 min", secs: 900 },
-                                    { label: "30 min", secs: 1800 },
-                                    { label: "1 hour", secs: 3600 },
-                                    { label: "Never", secs: 0 }
-                                ]
-                                PowerChip {
-                                    required property var modelData
-                                    chipText: modelData.label
-                                    isSelected: root.sleepBattery === modelData.secs
-                                    onClicked: {
-                                        root.sleepBattery = modelData.secs;
-                                        root.saveConfig();
-                                    }
-                                }
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
-                    }
-
-                    // When Plugged In AC Sleep Chips
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        Text {
-                            text: "WHEN PLUGGED IN, SUSPEND AFTER"
-                            font.family: NexaUI.NexaTypography.familyMono
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: NexaUI.NexaColors.mutedText
-                        }
-
-                        RowLayout {
-                            spacing: 6
-                            Repeater {
-                                model: [
-                                    { label: "15 min", secs: 900 },
-                                    { label: "30 min", secs: 1800 },
-                                    { label: "1 hour", secs: 3600 },
-                                    { label: "2 hours", secs: 7200 },
-                                    { label: "Never", secs: 0 }
-                                ]
-                                PowerChip {
-                                    required property var modelData
-                                    chipText: modelData.label
-                                    isSelected: root.sleepAc === modelData.secs
-                                    onClicked: {
-                                        root.sleepAc = modelData.secs;
-                                        root.saveConfig();
-                                    }
-                                }
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
-                    }
-                }
-            }
-
-            // ────────────────────────────────────────────────────────
-            // 5. SAFE MODE & BATTERY SAVER
-            // ────────────────────────────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: safeCol.implicitHeight + 28
-                radius: root.rad(14)
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
-
-                ColumnLayout {
-                    id: safeCol
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 14
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-
-                        Rectangle {
-                            width: 40
-                            height: 40
-                            radius: root.rad(20)
-                            color: NexaUI.NexaColors.primaryContainer
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: NexaUI.NexaColors.border
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "󰂎"
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: 18
-                                color: NexaUI.NexaColors.primary
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 1
-
-                            Text {
-                                text: "Safe Mode (Battery Saver)"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
-
-                            Text {
-                                text: "Extends battery longevity by engaging conservative power policies under threshold"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
-                            }
-                        }
-
-                        NexaUI.NexaToggle {
-                            checked: root.batterySaverEnabled
-                            onToggled: {
-                                root.batterySaverEnabled = !root.batterySaverEnabled;
-                                root.saveConfig();
-                            }
-                        }
-                    }
-
-                    // Threshold selector chips
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-                        opacity: root.batterySaverEnabled ? 1.0 : 0.45
-                        enabled: root.batterySaverEnabled
-
-                        Text {
-                            text: "ENGAGE SAFE MODE AUTOMATICALLY WHEN BATTERY DROPS BELOW"
-                            font.family: NexaUI.NexaTypography.familyMono
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: NexaUI.NexaColors.mutedText
-                        }
-
-                        RowLayout {
-                            spacing: 6
-                            Repeater {
-                                model: [
-                                    { label: "10% Battery", pct: 10 },
-                                    { label: "15% Battery", pct: 15 },
-                                    { label: "20% Battery", pct: 20 },
-                                    { label: "25% Battery", pct: 25 },
-                                    { label: "30% Battery", pct: 30 }
-                                ]
-                                PowerChip {
-                                    required property var modelData
-                                    chipText: modelData.label
-                                    isSelected: root.batterySaverThreshold === modelData.pct
-                                    onClicked: {
-                                        root.batterySaverThreshold = modelData.pct;
-                                        root.saveConfig();
-                                    }
-                                }
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
-                    }
-                }
-            }
-
-            // ────────────────────────────────────────────────────────
-            // 6. INACTIVITY SCREEN LOCK
-            // ────────────────────────────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: lockCol.implicitHeight + 28
-                radius: root.rad(14)
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
-
-                ColumnLayout {
-                    id: lockCol
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 14
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-
-                        Rectangle {
-                            width: 40
-                            height: 40
-                            radius: root.rad(20)
-                            color: NexaUI.NexaColors.primaryContainer
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: NexaUI.NexaColors.border
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "󰌾"
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: 18
-                                color: NexaUI.NexaColors.primary
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 1
-
-                            Text {
-                                text: "Inactivity Screen Lock"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
-
-                            Text {
-                                text: "Locks session and protects privacy after a period of idle inactivity"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
-                            }
-                        }
-                    }
-
-                    // Lock Battery Chips
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        Text {
-                            text: "ON BATTERY, LOCK AFTER"
-                            font.family: NexaUI.NexaTypography.familyMono
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: NexaUI.NexaColors.mutedText
-                        }
-
-                        RowLayout {
-                            spacing: 6
-                            Repeater {
-                                model: [
-                                    { label: "1 min", secs: 60 },
-                                    { label: "2 min", secs: 120 },
-                                    { label: "3 min", secs: 180 },
-                                    { label: "5 min", secs: 300 },
-                                    { label: "10 min", secs: 600 },
-                                    { label: "Never", secs: 0 }
-                                ]
-                                PowerChip {
-                                    required property var modelData
-                                    chipText: modelData.label
-                                    isSelected: root.lockBattery === modelData.secs
-                                    onClicked: {
-                                        root.lockBattery = modelData.secs;
-                                        root.saveConfig();
-                                    }
-                                }
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
-                    }
-
-                    // Lock AC Chips
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        Text {
-                            text: "WHEN PLUGGED IN, LOCK AFTER"
-                            font.family: NexaUI.NexaTypography.familyMono
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: NexaUI.NexaColors.mutedText
-                        }
-
-                        RowLayout {
-                            spacing: 6
-                            Repeater {
-                                model: [
-                                    { label: "2 min", secs: 120 },
-                                    { label: "5 min", secs: 300 },
-                                    { label: "10 min", secs: 600 },
-                                    { label: "15 min", secs: 900 },
-                                    { label: "30 min", secs: 1800 },
-                                    { label: "Never", secs: 0 }
-                                ]
-                                PowerChip {
-                                    required property var modelData
-                                    chipText: modelData.label
-                                    isSelected: root.lockAc === modelData.secs
-                                    onClicked: {
-                                        root.lockAc = modelData.secs;
-                                        root.saveConfig();
-                                    }
-                                }
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
-                    }
-                }
-            }
-
-            // ────────────────────────────────────────────────────────
-            // 7. BATTERY ALERTS & THRESHOLD CALIBRATION
-            // ────────────────────────────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: batAlertsCol.implicitHeight + 28
-                radius: root.rad(14)
-                color: NexaUI.NexaColors.surfaceContainer
-                border.width: NexaUI.NexaTokens.borderThin
-                border.color: NexaUI.NexaColors.border
-
-                ColumnLayout {
-                    id: batAlertsCol
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 14
-
-                    // Card Title Row
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-
-                        Rectangle {
-                            width: 40
-                            height: 40
-                            radius: root.rad(20)
-                            color: NexaUI.NexaColors.primaryContainer
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: NexaUI.NexaColors.border
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "󰂃"
-                                font.family: NexaUI.NexaTypography.familyIcon
-                                font.pixelSize: 18
-                                color: NexaUI.NexaColors.primary
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 1
-
-                            Text {
-                                text: "Low-Battery & Charging Alerts"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
-
-                            Text {
-                                text: "Discharge warnings, threshold calibration & test notifications"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
-                            }
-                        }
-
-                        NexaUI.NexaToggle {
-                            checked: root.lowBatteryAlerts
-                            onToggled: (chk) => {
-                                root.lowBatteryAlerts = chk;
-                                root.saveConfig();
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 1
-                        color: NexaUI.NexaColors.border
-                        opacity: 0.5
-                    }
-
-                    // Warning Threshold Row
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 14
-                        opacity: root.lowBatteryAlerts ? 1.0 : 0.45
-                        enabled: root.lowBatteryAlerts
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Text {
-                                text: "First Warning Threshold"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 12
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
-                            Text {
-                                text: "Send a reminder to plug in when battery drops below this level"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
-                            }
-                        }
-
-                        RowLayout {
-                            spacing: 6
-                            Repeater {
-                                model: [15, 20, 25, 30]
-                                PowerChip {
-                                    required property int modelData
-                                    chipText: modelData + "%"
-                                    isSelected: root.warningPercent === modelData
-                                    onClicked: {
-                                        root.warningPercent = modelData;
-                                        root.saveConfig();
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 1
-                        color: NexaUI.NexaColors.border
-                        opacity: 0.5
-                    }
-
-                    // Critical Threshold Row
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 14
-                        opacity: root.lowBatteryAlerts ? 1.0 : 0.45
-                        enabled: root.lowBatteryAlerts
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Text {
-                                text: "Critical Battery Threshold"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 12
-                                font.bold: true
-                                color: NexaUI.NexaColors.text
-                            }
-                            Text {
-                                text: "Urgent audio chime and notification before imminent power-off"
-                                font.family: NexaUI.NexaTypography.familyBody
-                                font.pixelSize: 11
-                                color: NexaUI.NexaColors.mutedText
-                            }
-                        }
-
-                        RowLayout {
-                            spacing: 6
-                            Repeater {
-                                model: [5, 8, 10, 12]
-                                PowerChip {
-                                    required property int modelData
-                                    chipText: modelData + "%"
-                                    isSelected: root.criticalPercent === modelData
-                                    onClicked: {
-                                        root.criticalPercent = modelData;
-                                        root.saveConfig();
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 1
-                        color: NexaUI.NexaColors.border
-                        opacity: 0.5
-                    }
-
-                    // Test Notification Row
-                    RowLayout {
-                        Layout.fillWidth: true
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: "Verify notification & chime delivery"
-                            font.family: NexaUI.NexaTypography.familyBody
-                            font.pixelSize: 11
-                            color: NexaUI.NexaColors.mutedText
-                        }
-
-                        Rectangle {
-                            implicitWidth: testAlertTxt.implicitWidth + 24
-                            height: 32
-                            radius: root.rad(16)
-                            color: testHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
-                            border.width: NexaUI.NexaTokens.borderThin
-                            border.color: NexaUI.NexaColors.border
-
-                            RowLayout {
-                                anchors.centerIn: parent
-                                spacing: 6
-
-                                Text {
-                                    text: "󰂃"
-                                    font.family: NexaUI.NexaTypography.familyIcon
-                                    font.pixelSize: 13
-                                    color: NexaUI.NexaColors.primary
-                                }
-
-                                Text {
-                                    id: testAlertTxt
-                                    text: "Send Test Alert"
-                                    font.family: NexaUI.NexaTypography.familyBody
-                                    font.pixelSize: 11
-                                    font.weight: Font.Medium
-                                    color: NexaUI.NexaColors.text
-                                }
-                            }
-
-                            MouseArea {
-                                id: testHov
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    Quickshell.execDetached(["notify-send", "-a", "NEXA Power", "-i", "battery-low", "Battery Alert (Test)", "Your battery is currently at " + root.batteryPercent + "%. Please connect AC charger."]);
-                                    root.showToast("Test notification dispatched");
                                 }
                             }
                         }
@@ -1345,41 +1717,38 @@ Item {
     Rectangle {
         id: toast
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 24
+        anchors.bottomMargin: 20
         anchors.horizontalCenter: parent.horizontalCenter
-        width: toastTextItem.implicitWidth + 36
-        height: 38
-        radius: root.rad(19)
-        color: NexaUI.NexaColors.surfaceContainerHighest
-        border.width: NexaUI.NexaTokens.borderThin
-        border.color: NexaUI.NexaColors.border
+        width: toastRow.implicitWidth + 32
+        height: 34
+        radius: root.rad(6)
+        color: root.fillHover
+        border.width: 1
+        border.color: root.seal
         opacity: root.toastVisible ? 1.0 : 0.0
         visible: opacity > 0.01
 
         Behavior on opacity {
-            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
         }
 
-        Row {
+        RowLayout {
+            id: toastRow
             anchors.centerIn: parent
             spacing: 8
 
             Text {
-                anchors.verticalCenter: parent.verticalCenter
                 text: "󰄬"
-                font.family: NexaUI.NexaTypography.familyIcon
-                font.pixelSize: 14
-                color: NexaUI.NexaColors.primary
+                font.family: root.iconFont
+                font.pixelSize: 13
+                color: root.seal
             }
 
             Text {
-                id: toastTextItem
-                anchors.verticalCenter: parent.verticalCenter
                 text: root.toastMessage
-                font.family: NexaUI.NexaTypography.familyBody
-                font.pixelSize: 12
-                font.weight: Font.Medium
-                color: NexaUI.NexaColors.text
+                font.family: root.mono
+                font.pixelSize: 11
+                color: root.ink
             }
         }
     }

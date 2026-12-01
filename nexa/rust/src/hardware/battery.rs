@@ -181,13 +181,19 @@ pub fn status() -> Result<BatteryStatus, String> {
 
 /// Background daemon watching power supply changes with zero-latency responses
 pub fn run_watch() -> Result<(), String> {
-    println!("[NEXA Battery Watcher] Starting native power & battery daemon...");
+    println!("[NEXA Battery Watcher] Starting native power, idle, lid & battery daemon...");
+
+    // Start the native Rust Wayland idle, logind sleep, and lid-switch engine threads
+    crate::hyprland::idle::spawn_idle_engine();
 
     let mut last_on_battery: Option<bool> = None;
     let mut last_charging: Option<bool> = None;
     let mut last_percentage: Option<u32> = None;
     let mut last_saver_active: Option<bool> = None;
     let mut low_battery_warned = false;
+    let mut critical_battery_warned = false;
+    let mut auto_saver_applied = false;
+    let mut pre_saver_profile: Option<String> = None;
     let mut full_battery_warned = false;
 
     // Small startup delay to allow desktop compositor to settle
@@ -232,13 +238,13 @@ pub fn run_watch() -> Result<(), String> {
                         println!("[NEXA Battery Watcher] AC Charger connected ({}%)", st.percentage);
                         low_battery_warned = false;
                         crate::hardware::sound::play_sound("charging_cable_insert");
-                        let _ = crate::hyprland::idle::sync_idle();
+                        crate::hyprland::idle::request_reload();
                         let _ = crate::desktop::island::trigger_battery_osd(true, st.percentage);
                     } else {
                         println!("[NEXA Battery Watcher] AC Charger disconnected ({}%)", st.percentage);
                         full_battery_warned = false;
                         crate::hardware::sound::play_sound("charging_cable_remove");
-                        let _ = crate::hyprland::idle::sync_idle();
+                        crate::hyprland::idle::request_reload();
                         let _ = crate::desktop::island::trigger_battery_osd(false, st.percentage);
                     }
                 }
@@ -246,7 +252,7 @@ pub fn run_watch() -> Result<(), String> {
                 // Initial baseline sync on daemon startup
                 println!("[NEXA Battery Watcher] Initial state: on_battery={}, charging={}, pct={}%",
                     st.on_battery, st.charging, st.percentage);
-                let _ = crate::hyprland::idle::sync_idle();
+                crate::hyprland::idle::request_reload();
                 if st.percentage <= 25 && st.on_battery {
                     low_battery_warned = true;
                 } else if st.percentage >= 100 && st.charging {
@@ -254,16 +260,52 @@ pub fn run_watch() -> Result<(), String> {
                 }
             }
 
-            // Low battery alert threshold (<= 25% and actively discharging)
-            if st.on_battery && st.percentage <= 25 {
-                if !low_battery_warned {
-                    println!("[NEXA Battery Watcher] Low battery alert triggered ({}%)", st.percentage);
-                    low_battery_warned = true;
-                    crate::hardware::sound::play_sound("low_battery");
-                    let _ = crate::desktop::island::trigger_low_battery_alert(st.percentage);
+            let pcfg = crate::hyprland::idle::load_config();
+            let warn_pct = pcfg.warning_percent.clamp(5, 95);
+            let crit_pct = pcfg.critical_percent.clamp(2, warn_pct);
+
+            // Safe Mode (Auto Battery Saver) below threshold with automatic profile restore
+            if st.on_battery && pcfg.battery_saver_enabled && st.percentage <= pcfg.battery_saver_threshold {
+                if !auto_saver_applied {
+                    auto_saver_applied = true;
+                    let cur_prof = crate::state::load_state().power_profile;
+                    if cur_prof != "power-saver" {
+                        pre_saver_profile = Some(cur_prof);
+                    }
+                    let _ = crate::desktop::power::set_profile("power-saver");
                 }
-            } else if st.percentage > 30 {
+            } else if !st.on_battery || !pcfg.battery_saver_enabled || st.percentage > pcfg.battery_saver_threshold + 2 {
+                if auto_saver_applied {
+                    auto_saver_applied = false;
+                    let restore_to = pre_saver_profile.take().unwrap_or_else(|| "balanced".to_string());
+                    let _ = crate::desktop::power::set_profile(&restore_to);
+                }
+            }
+
+            // Low & critical battery alerts honoring configured thresholds
+            if pcfg.low_battery_alerts && st.on_battery {
+                if st.percentage <= crit_pct {
+                    if !critical_battery_warned {
+                        println!("[NEXA Battery Watcher] Critical battery alert ({}%)", st.percentage);
+                        critical_battery_warned = true;
+                        low_battery_warned = true;
+                        crate::hardware::sound::play_sound("low_battery");
+                        let _ = crate::desktop::island::trigger_low_battery_alert(st.percentage);
+                    }
+                } else if st.percentage <= warn_pct {
+                    if !low_battery_warned {
+                        println!("[NEXA Battery Watcher] Low battery alert triggered ({}%)", st.percentage);
+                        low_battery_warned = true;
+                        crate::hardware::sound::play_sound("low_battery");
+                        let _ = crate::desktop::island::trigger_low_battery_alert(st.percentage);
+                    }
+                } else if st.percentage > warn_pct + 5 {
+                    low_battery_warned = false;
+                    critical_battery_warned = false;
+                }
+            } else {
                 low_battery_warned = false;
+                critical_battery_warned = false;
             }
 
             // Battery fully charged alert (100% while connected to AC)

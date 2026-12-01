@@ -112,11 +112,25 @@ pub fn apply_with_handshake(
     let _ = Command::new("pkill").arg("-x").arg("mpvpaper").status();
     let _ = Command::new("pkill").arg("-x").arg("awww-daemon").status();
 
-    let target = if monitor_target == "ALL" || monitor_target == "*" {
-        "*"
+    let cfg = super::settings::load_settings();
+    let effective_monitor = if monitor_target.is_empty() {
+        cfg.monitor_target.as_str()
     } else {
         monitor_target
     };
+    let target = if effective_monitor == "ALL" || effective_monitor == "*" {
+        "*"
+    } else {
+        effective_monitor
+    };
+
+    let fill_mode = match cfg.fill_mode.as_str() {
+        "fill" | "fit" | "stretch" | "center" | "tile" | "span" => cfg.fill_mode.as_str(),
+        _ => "fill",
+    };
+    let mute_str = if cfg.video_mute { "true" } else { "false" };
+    let vol_norm = cfg.video_volume.min(100).to_string();
+    let idle_str = cfg.idle_pause_seconds.to_string();
 
     let mut cmd = Command::new("skwd-paper-v2");
     cmd.arg("apply");
@@ -136,22 +150,47 @@ pub fn apply_with_handshake(
         _ => {}
     }
 
-    if is_restore {
-        cmd.args(["--fill-mode", "fill", "--mute", "true"]);
+    let no_transition = is_restore
+        || cfg.transition_duration_ms == 0
+        || cfg.transition_effect.eq_ignore_ascii_case("none");
+
+    if no_transition {
+        cmd.args([
+            "--replace-all",
+            "--fill-mode",
+            fill_mode,
+            "--mute",
+            mute_str,
+            "--volume",
+            &vol_norm,
+            "--idle-seconds",
+            &idle_str,
+        ]);
     } else {
         let engine = TransitionEngine::new();
-        let effect = engine.random_effect();
+        let chosen_effect = if cfg.transition_effect.eq_ignore_ascii_case("random")
+            || cfg.transition_effect.is_empty()
+        {
+            engine.random_effect().name
+        } else {
+            engine.build_effect(&cfg.transition_effect, 0).name
+        };
+        let dur_str = cfg.transition_duration_ms.clamp(50, 10_000).to_string();
 
         cmd.args([
             "--replace-all",
             "--effect",
-            effect.name,
+            chosen_effect,
             "--duration-ms",
-            "950",
+            &dur_str,
             "--fill-mode",
-            "fill",
+            fill_mode,
             "--mute",
-            "true",
+            mute_str,
+            "--volume",
+            &vol_norm,
+            "--idle-seconds",
+            &idle_str,
         ]);
     }
 
@@ -174,7 +213,7 @@ pub fn apply_with_handshake(
             }
             _ => {}
         }
-        fallback.args(["--fill-mode", "fill", "--mute", "true"]);
+        fallback.args(["--fill-mode", fill_mode, "--mute", mute_str]);
         let _ = fallback.status();
     }
 
