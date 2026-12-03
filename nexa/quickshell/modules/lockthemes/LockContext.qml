@@ -18,6 +18,7 @@ Scope {
     id: ctx
 
     // ── Lifecycle ────────────────────────────────────────────────────
+    property bool active: true
     property string phase: "intro"
     readonly property bool inputLocked: phase === "verifying" || phase === "granted" || phase === "exiting"
     property double lockedAt: Date.now()
@@ -609,6 +610,7 @@ Scope {
 
     Connections {
         target: Hyprland
+        enabled: ctx.active
 
         function onRawEvent(event) {
             if (event.name !== "activelayout")
@@ -623,6 +625,7 @@ Scope {
 
     SystemClock {
         id: clock
+        enabled: ctx.active
         precision: SystemClock.Seconds
     }
 

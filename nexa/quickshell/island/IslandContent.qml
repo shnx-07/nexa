@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import "../NewNexaUI" as NexaUI
+import "../services" as Services
 import "../modules/clock"
 import "../modules/media"
 import "../modules/search"
@@ -909,7 +910,7 @@ Item {
     Timer {
         id: controlCenterPreloadTimer
         interval: 1500
-        running: true
+        running: Services.BarConfig.isIslandMode
         repeat: false
         onTriggered: {
             root.controlCenterLoaded = true

@@ -199,6 +199,40 @@ impl Monitor {
         };
         crate::display::math::ladder_scales(mode.width, mode.height, self.transform.is_rotated_90_or_270())
     }
+
+    /// Returns the highest refresh rate mode available at the panel's native/preferred resolution
+    /// (falling back to the highest pixel-count + refresh mode advertised by EDID).
+    pub fn highest_refresh_mode(&self) -> Option<DisplayMode> {
+        if self.available_modes.is_empty() {
+            return self.preferred_mode.or(self.current_mode);
+        }
+        let target_res = self
+            .preferred_mode
+            .map(|m| (m.width, m.height))
+            .or_else(|| {
+                self.available_modes
+                    .iter()
+                    .max_by_key(|m| m.pixels())
+                    .map(|m| (m.width, m.height))
+            });
+
+        if let Some((tw, th)) = target_res {
+            if let Some(best_at_native) = self
+                .available_modes
+                .iter()
+                .filter(|m| m.width == tw && m.height == th)
+                .max_by_key(|m| m.refresh_mhz)
+            {
+                return Some(*best_at_native);
+            }
+        }
+
+        self.available_modes
+            .iter()
+            .max_by_key(|m| (m.pixels(), m.refresh_mhz as u64))
+            .copied()
+    }
+
     /// Calculates the logical width accounting for scale and rotation.
     pub fn logical_width(&self) -> u32 {
         let Some(mode) = self.current_mode.or(self.preferred_mode) else {
@@ -293,6 +327,15 @@ pub enum ExtendDirection {
     Below,
 }
 
+/// Edge alignment when placing monitors adjacent to each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EdgeAlignment {
+    #[default]
+    Top,
+    Center,
+    Bottom,
+}
+
 /// User-facing Windows/macOS style projection modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ProjectionMode {
@@ -318,46 +361,100 @@ impl fmt::Display for ProjectionMode {
     }
 }
 
+fn default_bitdepth_u8() -> u8 {
+    8
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
 /// Desired target configuration for an individual monitor within a LayoutPlan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetMonitorConfig {
     pub name: String,
     pub enabled: bool,
-    /// Mode specification ("preferred", "highres", or explicit "1920x1080@60.00")
+    /// Mode specification ("preferred", "highrr", "highres", or explicit "1920x1080@60.00")
     pub mode_spec: String,
     pub position: Position,
     pub scale: f32,
     pub transform: Transform,
     pub mirror_source: Option<String>,
+    /// Variable Refresh Rate: 0 = Off, 1 = On, 2 = Fullscreen Only (Gaming)
+    #[serde(default)]
+    pub vrr: u8,
+    /// Color bit depth: 8 (standard) or 10 (HDR / wide-gamut panels)
+    #[serde(default = "default_bitdepth_u8")]
+    pub bitdepth: u8,
 }
 
 impl TargetMonitorConfig {
+    /// Convenience constructor for disabling an output cleanly.
+    pub fn disabled(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            enabled: false,
+            mode_spec: String::new(),
+            position: Position::ORIGIN,
+            scale: 1.0,
+            transform: Transform::Normal,
+            mirror_source: None,
+            vrr: 0,
+            bitdepth: 8,
+        }
+    }
+
     /// Formats into a `hyprctl keyword monitor` argument string.
     pub fn to_hyprland_rule(&self) -> String {
         if !self.enabled {
             return format!("{},disable", self.name);
         }
 
+        let mode = if self.mode_spec.trim().is_empty() {
+            "preferred"
+        } else {
+            self.mode_spec.trim()
+        };
+
         let mut rule = format!(
-            "{},{},{},{:.2}",
+            "{},{},{},{:.6}",
             self.name,
-            self.mode_spec,
+            mode,
             self.position.to_hyprland_pos(),
             self.scale
         );
+        // Trim trailing zeros on scale while keeping clean decimals (e.g. 1.25, 1, 1.333333)
+        if let Some((prefix, scale_part)) = rule.rsplit_once(',') {
+            let trimmed_scale = scale_part.trim_end_matches('0').trim_end_matches('.');
+            rule = format!(
+                "{},{}",
+                prefix,
+                if trimmed_scale.is_empty() { "1" } else { trimmed_scale }
+            );
+        }
 
         if self.transform != Transform::Normal {
             rule.push_str(&format!(",transform,{}", self.transform as u8));
         }
 
         if let Some(ref src) = self.mirror_source {
-            rule.push_str(&format!(",mirror,{}", src));
+            if !src.is_empty() {
+                rule.push_str(&format!(",mirror,{}", src));
+            }
+        }
+
+        if self.bitdepth == 10 {
+            rule.push_str(",bitdepth,10");
+        }
+
+        if self.vrr > 0 {
+            rule.push_str(&format!(",vrr,{}", self.vrr.min(2)));
         }
 
         rule
     }
 
-    /// Formats into a Hyprland 0.56+ Lua  command string.
+    /// Formats into a Hyprland 0.56+ Lua command string.
     pub fn to_hyprland_lua_eval(&self) -> String {
         if !self.enabled {
             return format!(
@@ -377,12 +474,19 @@ impl TargetMonitorConfig {
             "disabled = false".to_string(),
             format!(r#"mode = "{}""#, mode),
             format!(r#"position = "{}""#, self.position.to_hyprland_pos()),
-            format!("scale = {:.2}", self.scale),
+            format!("scale = {:.4}", self.scale),
             format!("transform = {}", self.transform as u8),
+            format!("vrr = {}", self.vrr.min(2)),
         ];
 
+        if self.bitdepth == 10 {
+            parts.push("bitdepth = 10".to_string());
+        }
+
         if let Some(ref src) = self.mirror_source {
-            parts.push(format!(r#"mirror = "{}""#, src));
+            if !src.is_empty() {
+                parts.push(format!(r#"mirror = "{}""#, src));
+            }
         }
 
         format!("eval hl.monitor({{ {} }})", parts.join(", "))
@@ -410,6 +514,9 @@ pub struct LayoutPlan {
     pub disable_configs: Vec<TargetMonitorConfig>,
     /// Whether systemd-logind lid sleep inhibit should be held active
     pub hold_lid_inhibit: bool,
+    /// Whether XWayland apps/games should receive unscaled native pixel resolution
+    #[serde(default = "default_true_bool")]
+    pub xwayland_zero_scaling: bool,
 }
 
 /// Normalized domain events emitted by `events.rs`.

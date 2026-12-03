@@ -53,6 +53,91 @@ fn configured_snipping_tool() -> String {
 }
 
 pub fn capture() {
+    capture_with_options(None);
+}
+
+/// Captures either an interactive region (`requested_monitor == None`)
+/// or an exact monitor (`Some("focused")` / `Some("HDMI-A-1")` / `Some("all")`).
+pub fn capture_with_options(requested_monitor: Option<&str>) {
+    if let Some(mon_req) = requested_monitor {
+        let directory = snipping_dir();
+        if let Err(error) = fs::create_dir_all(&directory) {
+            print_json(&SnippingResponse {
+                success: false,
+                action: "capture",
+                path: None,
+                message: format!("Failed to create snipping directory: {error}"),
+            });
+            return;
+        }
+
+        let resolved_mon = super::recorder::resolve_target_monitor(Some(mon_req));
+        let filename = if let Some(ref m) = resolved_mon {
+            format!("Snip_{}_{}.png", m, timestamp())
+        } else {
+            format!("Snip_{}.png", timestamp())
+        };
+        let path = directory.join(filename);
+
+        let mut cmd = Command::new("grim");
+        if let Some(ref m) = resolved_mon {
+            cmd.arg("-o").arg(m);
+        }
+        match cmd.arg(&path).status() {
+            Ok(status) if status.success() => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+                }
+                if let Ok(file) = fs::File::open(&path) {
+                    let _ = Command::new("wl-copy")
+                        .args(["--type", "image/png"])
+                        .stdin(Stdio::from(file))
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+                let path_str = path.to_string_lossy().to_string();
+                let _ = Command::new("notify-send")
+                    .args([
+                        "-a",
+                        "Snipping",
+                        "-i",
+                        &path_str,
+                        "Monitor Captured",
+                        "Saved to Pictures/Snippings and copied to clipboard",
+                    ])
+                    .spawn();
+                print_json(&SnippingResponse {
+                    success: true,
+                    action: "capture",
+                    path: Some(path_str),
+                    message: "Monitor snip saved and copied to clipboard".to_string(),
+                });
+                return;
+            }
+            Ok(status) => {
+                print_json(&SnippingResponse {
+                    success: false,
+                    action: "capture",
+                    path: None,
+                    message: format!("grim failed with status: {status}"),
+                });
+                return;
+            }
+            Err(error) => {
+                print_json(&SnippingResponse {
+                    success: false,
+                    action: "capture",
+                    path: None,
+                    message: format!("Failed to start grim: {error}"),
+                });
+                return;
+            }
+        }
+    }
+
     if configured_snipping_tool() == "nexashot" {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         let shell_qml = PathBuf::from(&home).join(".config/nexa/quickshell/nexashot/shell.qml");

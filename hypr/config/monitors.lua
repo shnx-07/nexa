@@ -33,12 +33,8 @@ end
 -- always win and are never overwritten.
 optional("config.monitors_user")
 
--- ── 4. Dynamic Hotplug & Link Training Event Hooks ──────────
-local function on_display_change()
-	-- Trigger Nexa's production autoscale & drift settle engine, then restore wallpaper
-	local cmd = "sleep 0.5 && (command -v nexad >/dev/null 2>&1 && nexad display autoscale || true) && (command -v nexad >/dev/null 2>&1 && nexad wallpaper restore || true)"
-	hl.exec_cmd(cmd)
-end
-
-hl.on("monitor.added", on_display_change)
-hl.on("monitor.removed", on_display_change)
+-- ── 4. Dynamic Hotplug & Link Training Lifecycle ────────────
+-- Managed 100% natively in Rust by `nexad display daemon` over Hyprland's
+-- `.socket2.sock` event stream (with trailing-edge debounce, lock-screen
+-- hotplug/unplug crash protection, 2D topology memory, workspace evacuation,
+-- and per-monitor wallpaper restoration). Zero shell scripts on hotplug.

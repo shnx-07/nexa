@@ -1156,6 +1156,7 @@ PanelWindow {
 
     Rectangle {
         id: island
+        visible: root.visible
 
         anchors {
             top: parent.top
@@ -1611,6 +1612,7 @@ PanelWindow {
     // and is never clipped by island.clip: true.
     Rectangle {
         id: islandBorderOverlay
+        visible: root.visible
         anchors.fill: island
         radius: island.radius
         color: "transparent"

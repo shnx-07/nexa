@@ -1054,14 +1054,19 @@ fn run_lid_watcher_loop(runtime: Arc<Mutex<IdleRuntimeState>>) {
                 "clamshell" => {
                     let (internal_panel, ext_count) = inspect_hypr_monitors();
                     if ext_count > 0 {
-                        if let Some(panel) = internal_panel {
-                            let _ = Command::new("hyprctl")
-                                .args(["keyword", "monitor", &format!("{panel},disable")])
-                                .stdout(Stdio::null())
-                                .stderr(Stdio::null())
-                                .status();
+                        if let Some(ref panel) = internal_panel {
                             if let Ok(mut st) = runtime.lock() {
-                                st.clamshell_disabled_output = Some(panel);
+                                st.clamshell_disabled_output = Some(panel.clone());
+                            }
+                        }
+                        if let Err(e) = crate::display::handle_clamshell_lid_transition(true) {
+                            eprintln!("[NEXA Lid Watcher] Display manager clamshell fallback ({e})");
+                            if let Some(panel) = internal_panel {
+                                let _ = Command::new("hyprctl")
+                                    .args(["keyword", "monitor", &format!("{panel},disable")])
+                                    .stdout(Stdio::null())
+                                    .stderr(Stdio::null())
+                                    .status();
                             }
                         }
                     } else {
@@ -1072,18 +1077,23 @@ fn run_lid_watcher_loop(runtime: Arc<Mutex<IdleRuntimeState>>) {
                 "ignore" | _ => {}
             }
         } else {
-            println!("[NEXA Lid Watcher] Lid opened — restoring display.");
+            println!("[NEXA Lid Watcher] Lid opened — restoring saved 2D display layout.");
             let disabled_panel = runtime
                 .lock()
                 .ok()
                 .and_then(|mut s| s.clamshell_disabled_output.take());
 
-            if let Some(panel) = disabled_panel {
-                let _ = Command::new("hyprctl")
-                    .args(["keyword", "monitor", &format!("{panel},preferred,auto,1")])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
+            if disabled_panel.is_some() {
+                if let Err(e) = crate::display::handle_clamshell_lid_transition(false) {
+                    eprintln!("[NEXA Lid Watcher] Display manager restore fallback ({e})");
+                    if let Some(panel) = disabled_panel {
+                        let _ = Command::new("hyprctl")
+                            .args(["keyword", "monitor", &format!("{panel},preferred,auto,1")])
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status();
+                    }
+                }
             }
 
             let _ = Command::new("hyprctl")

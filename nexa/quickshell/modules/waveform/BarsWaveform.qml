@@ -84,10 +84,12 @@ PanelWindow {
         anchors.fill: mainBars
         source: mainBars
         z: -1
+        visible: root.reveal > 0.01
         opacity: root.reveal * 0.34
-        blurEnabled: true
+        blurEnabled: visible
         blur: 0.45
         blurMax: 16
+        autoPaddingEnabled: false
         brightness: 0.0
     }
 

@@ -58,12 +58,32 @@ pub fn validate_plan(plan: &LayoutPlan, snapshot: &HardwareSnapshot) -> Result<(
         )));
     }
 
-    // 5. At least one enabled monitor must be anchored at (0, 0), and no coordinates may be negative
-    let mut has_origin = false;
+    // 5. Bounding-box top-left must touch (0, 0) (min_x == 0 && min_y == 0) with no negative coordinates.
+    //    Supporting staggered layouts (e.g. left monitor at (0, 300) and right monitor at (1920, 0))
+    //    while keeping all coordinates >= 0 for XWayland gaming mouse accuracy.
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut has_unmirrored = false;
     for cfg in &enabled_monitors {
-        if cfg.position == Position::ORIGIN {
-            has_origin = true;
+        if cfg.mirror_source.is_none() {
+            has_unmirrored = true;
         }
+        if let Some(ref src) = cfg.mirror_source {
+            if src == &cfg.name {
+                return Err(DisplayError::SafetyViolation(format!(
+                    "Monitor '{}' cannot mirror itself",
+                    cfg.name
+                )));
+            }
+            if !enabled_names.contains(src.as_str()) {
+                return Err(DisplayError::SafetyViolation(format!(
+                    "Monitor '{}' mirrors disabled/unknown source '{}'",
+                    cfg.name, src
+                )));
+            }
+        }
+        min_x = min_x.min(cfg.position.x);
+        min_y = min_y.min(cfg.position.y);
         if cfg.position.x < 0 || cfg.position.y < 0 {
             return Err(DisplayError::SafetyViolation(format!(
                 "Monitor '{}' has negative coordinates ({}, {})",
@@ -76,12 +96,30 @@ pub fn validate_plan(plan: &LayoutPlan, snapshot: &HardwareSnapshot) -> Result<(
                 cfg.name, cfg.scale
             )));
         }
+        if cfg.vrr > 2 {
+            return Err(DisplayError::SafetyViolation(format!(
+                "Monitor '{}' has invalid VRR mode {} (expected 0..=2)",
+                cfg.name, cfg.vrr
+            )));
+        }
+        if !matches!(cfg.bitdepth, 0 | 8 | 10) {
+            return Err(DisplayError::SafetyViolation(format!(
+                "Monitor '{}' has unsupported bitdepth {} (expected 8 or 10)",
+                cfg.name, cfg.bitdepth
+            )));
+        }
     }
 
-    if !has_origin {
+    if !has_unmirrored {
         return Err(DisplayError::SafetyViolation(
-            "No enabled monitor is anchored at origin (0x0)".to_string(),
+            "Every enabled monitor is a mirror replica; at least one independent source monitor is required".to_string(),
         ));
+    }
+
+    if min_x != 0 || min_y != 0 {
+        return Err(DisplayError::SafetyViolation(format!(
+            "Layout bounding box must be normalized to (0, 0), got ({min_x}, {min_y})"
+        )));
     }
 
     // 6. All workspace migrations must target an enabled monitor
@@ -132,43 +170,72 @@ pub fn verify_applied_state(
     Ok(())
 }
 
+/// Dynamically determines the safest physical fallback connector name without hardcoding `"eDP-1"`.
+pub fn select_failsafe_monitor_name(
+    snapshot: Option<&HardwareSnapshot>,
+    drm_connector_names: &[String],
+) -> String {
+    if let Some(snap) = snapshot {
+        if let Some(internal) = snap.internal_monitor() {
+            return internal.name.clone();
+        }
+        if let Some(internal_any) = snap
+            .monitors
+            .iter()
+            .find(|m| m.connector_type == ConnectorType::Internal)
+        {
+            return internal_any.name.clone();
+        }
+        if let Some(ext) = snap.monitors.iter().find(|m| m.connected_in_drm && !m.is_ghost) {
+            return ext.name.clone();
+        }
+        if let Some(any) = snap.monitors.first() {
+            return any.name.clone();
+        }
+    }
+
+    // Check raw kernel DRM connected names (prefer internal eDP/LVDS/DSI first)
+    if let Some(internal_drm) = drm_connector_names
+        .iter()
+        .find(|n| ConnectorType::from_name(n) == ConnectorType::Internal)
+    {
+        return internal_drm.clone();
+    }
+    if let Some(first_drm) = drm_connector_names.first() {
+        return first_drm.clone();
+    }
+
+    "eDP-1".to_string()
+}
+
 /// Generates an emergency rescue `LayoutPlan` when an external monitor is yanked out
 /// or when a transition fails partway through.
 ///
 /// Priority:
-/// 1. Re-enable internal panel (`eDP-1` or detected internal) at `preferred, 0x0, 1.0`.
-/// 2. Evacuate all known workspaces to the internal panel.
+/// 1. Re-enable internal panel (`eDP-*` / `LVDS-*` / `DSI-*`) at `preferred, 0x0, 1.0`.
+/// 2. Evacuate all known workspaces to the rescue panel.
 /// 3. Disable any ghost/disconnected external monitors.
 /// 4. If no internal panel exists (desktop PC), enable the first physically connected external at `0x0`.
 pub fn build_emergency_fallback_plan(snapshot: Option<&HardwareSnapshot>) -> LayoutPlan {
     if let Some(snap) = snapshot {
-        // Prefer internal laptop panel if present
+        // Prefer connected internal laptop panel if present
         if let Some(internal) = snap
-            .monitors
-            .iter()
-            .find(|m| m.connector_type == ConnectorType::Internal)
+            .internal_monitor()
+            .or_else(|| snap.monitors.iter().find(|m| m.connector_type == ConnectorType::Internal))
         {
             let mut migrations = Vec::new();
             let mut disable_configs = Vec::new();
 
             for m in &snap.monitors {
                 if m.name != internal.name {
-                    for ws in snap.workspaces.iter().filter(|w| w.monitor_name == m.name) {
+                    for ws in snap.workspaces.iter().filter(|w| w.monitor_name == m.name && w.id > 0) {
                         migrations.push(WorkspaceMigration {
                             workspace_id: ws.id,
                             from_monitor: m.name.clone(),
                             to_monitor: internal.name.clone(),
                         });
                     }
-                    disable_configs.push(TargetMonitorConfig {
-                        name: m.name.clone(),
-                        enabled: false,
-                        mode_spec: String::new(),
-                        position: Position::ORIGIN,
-                        scale: 1.0,
-                        transform: Transform::Normal,
-                        mirror_source: None,
-                    });
+                    disable_configs.push(TargetMonitorConfig::disabled(&m.name));
                 }
             }
 
@@ -183,15 +250,35 @@ pub fn build_emergency_fallback_plan(snapshot: Option<&HardwareSnapshot>) -> Lay
                     scale: 1.0,
                     transform: Transform::Normal,
                     mirror_source: None,
+                    vrr: 0,
+                    bitdepth: 8,
                 }],
                 workspace_migrations: migrations,
                 disable_configs,
                 hold_lid_inhibit: false,
+                xwayland_zero_scaling: true,
             };
         }
 
-        // Desktop fallback: pick first connected external monitor
-        if let Some(ext) = snap.monitors.iter().find(|m| m.connected_in_drm) {
+        // Desktop fallback: pick first connected external monitor and evacuate ghost workspaces
+        if let Some(ext) = snap.monitors.iter().find(|m| m.connected_in_drm && !m.is_ghost) {
+            let mut migrations = Vec::new();
+            let mut disable_configs = Vec::new();
+            for m in &snap.monitors {
+                if m.name != ext.name {
+                    for ws in snap.workspaces.iter().filter(|w| w.monitor_name == m.name && w.id > 0) {
+                        migrations.push(WorkspaceMigration {
+                            workspace_id: ws.id,
+                            from_monitor: m.name.clone(),
+                            to_monitor: ext.name.clone(),
+                        });
+                    }
+                    if !m.connected_in_drm || m.is_ghost {
+                        disable_configs.push(TargetMonitorConfig::disabled(&m.name));
+                    }
+                }
+            }
+
             return LayoutPlan {
                 mode: ProjectionMode::ExternalOnly,
                 primary_monitor: ext.name.clone(),
@@ -203,32 +290,41 @@ pub fn build_emergency_fallback_plan(snapshot: Option<&HardwareSnapshot>) -> Lay
                     scale: 1.0,
                     transform: Transform::Normal,
                     mirror_source: None,
+                    vrr: 0,
+                    bitdepth: 8,
                 }],
-                workspace_migrations: Vec::new(),
-                disable_configs: Vec::new(),
+                workspace_migrations: migrations,
+                disable_configs,
                 hold_lid_inhibit: false,
+                xwayland_zero_scaling: true,
             };
         }
     }
 
-    // Blind last-resort fallback if even snapshot discovery failed: revive `eDP-1` at 0x0.
-    // Do NOT generate fake workspace migrations for IDs 1-10: most won't exist, and
-    // Hyprland returns an error for each non-existent workspace, polluting logs.
-    // The user's session will be usable on eDP-1 with whatever workspaces Hyprland has.
+    let drm_connected: Vec<String> = crate::display::backend::scan_drm_connectors()
+        .into_iter()
+        .filter(|c| c.connected)
+        .map(|c| c.name)
+        .collect();
+    let fallback_name = select_failsafe_monitor_name(snapshot, &drm_connected);
+
     LayoutPlan {
         mode: ProjectionMode::InternalOnly,
-        primary_monitor: "eDP-1".to_string(),
+        primary_monitor: fallback_name.clone(),
         enable_configs: vec![TargetMonitorConfig {
-            name: "eDP-1".to_string(),
+            name: fallback_name,
             enabled: true,
             mode_spec: "preferred".to_string(),
             position: Position::ORIGIN,
             scale: 1.0,
             transform: Transform::Normal,
             mirror_source: None,
+            vrr: 0,
+            bitdepth: 8,
         }],
         workspace_migrations: Vec::new(),
         disable_configs: Vec::new(),
         hold_lid_inhibit: false,
+        xwayland_zero_scaling: true,
     }
 }

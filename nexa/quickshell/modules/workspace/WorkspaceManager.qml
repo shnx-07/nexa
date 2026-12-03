@@ -288,9 +288,13 @@ PanelWindow {
 
     function switchWorkspace(wsId) {
         if (!wsId || wsId <= 0) return
-        Quickshell.execDetached([
-            overviewRoot.nexad, "workspace", "switch", String(wsId)
-        ])
+        if (typeof Hyprland !== "undefined" && Hyprland.dispatch) {
+            Hyprland.dispatch('hl.dsp.focus({ workspace = ' + String(wsId) + ' })')
+        } else {
+            Quickshell.execDetached([
+                overviewRoot.nexad, "workspace", "switch", String(wsId)
+            ])
+        }
         closeManager()
     }
 
@@ -301,34 +305,54 @@ PanelWindow {
 
     function focusWindow(address) {
         if (!address || address === "") return
-        Quickshell.execDetached([
-            overviewRoot.nexad, "workspace", "focus", String(address)
-        ])
+        const addr = String(address).startsWith("0x") ? String(address) : ("0x" + String(address))
+        if (typeof Hyprland !== "undefined" && Hyprland.dispatch) {
+            Hyprland.dispatch('hl.dsp.focus({ window = "address:' + addr + '" })')
+        } else {
+            Quickshell.execDetached([
+                overviewRoot.nexad, "workspace", "focus", String(address)
+            ])
+        }
         closeManager()
     }
 
     function closeWindow(address) {
         if (!address || address === "") return
-        Quickshell.execDetached([
-            overviewRoot.nexad, "workspace", "close", String(address)
-        ])
+        const addr = String(address).startsWith("0x") ? String(address) : ("0x" + String(address))
+        if (typeof Hyprland !== "undefined" && Hyprland.dispatch) {
+            Hyprland.dispatch('hl.dsp.window.close({ window = "address:' + addr + '" })')
+        } else {
+            Quickshell.execDetached([
+                overviewRoot.nexad, "workspace", "close", String(address)
+            ])
+        }
         reloadTimer.restart()
     }
 
     function moveToRegular(address, targetWs) {
         if (!address || targetWs <= 0) return
-        Quickshell.execDetached([
-            overviewRoot.nexad, "workspace", "move", String(address), String(targetWs)
-        ])
+        const addr = String(address).startsWith("0x") ? String(address) : ("0x" + String(address))
+        if (typeof Hyprland !== "undefined" && Hyprland.dispatch) {
+            Hyprland.dispatch('hl.dsp.window.move({ workspace = ' + String(targetWs) + ', follow = false, window = "address:' + addr + '" })')
+        } else {
+            Quickshell.execDetached([
+                overviewRoot.nexad, "workspace", "move", String(address), String(targetWs)
+            ])
+        }
         reloadTimer.restart()
     }
 
     function moveToSpecial(address, specialName) {
         if (!address || !specialName) return
         let clean = specialName.replace(/^special:/, "")
-        Quickshell.execDetached([
-            overviewRoot.nexad, "workspace", "move-special", String(address), String(clean)
-        ])
+        const addr = String(address).startsWith("0x") ? String(address) : ("0x" + String(address))
+        if (typeof Hyprland !== "undefined" && Hyprland.dispatch) {
+            Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:' + String(clean) + '", follow = false, window = "address:' + addr + '" })')
+        } else {
+            Quickshell.execDetached([
+                overviewRoot.nexad, "workspace", "move-special", String(address), String(clean)
+            ])
+        }
         reloadTimer.restart()
     }
 

@@ -34,10 +34,12 @@ Item {
 
     LockThemesModule.ScreenCapture {
         id: capture
+        active: false
     }
 
     LockThemesModule.LockContext {
         id: lockCtx
+        active: sessionLock.locked || root.previewOpen
         onReleased: {
             if (root.activeThemeId !== "nexa") {
                 root.unlock()
@@ -81,6 +83,7 @@ Item {
         activeThemeId = Services.LockScreen.pick()
         Services.LockScreen.remember(activeThemeId)
         if (activeThemeId !== "nexa") {
+            capture.startCapture()
             lockCtx.configure(Services.LockScreen.theme(activeThemeId))
             lockCtx.begin()
         }

@@ -108,6 +108,11 @@ pub fn run_autostart() -> Result<(), String> {
         let _ = spawn_detached(&nexad_bin, &["power", "watch"], &[]);
     }
 
+    // Native multimonitor display hotplug, topology, workspace & lock-guard daemon
+    if !is_running_pattern("nexad.*display.*daemon") {
+        let _ = spawn_detached(&nexad_bin, &["display", "daemon"], &[]);
+    }
+
     // Native network & bluetooth watcher
     if !is_running_pattern("nexad.*network.*watch") {
         let _ = spawn_detached(&nexad_bin, &["network", "watch"], &[]);
@@ -140,11 +145,13 @@ pub fn print_status() {
     let playerctld_running = is_running_exact("playerctld");
     let cliphist_running = is_running_pattern("store-text") || is_running_pattern("cliphist store");
     let power_daemon_running = is_running_pattern("nexad.*power.*watch") || is_running_pattern("nexad.*battery.*watch");
-    let wallpaper_running = is_running_exact("skwd-paper");
+    let display_daemon_running = is_running_pattern("nexad.*display.*daemon");
+    let wallpaper_running = is_running_exact("skwd-paper") || is_running_exact("skwd-paper-v2");
 
     println!("  • QuickShell UI:      {}", if qs_running { "Running (Active)" } else { "Stopped" });
     println!("  • Polkit Agent:       {}", if polkit_active { "Active (systemd)" } else { "Inactive" });
-    println!("  • Wallpaper Engine:   {}", if wallpaper_running { "Active (skwd-paper)" } else { "Standby / Restored" });
+    println!("  • Display Daemon:     {}", if display_daemon_running { "Running (Native Rust)" } else { "Stopped" });
+    println!("  • Wallpaper Engine:   {}", if wallpaper_running { "Active (skwd-paper-v2)" } else { "Standby / Restored" });
     println!("  • Media (playerctld): {}", if playerctld_running { "Running" } else { "Stopped" });
     println!("  • Clipboard History:  {}", if cliphist_running { "Running (cliphist)" } else { "Stopped" });
     println!("  • Idle & Power Engine:{}", if power_daemon_running { "Running (Native Rust)" } else { "Stopped" });

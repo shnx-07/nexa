@@ -17,6 +17,7 @@ struct RecorderResponse {
 
     pid: Option<u32>,
     path: Option<String>,
+    monitor: Option<String>,
 
     elapsed: u64,
 
@@ -27,6 +28,8 @@ struct RecorderResponse {
 struct RecorderState {
     pid: u32,
     path: String,
+    #[serde(default)]
+    monitor: Option<String>,
 
     started_at: u64,
 
@@ -179,6 +182,7 @@ fn state_response(action: &'static str, state: &RecorderState, message: String) 
         pid: Some(state.pid),
 
         path: Some(state.path.clone()),
+        monitor: state.monitor.clone(),
 
         elapsed: elapsed_time(state),
 
@@ -186,11 +190,53 @@ fn state_response(action: &'static str, state: &RecorderState, message: String) 
     });
 }
 
+/// Resolves the target Wayland output name for screen recording / capture via Hyprland UNIX socket.
+/// Ensures `wf-recorder` NEVER stalls on stdin asking which output to capture on multimonitor setups!
+pub fn resolve_target_monitor(requested: Option<&str>) -> Option<String> {
+    if let Some(req) = requested {
+        let trimmed = req.trim();
+        if trimmed.eq_ignore_ascii_case("all") || trimmed == "*" {
+            return None;
+        }
+        if !trimmed.is_empty()
+            && !trimmed.eq_ignore_ascii_case("focused")
+            && !trimmed.eq_ignore_ascii_case("active")
+        {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    if let Ok(raw) = crate::display::backend::hyprctl_command("j/monitors") {
+        if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) {
+            if let Some(focused) = arr
+                .iter()
+                .find(|m| m.get("focused").and_then(|v| v.as_bool()) == Some(true))
+                .and_then(|m| m.get("name").and_then(|v| v.as_str()))
+            {
+                return Some(focused.to_string());
+            }
+            if let Some(first_active) = arr
+                .iter()
+                .find(|m| m.get("disabled").and_then(|v| v.as_bool()) != Some(true))
+                .and_then(|m| m.get("name").and_then(|v| v.as_str()))
+            {
+                return Some(first_active.to_string());
+            }
+        }
+    }
+
+    None
+}
+
 // ============================================================
 // START
 // ============================================================
 
 pub fn start() {
+    start_with_options(None, None);
+}
+
+pub fn start_with_options(requested_monitor: Option<&str>, region: Option<&str>) {
     if let Some(state) = active_state() {
         print_json(&RecorderResponse {
             success: false,
@@ -202,6 +248,7 @@ pub fn start() {
             pid: Some(state.pid),
 
             path: Some(state.path.clone()),
+            monitor: state.monitor.clone(),
 
             elapsed: elapsed_time(&state),
 
@@ -223,6 +270,7 @@ pub fn start() {
 
             pid: None,
             path: None,
+            monitor: None,
 
             elapsed: 0,
 
@@ -242,6 +290,7 @@ pub fn start() {
 
             pid: None,
             path: None,
+            monitor: None,
 
             elapsed: 0,
 
@@ -251,7 +300,56 @@ pub fn start() {
         return;
     }
 
-    let filename = format!("Recording_{}.mp4", timestamp());
+    let resolved_region = if region == Some("slurp") {
+        match Command::new("slurp").output() {
+            Ok(out) if out.status.success() => {
+                let g = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if g.is_empty() {
+                    print_json(&RecorderResponse {
+                        success: false,
+                        action: "start",
+                        recording: false,
+                        paused: false,
+                        pid: None,
+                        path: None,
+                        monitor: None,
+                        elapsed: 0,
+                        message: "Region selection cancelled".to_string(),
+                    });
+                    return;
+                }
+                Some(g)
+            }
+            _ => {
+                print_json(&RecorderResponse {
+                    success: false,
+                    action: "start",
+                    recording: false,
+                    paused: false,
+                    pid: None,
+                    path: None,
+                    monitor: None,
+                    elapsed: 0,
+                    message: "Recording region selection cancelled".to_string(),
+                });
+                return;
+            }
+        }
+    } else {
+        region.map(String::from)
+    };
+
+    let resolved_monitor = if resolved_region.is_none() {
+        resolve_target_monitor(requested_monitor)
+    } else {
+        None
+    };
+
+    let filename = if let Some(ref mon) = resolved_monitor {
+        format!("Recording_{}_{}.mp4", mon, timestamp())
+    } else {
+        format!("Recording_{}.mp4", timestamp())
+    };
 
     let path = directory.join(filename);
 
@@ -266,7 +364,13 @@ pub fn start() {
 
     let stderr = stderr.map(Stdio::from).unwrap_or_else(|_| Stdio::null());
 
-    let child = Command::new("wf-recorder")
+    let mut cmd = Command::new("wf-recorder");
+    if let Some(ref geom) = resolved_region {
+        cmd.arg("-g").arg(geom);
+    } else if let Some(ref mon) = resolved_monitor {
+        cmd.arg("-o").arg(mon);
+    }
+    let child = cmd
         .arg("-f")
         .arg(&path)
         .stdin(Stdio::null())
@@ -287,6 +391,7 @@ pub fn start() {
 
                 pid: None,
                 path: None,
+                monitor: None,
 
                 elapsed: 0,
 
@@ -301,6 +406,7 @@ pub fn start() {
         pid: child.id(),
 
         path: path.to_string_lossy().to_string(),
+        monitor: resolved_monitor.clone(),
 
         started_at: now_seconds(),
 
@@ -323,6 +429,7 @@ pub fn start() {
 
             pid: None,
             path: None,
+            monitor: None,
 
             elapsed: 0,
 
@@ -332,7 +439,12 @@ pub fn start() {
         return;
     }
 
-    state_response("start", &state, "Screen recording started".to_string());
+    let msg = if let Some(ref mon) = resolved_monitor {
+        format!("Screen recording started on {mon}")
+    } else {
+        "Screen recording started".to_string()
+    };
+    state_response("start", &state, msg);
 }
 
 // ============================================================
@@ -350,6 +462,7 @@ pub fn pause() {
 
             pid: None,
             path: None,
+            monitor: None,
 
             elapsed: 0,
 
@@ -370,6 +483,7 @@ pub fn pause() {
             pid: Some(state.pid),
 
             path: Some(state.path.clone()),
+            monitor: state.monitor.clone(),
 
             elapsed: elapsed_time(&state),
 
@@ -390,6 +504,7 @@ pub fn pause() {
             pid: Some(state.pid),
 
             path: Some(state.path.clone()),
+            monitor: state.monitor.clone(),
 
             elapsed: elapsed_time(&state),
 
@@ -416,6 +531,7 @@ pub fn pause() {
             pid: Some(state.pid),
 
             path: Some(state.path.clone()),
+            monitor: state.monitor.clone(),
 
             elapsed: elapsed_time(&state),
 
@@ -443,6 +559,7 @@ pub fn resume() {
 
             pid: None,
             path: None,
+            monitor: None,
 
             elapsed: 0,
 
@@ -463,6 +580,7 @@ pub fn resume() {
             pid: Some(state.pid),
 
             path: Some(state.path.clone()),
+            monitor: state.monitor.clone(),
 
             elapsed: elapsed_time(&state),
 
@@ -491,6 +609,7 @@ pub fn resume() {
             pid: Some(state.pid),
 
             path: Some(state.path.clone()),
+            monitor: state.monitor.clone(),
 
             elapsed: elapsed_time(&state),
 
@@ -515,6 +634,7 @@ pub fn resume() {
             pid: Some(state.pid),
 
             path: Some(state.path.clone()),
+            monitor: state.monitor.clone(),
 
             elapsed: elapsed_time(&state),
 
@@ -542,6 +662,7 @@ pub fn stop() {
 
             pid: None,
             path: None,
+            monitor: None,
 
             elapsed: 0,
 
@@ -583,6 +704,7 @@ pub fn stop() {
                 pid: None,
 
                 path: Some(state.path.clone()),
+                monitor: state.monitor.clone(),
 
                 elapsed,
 
@@ -601,6 +723,7 @@ pub fn stop() {
                 pid: Some(state.pid),
 
                 path: Some(state.path.clone()),
+                monitor: state.monitor.clone(),
 
                 elapsed,
 
@@ -623,6 +746,7 @@ pub fn status_json() -> serde_json::Value {
             "paused": state.paused,
             "pid": state.pid,
             "path": state.path,
+            "monitor": state.monitor,
             "elapsed": elapsed_time(&state),
             "message": if state.paused { "Screen recording is paused" } else { "Screen recording is active" }
         }),
@@ -633,6 +757,7 @@ pub fn status_json() -> serde_json::Value {
             "paused": false,
             "pid": null,
             "path": null,
+            "monitor": null,
             "elapsed": 0,
             "message": "Screen recorder is idle"
         }),
@@ -664,6 +789,7 @@ pub fn status() {
 
                 pid: None,
                 path: None,
+                monitor: None,
 
                 elapsed: 0,
 
@@ -678,9 +804,13 @@ pub fn status() {
 // ============================================================
 
 pub fn toggle() {
+    toggle_with_options(None, None);
+}
+
+pub fn toggle_with_options(monitor: Option<&str>, region: Option<&str>) {
     if active_state().is_some() {
         stop();
     } else {
-        start();
+        start_with_options(monitor, region);
     }
 }

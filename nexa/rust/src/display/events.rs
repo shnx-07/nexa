@@ -25,11 +25,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Quiet period after the last pulse before a hotplug event is emitted.
-pub const HOTPLUG_DEBOUNCE: Duration = Duration::from_millis(200);
+pub const HOTPLUG_DEBOUNCE: Duration = Duration::from_millis(350);
 /// Upper bound on how long a continuous stream of pulses can delay an event.
-pub const HOTPLUG_MAX_WAIT: Duration = Duration::from_millis(1000);
-/// Poll interval for lid and AC state.
-pub const SYSTEM_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+pub const HOTPLUG_MAX_WAIT: Duration = Duration::from_millis(1200);
+/// Poll interval for session lock, lid, and AC state.
+pub const SYSTEM_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 const RECONNECT_MIN: Duration = Duration::from_millis(500);
 const RECONNECT_MAX: Duration = Duration::from_secs(5);
@@ -225,29 +225,42 @@ fn read_power() -> PowerState {
     parse_power_state(backend::read_ac_online_raw().as_deref())
 }
 
-/// Emits `LidChanged` / `PowerChanged` on transitions.
-/// Transitions *to* `Unknown` are ignored: a failed sysfs/procfs read is a glitch,
-/// not a real state change, and must not flip the layout.
+/// Emits `SessionLockChanged`, `LidChanged`, and `PowerChanged` on transitions.
+/// Lock state is checked at 4 Hz (`250ms`) so hotplug lock-guards react almost instantaneously;
+/// lid and AC sysfs reads run every 4th tick (`1000ms`).
 fn run_system_poller(tx: Sender<DisplayEvent>) {
+    let mut last_locked = backend::is_session_locked();
     let mut last_lid = read_lid();
     let mut last_power = read_power();
+    let mut tick: u32 = 0;
 
     loop {
         thread::sleep(SYSTEM_POLL_INTERVAL);
+        tick = tick.wrapping_add(1);
 
-        let lid = read_lid();
-        if lid != LidState::Unknown && lid != last_lid {
-            last_lid = lid;
-            if tx.send(DisplayEvent::LidChanged(lid)).is_err() {
+        let locked = backend::is_session_locked();
+        if locked != last_locked {
+            last_locked = locked;
+            if tx.send(DisplayEvent::SessionLockChanged(locked)).is_err() {
                 return;
             }
         }
 
-        let power = read_power();
-        if power != PowerState::Unknown && power != last_power {
-            last_power = power;
-            if tx.send(DisplayEvent::PowerChanged(power)).is_err() {
-                return;
+        if tick % 4 == 0 {
+            let lid = read_lid();
+            if lid != LidState::Unknown && lid != last_lid {
+                last_lid = lid;
+                if tx.send(DisplayEvent::LidChanged(lid)).is_err() {
+                    return;
+                }
+            }
+
+            let power = read_power();
+            if power != PowerState::Unknown && power != last_power {
+                last_power = power;
+                if tx.send(DisplayEvent::PowerChanged(power)).is_err() {
+                    return;
+                }
             }
         }
     }

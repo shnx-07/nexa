@@ -12,6 +12,7 @@ Rectangle {
     property string nexad: Quickshell.env("NEXAD_BIN") || (Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad")
 
     property var currentInfo: null
+    property var _infoCache: ({})
     property bool hasInfo: currentInfo !== null && currentInfo.palette !== undefined
 
     property string copiedNotification: ""
@@ -50,7 +51,7 @@ Rectangle {
     // ---------------------------------------------------------
     Process {
         id: infoProcess
-        command: [root.nexad, "wallpaper", "info", root.wallpaperPath]
+        property string pendingPath: ""
 
         stdout: StdioCollector {
             onStreamFinished: {
@@ -58,6 +59,9 @@ Rectangle {
                 try {
                     const parsed = JSON.parse(this.text.trim())
                     if (parsed && parsed.palette) {
+                        if (infoProcess.pendingPath.length > 0) {
+                            root._infoCache[infoProcess.pendingPath] = parsed
+                        }
                         root.currentInfo = parsed
                     }
                 } catch (e) {
@@ -69,20 +73,32 @@ Rectangle {
 
     Timer {
         id: debounceTimer
-        interval: 50
+        interval: 65
         repeat: false
         onTriggered: {
-            if (root.wallpaperPath.length > 0) {
-                if (infoProcess.running) {
-                    infoProcess.running = false
-                }
-                infoProcess.running = true
+            const p = root.wallpaperPath
+            if (p.length === 0) return
+            if (root._infoCache[p]) {
+                root.currentInfo = root._infoCache[p]
+                return
             }
+            if (infoProcess.running) {
+                infoProcess.running = false
+            }
+            infoProcess.pendingPath = p
+            infoProcess.command = [root.nexad, "wallpaper", "info", p]
+            infoProcess.running = true
         }
     }
 
     onWallpaperPathChanged: {
-        debounceTimer.restart()
+        const cached = root._infoCache[root.wallpaperPath]
+        if (cached) {
+            debounceTimer.stop()
+            root.currentInfo = cached
+        } else {
+            debounceTimer.restart()
+        }
     }
 
     Timer {

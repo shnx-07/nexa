@@ -311,10 +311,18 @@ fn apply_desktop_inner(
 
     let settings = super::settings::load_settings();
     let monitor_target = monitor.unwrap_or(settings.monitor_target.as_str());
+    let is_global_target = monitor_target.is_empty()
+        || monitor_target == "*"
+        || monitor_target.eq_ignore_ascii_case("all");
 
     let (prev_kind, prev_thumb, current_wp) = load_current_wallpaper_state();
 
-    if !force_reapply && !opt_restore && !current_wp.is_empty() && resolved_path.to_string_lossy() == current_wp {
+    if !force_reapply
+        && !opt_restore
+        && is_global_target
+        && !current_wp.is_empty()
+        && resolved_path.to_string_lossy() == current_wp
+    {
         println!("desktop_wallpaper_unchanged={}", current_wp);
         return Ok(());
     }
@@ -352,30 +360,117 @@ fn apply_desktop_inner(
         opt_restore,
     )?;
 
-    let config = desktop_config_path();
-    if let Some(parent) = config.parent() {
-        let _ = fs::create_dir_all(parent);
+    // Persist per-monitor EDID wallpaper memory in `~/.config/nexa/display.json`
+    // and determine whether this monitor should drive system-wide Matugen colors!
+    let resolved_str = resolved_path.to_string_lossy().to_string();
+    let mut is_primary_target = is_global_target;
+
+    if !opt_restore {
+        let disp_cfg_path = crate::display::config::DisplayConfigStore::default_config_path();
+        let mut disp_store = crate::display::config::DisplayConfigStore::load_from_path(&disp_cfg_path)
+            .unwrap_or_default();
+
+        if let Ok(snap) = crate::display::backend::capture_snapshot_auto() {
+            let topo_key = crate::display::config::DisplayConfigStore::compute_topology_key(&snap);
+            let primary_edid = disp_store
+                .topology_profiles
+                .get(&topo_key)
+                .and_then(|p| p.primary_edid.clone());
+
+            let primary_mon_name = primary_edid
+                .as_ref()
+                .and_then(|pedid| {
+                    snap.monitors.iter().find(|m| {
+                        m.enabled_in_compositor
+                            && (m.identity.edid_hash == *pedid
+                                || m.identity.mon_id(&m.name) == *pedid)
+                    })
+                })
+                .or_else(|| {
+                    snap.monitors.iter().find(|m| {
+                        m.enabled_in_compositor
+                            && m.position == crate::display::model::Position::ORIGIN
+                            && m.mirror_of.is_none()
+                    })
+                })
+                .or_else(|| snap.monitors.iter().find(|m| m.enabled_in_compositor))
+                .map(|m| m.name.clone())
+                .unwrap_or_default();
+
+            if is_global_target {
+                disp_store.set_monitor_wallpaper(None, &resolved_str);
+                for m in &snap.monitors {
+                    if m.connected_in_drm && !m.is_ghost {
+                        disp_store.set_monitor_wallpaper(Some(m), &resolved_str);
+                    }
+                }
+            } else {
+                if monitor_target == primary_mon_name {
+                    is_primary_target = true;
+                    disp_store.set_monitor_wallpaper(None, &resolved_str);
+                } else if !disp_store.wallpapers.contains_key("default") && !current_wp.is_empty() {
+                    disp_store.set_monitor_wallpaper(None, &current_wp);
+                }
+
+                if let Some(mon) = snap.monitors.iter().find(|m| {
+                    m.name == monitor_target
+                        || m.identity.edid_hash == monitor_target
+                        || m.identity.mon_id(&m.name) == monitor_target
+                }) {
+                    disp_store.set_monitor_wallpaper(Some(mon), &resolved_str);
+                } else {
+                    disp_store
+                        .wallpapers
+                        .insert(monitor_target.to_string(), resolved_str.clone());
+                }
+            }
+        } else if is_global_target {
+            disp_store.set_monitor_wallpaper(None, &resolved_str);
+        } else {
+            disp_store
+                .wallpapers
+                .insert(monitor_target.to_string(), resolved_str.clone());
+        }
+
+        let _ = disp_store.save_to_path(&disp_cfg_path);
     }
 
-    let preview_path = if let Some(ref t) = target_thumb {
-        t.clone()
-    } else {
-        ensure_thumbnail(&resolved_path, kind)
-    };
+    let policy = settings.matugen_monitor_policy.to_ascii_lowercase();
+    let should_update_primary_state = is_primary_target || policy == "last_changed" || current_wp.is_empty();
 
-    let contents = format!(
-        "WALLPAPER={}\nWALLPAPER_TYPE={}\nTHEME_SOURCE={}\nPREVIEW={}\nMONITOR={}\n",
-        config_escape(&resolved_path.to_string_lossy()),
-        kind,
-        config_escape(&theme_source_path.to_string_lossy()),
-        config_escape(&preview_path.to_string_lossy()),
-        config_escape(monitor_target)
-    );
-    let _ = crate::core::fs_utils::atomic_write(&config, contents);
+    if should_update_primary_state {
+        let config = desktop_config_path();
+        if let Some(parent) = config.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+
+        let preview_path = if let Some(ref t) = target_thumb {
+            t.clone()
+        } else {
+            ensure_thumbnail(&resolved_path, kind)
+        };
+
+        let contents = format!(
+            "WALLPAPER={}\nWALLPAPER_TYPE={}\nTHEME_SOURCE={}\nPREVIEW={}\nMONITOR={}\n",
+            config_escape(&resolved_path.to_string_lossy()),
+            kind,
+            config_escape(&theme_source_path.to_string_lossy()),
+            config_escape(&preview_path.to_string_lossy()),
+            config_escape(monitor_target)
+        );
+        let _ = crate::core::fs_utils::atomic_write(&config, contents);
+    }
 
     println!("desktop_wallpaper={}|{}", kind, resolved_path.display());
 
-    if opt_restore || opt_no_theme || !settings.auto_theme {
+    if opt_restore || opt_no_theme || !settings.auto_theme || policy == "off" {
+        return Ok(());
+    }
+
+    // Matugen Multi-Monitor Policy:
+    // - "primary" (default): only regenerate system-wide palette when Primary / All Screens changed!
+    // - "last_changed": regenerate system-wide palette from whichever screen changed last.
+    if policy == "primary" && !is_primary_target {
         return Ok(());
     }
 
@@ -481,30 +576,70 @@ pub fn restore_desktop() -> Result<(), String> {
     }
 
     let config = desktop_config_path();
-    if !config.exists() {
-        return Ok(());
-    }
+    let mut global_path = String::new();
+    let mut global_monitor = String::from("*");
 
-    let contents = fs::read_to_string(&config)
-        .map_err(|e| format!("Failed to read wallpaper config: {e}"))?;
-
-    let mut path = String::new();
-    let mut monitor = String::from("*");
-
-    for line in contents.lines() {
-        let line = line.trim();
-        if let Some(val) = line.strip_prefix("WALLPAPER=") {
-            path = config_unescape(val);
-        } else if let Some(val) = line.strip_prefix("MONITOR=") {
-            monitor = config_unescape(val);
+    if config.exists() {
+        if let Ok(contents) = fs::read_to_string(&config) {
+            for line in contents.lines() {
+                let line = line.trim();
+                if let Some(val) = line.strip_prefix("WALLPAPER=") {
+                    global_path = config_unescape(val);
+                } else if let Some(val) = line.strip_prefix("MONITOR=") {
+                    global_monitor = config_unescape(val);
+                }
+            }
         }
     }
 
-    if path.is_empty() {
+    // Per-monitor EDID wallpaper restoration with automatic `"default"` / global fallback!
+    let disp_cfg_path = crate::display::config::DisplayConfigStore::default_config_path();
+    if let (Ok(disp_store), Ok(snap)) = (
+        crate::display::config::DisplayConfigStore::load_from_path(&disp_cfg_path),
+        crate::display::backend::capture_snapshot_auto(),
+    ) {
+        let active_mons: Vec<&crate::display::model::Monitor> = snap
+            .monitors
+            .iter()
+            .filter(|m| m.enabled_in_compositor && m.connected_in_drm && !m.is_ghost)
+            .collect();
+
+        if !active_mons.is_empty() {
+            let mut assignments: Vec<(&str, String, bool)> = Vec::new();
+            for mon in &active_mons {
+                if let Some(wp) = disp_store.resolve_wallpaper_for_monitor(mon, Some(&global_path)) {
+                    assignments.push((&mon.name, wp, mon.transform.is_rotated_90_or_270()));
+                }
+            }
+
+            if !assignments.is_empty() {
+                let first_wp = &assignments[0].1;
+                let all_same_wp = assignments.iter().all(|(_, w, _)| w == first_wp);
+                let any_rotated = assignments.iter().any(|(_, _, rot)| *rot);
+
+                if all_same_wp && !any_rotated && assignments.len() == active_mons.len() {
+                    return apply_desktop(first_wp, Some("*"), true, true);
+                }
+
+                let mut last_err = None;
+                for (out_name, wp_path, _) in assignments {
+                    if let Err(e) = apply_desktop(&wp_path, Some(out_name), true, true) {
+                        last_err = Some(e);
+                    }
+                }
+                if let Some(e) = last_err {
+                    return Err(e);
+                }
+                return Ok(());
+            }
+        }
+    }
+
+    if global_path.is_empty() {
         return Ok(());
     }
 
-    apply_desktop(&path, Some(&monitor), true, true)
+    apply_desktop(&global_path, Some(&global_monitor), true, true)
 }
 
 // ============================================================

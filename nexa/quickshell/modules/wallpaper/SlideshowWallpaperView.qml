@@ -372,7 +372,7 @@ Item {
     GridView {
         id: grid
         anchors { top: root.showHeader ? headerRow.bottom : parent.top; topMargin: root.showHeader ? 14 : 4; left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 6 }
-        clip: true; cacheBuffer: 400; currentIndex: 0; focus: true; boundsBehavior: Flickable.StopAtBounds
+        clip: true; cacheBuffer: 600; currentIndex: 0; focus: true; boundsBehavior: Flickable.StopAtBounds
         readonly property int cols: root.gridMetrics.columns || 5
         cellWidth: width / cols
         cellHeight: Math.round(cellWidth * (root.gridMetrics.cell_height_ratio || 0.5625)) + 12
@@ -415,7 +415,7 @@ Item {
                     sourceSize.width: 160; sourceSize.height: 90
                     fillMode: Image.PreserveAspectCrop; asynchronous: true; visible: false
                 }
-                MultiEffect { anchors.fill: parent; source: auraImg; blurEnabled: true; blur: 1.0; blurMax: 24; saturation: 0.75 }
+                MultiEffect { anchors.fill: parent; visible: delegateRoot.isHighlighted || delegateRoot.isCurrent; source: auraImg; blurEnabled: delegateRoot.isHighlighted || delegateRoot.isCurrent; blur: 1.0; blurMax: 24; saturation: 0.75 }
             }
 
             // Card Frame with Nexa Motion Spring Physics

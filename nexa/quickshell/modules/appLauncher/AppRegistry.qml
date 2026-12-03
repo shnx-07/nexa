@@ -16,6 +16,8 @@ QtObject {
     // ============================================================
 
     property var desktopApps: ({})
+    property var _iconCache: ({})
+    property var _nameCache: ({})
 
     property FileView _desktopAppsWatcher: FileView {
         path: Quickshell.env("XDG_RUNTIME_DIR") + "/nexa/desktop_apps.json"
@@ -25,6 +27,8 @@ QtObject {
             try {
                 const raw = text()
                 if (raw && raw.length > 2) {
+                    root._iconCache = ({})
+                    root._nameCache = ({})
                     root.desktopApps = JSON.parse(raw)
                 }
             } catch (e) {
@@ -33,7 +37,7 @@ QtObject {
         }
     }
 
-    function resolveAppIcon(id) {
+    function _resolveAppIconUncached(id) {
         if (!id || id.length === 0) return ""
 
         const raw = String(id).trim()
@@ -95,8 +99,20 @@ QtObject {
         return "file:///usr/share/icons/breeze/mimetypes/64/application-x-executable.svg"
     }
 
+    function resolveAppIcon(id) {
+        if (!id || id.length === 0) return ""
+        const cached = root._iconCache[id]
+        if (cached !== undefined) return cached
+        const resolved = _resolveAppIconUncached(id)
+        root._iconCache[id] = resolved
+        return resolved
+    }
+
     function cleanAppName(id) {
         if (!id || id.length === 0) return ""
+        const cached = root._nameCache[id]
+        if (cached !== undefined) return cached
+
         const raw = String(id).trim()
         const lower = raw.toLowerCase()
         const rawLast = raw.split('.').pop()
@@ -108,14 +124,18 @@ QtObject {
             for (let i = 0; i < keys.length; i++) {
                 const k = keys[i]
                 if (k && root.desktopApps[k] && root.desktopApps[k].name) {
-                    return root.desktopApps[k].name
+                    const found = root.desktopApps[k].name
+                    root._nameCache[id] = found
+                    return found
                 }
             }
         }
 
         // 2. Fallback: Format the last component cleanly
         const display = rawLast || raw
-        return display.charAt(0).toUpperCase() + display.slice(1)
+        const formatted = display.charAt(0).toUpperCase() + display.slice(1)
+        root._nameCache[id] = formatted
+        return formatted
     }
 }
 

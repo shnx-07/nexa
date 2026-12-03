@@ -817,6 +817,11 @@ Item {
                         id: contentLoader
                         anchors.fill: parent
                         active: root.visible
+                        asynchronous: true
+                        opacity: status === Loader.Ready ? 1.0 : 0.0
+                        Behavior on opacity {
+                            NumberAnimation { duration: 90; easing.type: Easing.OutQuad }
+                        }
                         sourceComponent: {
                             if (root.tab === "profile") return profileTabComponent;
                             if (root.tab === "connections") return connectionsTabComponent;

@@ -178,7 +178,7 @@ NexaUI.NexaCard {
 
                 property real scrollX: 0
 
-                running: tickerContainer.needsScroll && !root.hovered
+                running: tickerContainer.visible && tickerContainer.needsScroll
                 loops: Animation.Infinite
 
                 PauseAnimation { duration: 2500 }
@@ -208,7 +208,9 @@ NexaUI.NexaCard {
                 target: root
                 function onDisplayTextChanged() {
                     tickerAnim.scrollX = 0
-                    tickerAnim.restart()
+                    if (tickerContainer.visible && tickerContainer.needsScroll) {
+                        tickerAnim.restart()
+                    }
                 }
             }
         }

@@ -34,6 +34,7 @@ PanelWindow {
     property bool loaded: false
     property string currentFilter: "All"
     property string applyTarget: "Background"
+    property string overrideMonitorTarget: ""
     property int currentIndex: 0
     property string currentWallpaperPath: ""
     property string currentLockWallpaperPath: ""
@@ -185,8 +186,8 @@ PanelWindow {
     }
 
     function closeWallpaper() {
-        if (wallpaperSettingsPanel.visible) {
-            wallpaperSettingsPanel.close();
+        if (wallpaperSettingsLoader.item && wallpaperSettingsLoader.item.visible) {
+            wallpaperSettingsLoader.item.close();
             return;
         }
         root.visible = false;
@@ -519,6 +520,7 @@ PanelWindow {
 
     // Rust Wallpaper List Scanner
     property var rawWallpapers: []
+    property string _lastListSignature: ""
     Process {
         id: listProcess
         command: root.effectiveFolder.length > 0
@@ -536,7 +538,15 @@ PanelWindow {
                         Qt.callLater(root.reload);
                         return;
                     }
-                    root.rawWallpapers = data.wallpapers || [];
+                    const incoming = data.wallpapers || [];
+                    const firstPath = incoming.length > 0 ? (incoming[0].path || "") : "";
+                    const lastPath = incoming.length > 0 ? (incoming[incoming.length - 1].path || "") : "";
+                    const sig = root.effectiveFolder + "|" + root.sortMode + "|" + incoming.length + "|" + firstPath + "|" + lastPath;
+                    if (root.loaded && sig === root._lastListSignature && filteredModel.count > 0) {
+                        return;
+                    }
+                    root._lastListSignature = sig;
+                    root.rawWallpapers = incoming;
                     root.populateModel();
                     root.loaded = true;
                 } catch (e) {
@@ -577,14 +587,22 @@ PanelWindow {
         }
         if (!p) return;
         const target = root.applyTarget || "Background";
+        const effMonitor = (root.overrideMonitorTarget && root.overrideMonitorTarget.length > 0)
+            ? root.overrideMonitorTarget
+            : (root.engineSettings.monitor_target || "*");
 
-        if (root.isCurrentlyApplied(p, target)) {
+        if (effMonitor === "*" && root.isCurrentlyApplied(p, target)) {
             console.log("[WallpaperView] Wallpaper is already applied to target (" + target + "):", p);
             if (root.engineSettings.close_on_apply !== false) root.closeWallpaper();
             return;
         }
 
-        Quickshell.execDetached([nexad, "wallpaper", "apply", p, "--target", target]);
+        const applyCmd = [nexad, "wallpaper", "apply", p, "--target", target];
+        if (effMonitor && effMonitor !== "*") {
+            applyCmd.push("--monitor", effMonitor);
+        }
+        Quickshell.execDetached(applyCmd);
+        root.overrideMonitorTarget = "";
         if (root.slideshowEnabled) {
             Quickshell.execDetached([nexad, "wallpaper", "slideshow", "set", "--current", p]);
         }
@@ -639,15 +657,20 @@ PanelWindow {
     // Matugen Info & Palette Process
     property var currentSelectedInfo: null
     property var wallpaperHueMap: ({})
+    property var _infoCache: ({})
 
     Process {
         id: infoProcess
+        property string pendingPath: ""
         running: false
         stdout: StdioCollector {
             onStreamFinished: {
                 if (!this.text || this.text.trim() === "") return;
                 try {
                     const parsed = JSON.parse(this.text.trim());
+                    if (infoProcess.pendingPath.length > 0) {
+                        root._infoCache[infoProcess.pendingPath] = parsed;
+                    }
                     root.currentSelectedInfo = parsed;
                     if (parsed && parsed.path && parsed.palette && parsed.palette.primary) {
                         const h = root.hexToHueBucket(parsed.palette.primary);
@@ -663,7 +686,15 @@ PanelWindow {
         onTriggered: {
             if (filteredModel.count > 0 && carouselList.currentIndex >= 0 && carouselList.currentIndex < filteredModel.count) {
                 const cur = filteredModel.get(carouselList.currentIndex);
-                if (cur && cur.wallPath) { infoProcess.command = [nexad, "wallpaper", "info", cur.wallPath]; infoProcess.running = true; }
+                if (cur && cur.wallPath) {
+                    if (root._infoCache[cur.wallPath]) {
+                        root.currentSelectedInfo = root._infoCache[cur.wallPath];
+                        return;
+                    }
+                    infoProcess.pendingPath = cur.wallPath;
+                    infoProcess.command = [nexad, "wallpaper", "info", cur.wallPath];
+                    infoProcess.running = true;
+                }
             }
         }
     }
@@ -1045,17 +1076,36 @@ PanelWindow {
             }
 
             property bool toggleA: true
+            property string _pendingThumb: ""
+
+            Timer {
+                id: ambientBgDebounce
+                interval: 75
+                repeat: false
+                onTriggered: {
+                    const nextThumb = ambientBgContainer._pendingThumb;
+                    if (!nextThumb || nextThumb === "") return;
+                    if (ambientBgContainer.toggleA) {
+                        bgImageB.source = nextThumb;
+                        bgFadeB.restart();
+                    } else {
+                        bgImageA.source = nextThumb;
+                        bgFadeA.restart();
+                    }
+                    ambientBgContainer.toggleA = !ambientBgContainer.toggleA;
+                }
+            }
 
             onActiveThumbChanged: {
                 if (!activeThumb || activeThumb === "") return;
-                if (toggleA) {
-                    bgImageB.source = activeThumb;
-                    bgFadeB.restart();
-                } else {
+                _pendingThumb = activeThumb;
+                if (bgImageA.source == "" && bgImageB.source == "") {
                     bgImageA.source = activeThumb;
-                    bgFadeA.restart();
+                    bgImageA.opacity = 1.0;
+                    toggleA = true;
+                } else {
+                    ambientBgDebounce.restart();
                 }
-                toggleA = !toggleA;
             }
 
             // Layer A
@@ -1422,12 +1472,12 @@ PanelWindow {
                                 anchors.verticalCenter: parent.verticalCenter
                                 color: settingsGearMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
                                 border.width: 1
-                                border.color: wallpaperSettingsPanel.visible ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+                                border.color: (wallpaperSettingsLoader.item && wallpaperSettingsLoader.item.visible) ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "󰒓"
-                                    color: wallpaperSettingsPanel.visible ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
+                                    color: (wallpaperSettingsLoader.item && wallpaperSettingsLoader.item.visible) ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
                                     font.family: NexaUI.NexaTypography.familyIcon
                                     font.pixelSize: 15
                                 }
@@ -1437,7 +1487,7 @@ PanelWindow {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: wallpaperSettingsPanel.open("general")
+                                    onClicked: root.openSettingsPanel("general")
                                 }
                             }
 
@@ -1788,7 +1838,7 @@ PanelWindow {
             orientation: ListView.Horizontal
             spacing: 0
             model: filteredModel
-            cacheBuffer: 500
+            cacheBuffer: 600
             keyNavigationWraps: true
             highlightRangeMode: root.instantPositioning ? ListView.NoHighlightRange : ListView.StrictlyEnforceRange
             preferredHighlightBegin: (width / 2) - ((root.selectedWidth + root.itemSpacing) / 2)
@@ -1916,6 +1966,7 @@ PanelWindow {
 
                         MultiEffect {
                             anchors.fill: parent
+                            visible: auraLayer.visible
                             source: auraSourceContainer
                             blurEnabled: auraLayer.visible
                             blur: 1.0
@@ -1941,8 +1992,8 @@ PanelWindow {
                             width: skewContainer.width + (skewContainer.height * Math.abs(root.skewFactor)) + 120
                             height: skewContainer.height + 20
                             fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: true
-                            sourceSize.width: 1280
-                            sourceSize.height: 720
+                            sourceSize.width: 680
+                            sourceSize.height: 480
                             source: root.fileUrl(model.wallThumb && model.wallThumb.length > 0 ? model.wallThumb : model.wallPath)
                             visible: !cardRoot.isGif || !cardRoot.selected
                             transform: Matrix4x4 {
@@ -2459,8 +2510,27 @@ PanelWindow {
         }
     }
 
-    WallpaperSettingsPanel {
-        id: wallpaperSettingsPanel
-        wallpaperView: root
+    function openSettingsPanel(page) {
+        if (wallpaperSettingsLoader.item) {
+            wallpaperSettingsLoader.item.open(page || "general");
+        } else {
+            wallpaperSettingsLoader.pendingPage = page || "general";
+            wallpaperSettingsLoader.active = true;
+        }
+    }
+
+    Loader {
+        id: wallpaperSettingsLoader
+        anchors.fill: parent
+        z: 90
+        active: false
+        property string pendingPage: "general"
+        source: "WallpaperSettingsPanel.qml"
+        onLoaded: {
+            if (item) {
+                item.wallpaperView = root;
+                item.open(pendingPage);
+            }
+        }
     }
 }

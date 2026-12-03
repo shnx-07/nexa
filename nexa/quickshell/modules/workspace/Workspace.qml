@@ -12,6 +12,7 @@ RowLayout {
 
     spacing: NexaUI.NexaTokens.spacingSm
 
+    property var targetScreen: null
     readonly property string workspaceStyle: Services.BarConfig.workspaceStyle || "dots"
 
     function getWorkspaceLabel(wsId) {
@@ -37,14 +38,35 @@ RowLayout {
         Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
 
     // ------------------------------------------------------------
-    // LIVE HYPRLAND WORKSPACE TRACKING (Zero-latency in-memory)
+    // LIVE HYPRLAND WORKSPACE TRACKING (Per-Monitor Aware, Zero-Latency)
     // ------------------------------------------------------------
+
+    readonly property var hyprMonitor: {
+        if (root.targetScreen && typeof Hyprland !== "undefined" && Hyprland.monitorFor) {
+            return Hyprland.monitorFor(root.targetScreen)
+        }
+        return null
+    }
 
     readonly property int focusedWorkspaceId: {
         if (typeof Hyprland !== "undefined" && Hyprland.focusedWorkspace) {
             return Hyprland.focusedWorkspace.id
         }
         return 1
+    }
+
+    readonly property int monitorActiveWorkspaceId: {
+        if (root.hyprMonitor && root.hyprMonitor.activeWorkspace) {
+            return root.hyprMonitor.activeWorkspace.id
+        }
+        return root.focusedWorkspaceId
+    }
+
+    readonly property bool isMonitorFocused: {
+        if (!root.hyprMonitor || typeof Hyprland === "undefined" || !Hyprland.focusedMonitor) {
+            return true
+        }
+        return root.hyprMonitor.name === Hyprland.focusedMonitor.name
     }
 
     readonly property int maxWorkspace: {
@@ -63,8 +85,27 @@ RowLayout {
     readonly property var workspaceSlots: {
         const mode = Services.BarConfig.workspaceCountMode || "5"
         if (mode === "active") {
-            return [root.focusedWorkspaceId]
+            return [root.monitorActiveWorkspaceId]
         }
+
+        if (Services.BarConfig.perMonitorWorkspaces && root.hyprMonitor && typeof Hyprland !== "undefined" && Hyprland.workspaces) {
+            const monSlots = []
+            const values = Hyprland.workspaces.values
+            for (let i = 0; i < values.length; ++i) {
+                const ws = values[i]
+                if (ws && ws.id > 0 && ws.monitor && ws.monitor.name === root.hyprMonitor.name) {
+                    monSlots.push(ws.id)
+                }
+            }
+            if (root.monitorActiveWorkspaceId > 0 && monSlots.indexOf(root.monitorActiveWorkspaceId) === -1) {
+                monSlots.push(root.monitorActiveWorkspaceId)
+            }
+            monSlots.sort((a, b) => a - b)
+            if (monSlots.length > 0) {
+                return monSlots
+            }
+        }
+
         const limit = (mode === "10") ? 10 : root.maxWorkspace
         const slots = []
         for (let i = 1; i <= limit; ++i) {
@@ -166,15 +207,18 @@ RowLayout {
 
     function switchWorkspace(wsId) {
         if (!wsId) return
-        Quickshell.execDetached([
-            "sh", "-c",
-            "hyprctl dispatch workspace \"$1\" 2>/dev/null || \"$2\" workspace switch \"$1\" 2>/dev/null",
-            "sh", String(wsId), root.nexad
-        ])
+        if (typeof Hyprland !== "undefined" && Hyprland.dispatch) {
+            if (root.hyprMonitor && root.hyprMonitor.name && !root.isMonitorFocused) {
+                Hyprland.dispatch('hl.dsp.focus({ monitor = "' + root.hyprMonitor.name + '" })')
+            }
+            Hyprland.dispatch('hl.dsp.focus({ workspace = ' + String(wsId) + ' })')
+            return
+        }
+        Quickshell.execDetached([root.nexad, "workspace", "switch", String(wsId)])
     }
 
     function cycleWorkspace(direction) {
-        let cur = root.focusedWorkspaceId
+        let cur = root.monitorActiveWorkspaceId
         if (cur < 1 || cur > 10) cur = 1
         let next = cur + direction
         if (next < 1) next = root.maxWorkspace
@@ -306,7 +350,8 @@ RowLayout {
                     required property int modelData
 
                     readonly property int wsId: modelData
-                    readonly property bool active: root.focusedWorkspaceId === wsId
+                    readonly property bool active: root.monitorActiveWorkspaceId === wsId
+                    readonly property bool globallyFocused: root.focusedWorkspaceId === wsId
                     readonly property bool occupied: root.hasWindows(wsId)
                     readonly property bool isDots: root.workspaceStyle === "dots"
 
@@ -340,11 +385,13 @@ RowLayout {
                         color: {
                             if (isDots) {
                                 if (workspaceButton.active) {
-                                    return NexaUI.NexaColors.primary
+                                    return workspaceButton.globallyFocused
+                                        ? NexaUI.NexaColors.primary
+                                        : Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.82)
                                 } else if (workspaceButton.occupied) {
-                                    return Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.70)
+                                    return Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.65)
                                 } else {
-                                    return Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.30)
+                                    return Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.28)
                                 }
                             } else {
                                 if (mouse.containsMouse) {

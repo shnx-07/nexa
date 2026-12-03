@@ -40,6 +40,12 @@ fn timestamp() -> String {
 }
 
 pub fn capture() {
+    capture_with_options(Some("focused"));
+}
+
+/// Captures a screenshot of the focused monitor (`Some("focused")`), a specific monitor (`Some("HDMI-A-1")`),
+/// or the entire stitched multi-monitor desktop (`Some("all")` / `None`).
+pub fn capture_with_options(requested_monitor: Option<&str>) {
     let directory = screenshot_dir();
 
     if let Err(error) = fs::create_dir_all(&directory) {
@@ -53,15 +59,25 @@ pub fn capture() {
         return;
     }
 
-    let filename = format!("Screenshot_{}.png", timestamp());
+    let resolved_monitor = super::recorder::resolve_target_monitor(requested_monitor);
+
+    let filename = if let Some(ref mon) = resolved_monitor {
+        format!("Screenshot_{}_{}.png", mon, timestamp())
+    } else {
+        format!("Screenshot_{}.png", timestamp())
+    };
 
     let path = directory.join(filename);
 
     // ============================================================
-    // CAPTURE TO FILE
+    // CAPTURE TO FILE (Monitor-aware via `grim -o <output>`)
     // ============================================================
 
-    let status = Command::new("grim").arg(&path).status();
+    let mut cmd = Command::new("grim");
+    if let Some(ref mon) = resolved_monitor {
+        cmd.arg("-o").arg(mon);
+    }
+    let status = cmd.arg(&path).status();
 
     match status {
         Ok(status) if status.success() => {

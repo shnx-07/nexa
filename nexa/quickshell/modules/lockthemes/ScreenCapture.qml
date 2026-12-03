@@ -14,6 +14,7 @@ import Quickshell.Wayland
 Scope {
     id: cap
 
+    property bool active: true
     property int timeoutMs: 400
     readonly property bool done: _done
     // screen name -> ItemGrabResult. Holding the result keeps its url valid.
@@ -21,6 +22,13 @@ Scope {
     property bool _done: false
 
     signal finished
+
+    function startCapture() {
+        _done = false;
+        shots = ({});
+        active = true;
+        captureTimeout.restart();
+    }
 
     function urlFor(screen) {
         const result = screen ? shots[screen.name] : undefined;
@@ -45,13 +53,14 @@ Scope {
     }
 
     Timer {
+        id: captureTimeout
         interval: cap.timeoutMs
-        running: true
+        running: cap.active && !cap._done
         onTriggered: cap.finish()
     }
 
     Variants {
-        model: Quickshell.screens
+        model: (cap.active && !cap.done) ? Quickshell.screens : []
 
         PanelWindow {
             id: grabber

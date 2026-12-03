@@ -74,10 +74,11 @@ Item {
 
     function updateTargetsInPlace() {
         const map = root.sourceMap;
-        const n = map.length;
-        const src = root.active ? root.sourceBars : null;
         const mapped = root._mappedBuf;
         const target = root._targetBuf;
+        if (!map || !mapped || !target) return;
+        const n = map.length;
+        const src = root.active ? root.sourceBars : null;
 
         if (!src || src.length === 0) {
             for (let i = 0; i < n; i++) {

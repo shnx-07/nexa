@@ -99,14 +99,41 @@ impl TransitionEngine {
     }
 }
 
-/// Orchestrates wallpaper transitions via skwd-paper Vulkan engine.
+/// Returns `(any_rotated_90_270, active_output_names)` for the requested target.
+fn inspect_rotation_state(target: &str) -> (bool, Vec<(String, bool)>) {
+    let Ok(snap) = crate::display::backend::capture_snapshot_auto() else {
+        return (false, Vec::new());
+    };
+
+    let active_mons: Vec<(String, bool)> = snap
+        .monitors
+        .iter()
+        .filter(|m| m.enabled_in_compositor && m.connected_in_drm && !m.is_ghost)
+        .map(|m| (m.name.clone(), m.transform.is_rotated_90_or_270()))
+        .collect();
+
+    if target == "*" {
+        let any_rot = active_mons.iter().any(|(_, r)| *r);
+        (any_rot, active_mons)
+    } else {
+        let is_rot = active_mons
+            .iter()
+            .find(|(n, _)| n == target)
+            .map(|(_, r)| *r)
+            .unwrap_or(false);
+        (is_rot, active_mons)
+    }
+}
+
+/// Orchestrates wallpaper transitions via `skwd-paper-v2` with per-output isolation
+/// and rotated (`90°`/`270°`) monitor crash protection.
 pub fn apply_with_handshake(
     target_path: &Path,
     target_kind: &str,
     monitor_target: &str,
     _prev_kind: &str,
     _prev_thumb: Option<&Path>,
-    _target_thumb: Option<&Path>,
+    target_thumb: Option<&Path>,
     is_restore: bool,
 ) -> Result<(), String> {
     let _ = Command::new("pkill").arg("-x").arg("mpvpaper").status();
@@ -118,12 +145,56 @@ pub fn apply_with_handshake(
     } else {
         monitor_target
     };
-    let target = if effective_monitor == "ALL" || effective_monitor == "*" {
+    let target = if effective_monitor.eq_ignore_ascii_case("ALL") || effective_monitor == "*" {
         "*"
     } else {
         effective_monitor
     };
 
+    let (target_has_rotated, active_outputs) = inspect_rotation_state(target);
+
+    // If applying to ALL ("*") when a mix of landscape and rotated (90°/270°) monitors is active,
+    // dispatch per-output so landscape monitors enjoy GPU shader transitions while rotated
+    // portrait monitors use the safe `wl_shm` static/direct path without Vulkan extent crashes!
+    if target == "*" && target_has_rotated && active_outputs.len() > 1 {
+        for (out_name, is_rot) in &active_outputs {
+            apply_single_target(
+                out_name,
+                target_path,
+                target_kind,
+                target_thumb,
+                is_restore || *is_rot,
+                *is_rot,
+                false,
+                &cfg,
+            )?;
+        }
+        return Ok(());
+    }
+
+    apply_single_target(
+        target,
+        target_path,
+        target_kind,
+        target_thumb,
+        is_restore || target_has_rotated,
+        target_has_rotated,
+        target == "*",
+        &cfg,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_single_target(
+    target: &str,
+    target_path: &Path,
+    target_kind: &str,
+    target_thumb: Option<&Path>,
+    skip_shader_transition: bool,
+    is_rotated_portrait: bool,
+    replace_all: bool,
+    cfg: &super::settings::WallpaperSettings,
+) -> Result<(), String> {
     let fill_mode = match cfg.fill_mode.as_str() {
         "fill" | "fit" | "stretch" | "center" | "tile" | "span" => cfg.fill_mode.as_str(),
         _ => "fill",
@@ -150,13 +221,19 @@ pub fn apply_with_handshake(
         _ => {}
     }
 
-    let no_transition = is_restore
+    // CRITICAL MULTIMONITOR FIX:
+    // Only pass `--replace-all` when targeting `*` (all screens)!
+    // Passing `--replace-all` on a single output (e.g. `HDMI-A-1`) stops all other monitors' wallpapers!
+    if replace_all {
+        cmd.arg("--replace-all");
+    }
+
+    let no_transition = skip_shader_transition
         || cfg.transition_duration_ms == 0
         || cfg.transition_effect.eq_ignore_ascii_case("none");
 
     if no_transition {
         cmd.args([
-            "--replace-all",
             "--fill-mode",
             fill_mode,
             "--mute",
@@ -178,7 +255,6 @@ pub fn apply_with_handshake(
         let dur_str = cfg.transition_duration_ms.clamp(50, 10_000).to_string();
 
         cmd.args([
-            "--replace-all",
             "--effect",
             chosen_effect,
             "--duration-ms",
@@ -199,21 +275,31 @@ pub fn apply_with_handshake(
         .map_err(|e| format!("Failed to run skwd-paper-v2: {e}"))?;
 
     if !status.success() {
+        // Safe fallback: if a video/shader wallpaper failed on a rotated 90°/270° monitor,
+        // fall back to rendering its static frame via `skwd-wall-still` (`wl_shm`) so it never crashes!
+        let (fb_path, fb_kind) = if is_rotated_portrait && target_kind != "image" {
+            if let Some(thumb) = target_thumb.filter(|p| p.exists()) {
+                (thumb, "static")
+            } else {
+                (target_path, "static")
+            }
+        } else {
+            (
+                target_path,
+                match target_kind {
+                    "gif" | "video" => "video",
+                    "we" => "we",
+                    _ => "static",
+                },
+            )
+        };
+
         let mut fallback = Command::new("skwd-paper-v2");
-        fallback.arg("apply").arg(target).arg(target_path);
-        match target_kind {
-            "image" => {
-                fallback.args(["--kind", "static"]);
-            }
-            "gif" | "video" => {
-                fallback.args(["--kind", "video"]);
-            }
-            "we" => {
-                fallback.args(["--kind", "we"]);
-            }
-            _ => {}
-        }
-        fallback.args(["--fill-mode", fill_mode, "--mute", mute_str]);
+        fallback
+            .arg("apply")
+            .arg(target)
+            .arg(fb_path)
+            .args(["--kind", fb_kind, "--fill-mode", fill_mode, "--mute", mute_str]);
         let _ = fallback.status();
     }
 

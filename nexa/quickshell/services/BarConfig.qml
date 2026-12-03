@@ -55,6 +55,7 @@ Singleton {
     property string workspaceCountMode: "5"    // "active" | "5" | "10"
     property string workspaceStyle: "dots"     // "dots", "numbers", "devanagari", "roman", "kanji"
     property bool perMonitorWorkspaces: false
+    property string multiMonitorMode: "all"    // "all" | "primary"
 
     // ── LEGACY / COMPONENT VISIBILITY FLAGS (synced with lanes) ──
     property bool showWorkspaces: true
@@ -148,6 +149,7 @@ Singleton {
                 if (d.workspace_count_mode !== undefined) root.workspaceCountMode = d.workspace_count_mode;
                 if (d.workspace_style !== undefined) root.workspaceStyle = d.workspace_style;
                 if (d.per_monitor_workspaces !== undefined) root.perMonitorWorkspaces = d.per_monitor_workspaces;
+                if (d.multi_monitor_mode !== undefined) root.multiMonitorMode = d.multi_monitor_mode;
 
                 if (d.show_workspaces !== undefined) root.showWorkspaces = d.show_workspaces;
                 if (d.show_title !== undefined) root.showTitle = d.show_title;
@@ -206,6 +208,7 @@ Singleton {
             workspace_count_mode: root.workspaceCountMode,
             workspace_style: root.workspaceStyle,
             per_monitor_workspaces: root.perMonitorWorkspaces,
+            multi_monitor_mode: root.multiMonitorMode,
             show_workspaces: root.showWorkspaces,
             show_title: root.showTitle,
             show_island: root.showIsland,

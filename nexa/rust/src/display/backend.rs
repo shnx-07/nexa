@@ -9,23 +9,28 @@
 //! 4. Ping UI daemons (waybar, hyprpaper/swww).
 
 use crate::display::discovery::{RawDrmConnector, build_snapshot};
-use crate::display::model::{
-    DisplayError, HardwareSnapshot, LayoutPlan, ProjectionMode, WorkspaceMigration,
-};
+use crate::display::model::{DisplayError, HardwareSnapshot, LayoutPlan};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
 /// IPC socket read/write timeout to prevent indefinite hangs.
 const IPC_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Global handle for the active systemd-inhibit child process.
-/// Storing it here ensures we kill the old one before spawning a new one.
-static LID_INHIBIT_CHILD: Mutex<Option<Child>> = Mutex::new(None);
+/// Native D-Bus `org.freedesktop.login1.Manager.Inhibit("handle-lid-switch")` guard.
+/// Dropping the `OwnedFd` automatically releases the inhibitor lock in `systemd-logind`
+/// with zero `systemd-inhibit` or `sleep infinity` child processes.
+static LID_INHIBIT_GUARD: Mutex<Option<(zbus::Connection, zbus::zvariant::OwnedFd)>> =
+    Mutex::new(None);
+
+/// Returns `true` if the Nexa Wayland session lock (`WlSessionLock`) is currently active.
+pub fn is_session_locked() -> bool {
+    crate::desktop::lock::lock_flag_path().exists()
+}
 
 /// Executes a raw command against Hyprland's IPC socket (`$HYPRLAND_INSTANCE_SIGNATURE`),
 /// with fallback to `hyprctl` CLI binary if socket is unreachable.
@@ -224,14 +229,29 @@ pub fn capture_snapshot(session_locked: bool) -> Result<HardwareSnapshot, Displa
     )
 }
 
+/// Captures a `HardwareSnapshot`, automatically reading live lock-screen status.
+pub fn capture_snapshot_auto() -> Result<HardwareSnapshot, DisplayError> {
+    capture_snapshot(is_session_locked())
+}
+
 /// Executes an atomic `LayoutPlan` against Hyprland via IPC dispatch.
 pub fn apply_layout_plan(plan: &LayoutPlan) -> Result<(), DisplayError> {
+    let locked = is_session_locked();
+    apply_layout_plan_with_options(plan, !locked, !locked)
+}
+
+/// Executes an atomic `LayoutPlan` with explicit persistence and wallpaper sync controls.
+/// When `session_locked` is active (e.g. emergency 0-screen rescue on hot-unplug),
+/// `persist_lua` and `sync_wallpapers` are set to `false` so `WlSessionLock` is undisturbed.
+pub fn apply_layout_plan_with_options(
+    plan: &LayoutPlan,
+    persist_lua: bool,
+    sync_wallpapers: bool,
+) -> Result<(), DisplayError> {
     // Phase 1: Enable & position target outputs so target coordinate space exists
     for cfg in &plan.enable_configs {
-        // Try modern Hyprland 0.56+ Lua eval first:
         let lua_cmd = cfg.to_hyprland_lua_eval();
         if let Err(e) = hyprctl_command(&lua_cmd) {
-            // Fallback to legacy keyword format:
             let rule = cfg.to_hyprland_rule();
             let legacy_cmd = format!("keyword monitor {}", rule);
             let _ = hyprctl_command(&legacy_cmd).map_err(|_| DisplayError::ExecutionFailed {
@@ -241,8 +261,11 @@ pub fn apply_layout_plan(plan: &LayoutPlan) -> Result<(), DisplayError> {
         }
     }
 
-    // Phase 2: Evacuate workspaces off retiring outputs before disabling them
+    // Phase 2: Evacuate/restore workspaces before disabling retiring outputs
     for mig in &plan.workspace_migrations {
+        if mig.workspace_id <= 0 {
+            continue;
+        }
         let lua_cmd = format!(
             r#"eval hl.dispatch(hl.dsp.workspace.move({{ workspace = {}, monitor = "{}" }}))"#,
             mig.workspace_id, mig.to_monitor
@@ -269,101 +292,117 @@ pub fn apply_layout_plan(plan: &LayoutPlan) -> Result<(), DisplayError> {
         }
     }
 
-    // Phase 4: Focus primary monitor
-    let lua_focus = format!(
-        r#"eval hl.dispatch(hl.dsp.focus({{ monitor = "{}" }}))"#,
-        plan.primary_monitor
-    );
-    if hyprctl_command(&lua_focus).is_err() {
-        let legacy_focus = format!("dispatch focusmonitor {}", plan.primary_monitor);
-        let _ = hyprctl_command(&legacy_focus);
+    // Phase 4: Focus primary monitor (skip while locked so lock surface focus isn't disturbed)
+    if !is_session_locked() && !plan.primary_monitor.is_empty() {
+        let lua_focus = format!(
+            r#"eval hl.dispatch(hl.dsp.focus({{ monitor = "{}" }}))"#,
+            plan.primary_monitor
+        );
+        if hyprctl_command(&lua_focus).is_err() {
+            let legacy_focus = format!("dispatch focusmonitor {}", plan.primary_monitor);
+            let _ = hyprctl_command(&legacy_focus);
+        }
     }
 
-    // Phase 5: Synchronize toolkit scaling (GDK_SCALE) for GTK / XWayland crispness
-    let active_scales: Vec<f32> = plan.enable_configs.iter().map(|c| c.scale).collect();
+    // Phase 5: Synchronize XWayland gaming native scaling, GDK_SCALE & cursor size
+    let active_scales: Vec<f32> = plan
+        .enable_configs
+        .iter()
+        .filter(|c| c.enabled && c.mirror_source.is_none())
+        .map(|c| c.scale)
+        .collect();
     let gdk = crate::display::dpi::calculate_gdk_scale(&active_scales);
-    let lua_gdk = format!(r#"eval hl.env("GDK_SCALE", "{}")"#, gdk);
-    let _ = hyprctl_command(&lua_gdk);
+    let max_scale = active_scales.iter().copied().fold(1.0_f32, f32::max);
+    let cursor_px = ((24.0 * max_scale).round() as u32).clamp(24, 72);
 
-    // Phase 6: Notify UI daemons (Waybar, wallpaper)
-    refresh_ui_daemons();
+    let xw_bool = if plan.xwayland_zero_scaling { "true" } else { "false" };
+    if hyprctl_command(&format!(
+        "eval hl.config({{ xwayland = {{ force_zero_scaling = {xw_bool} }} }})"
+    ))
+    .is_err()
+    {
+        let _ = hyprctl_command(&format!("keyword xwayland:force_zero_scaling {xw_bool}"));
+    }
+
+    let _ = hyprctl_command(&format!(r#"eval hl.env("GDK_SCALE", "{}")"#, gdk));
+    let _ = hyprctl_command(&format!(r#"eval hl.env("XCURSOR_SIZE", "{}")"#, cursor_px));
+    let _ = hyprctl_command(&format!(
+        r#"eval hl.env("HYPRCURSOR_SIZE", "{}")"#,
+        cursor_px
+    ));
+
+    // Phase 6: Synchronize per-monitor wallpapers in pure Rust (only when session is unlocked)
+    if sync_wallpapers && !is_session_locked() {
+        refresh_ui_daemons();
+    }
 
     // Phase 7: Persist drop-in Lua config for Hyprland cold-boot durability
-    if let Ok(snap) = capture_snapshot(false) {
-        let _ = crate::display::persistence::persist_hyprland_layout(plan, &snap);
+    if persist_lua && !is_session_locked() {
+        if let Ok(snap) = capture_snapshot(false) {
+            let _ = crate::display::persistence::persist_hyprland_layout(plan, &snap);
+        }
     }
 
     Ok(())
 }
 
-/// Signals Waybar and wallpaper daemons to re-read monitor geometry.
+/// Synchronizes active desktop wallpaper surfaces (`skwd-paper-v2`) after a monitor layout change.
+/// Pure Rust in-process call — zero `pkill waybar/hyprpaper/swww-daemon` shell leftovers.
 pub fn refresh_ui_daemons() {
-    // Send SIGUSR2 to Waybar to reload layout
-    let _ = Command::new("pkill").args(["-SIGUSR2", "waybar"]).status();
-
-    // Signal hyprpaper to reload by sending SIGHUP.
-    // Note: "hyprpaper --reload" is NOT a valid flag; SIGHUP is the correct signal.
-    let _ = Command::new("pkill").args(["-HUP", "hyprpaper"]).status();
-    // swww-daemon: reload wallpaper config by sending SIGUSR1 if running
-    let _ = Command::new("pkill")
-        .args(["-USR1", "swww-daemon"])
-        .status();
+    if is_session_locked() {
+        return;
+    }
+    if let Err(e) = crate::wallpaper::restore_desktop() {
+        eprintln!("[NexaDisplay] Wallpaper post-layout sync notice: {e}");
+    }
 }
 
-/// Manages systemd-logind lid sleep inhibition.
-///
-/// # Inhibitor leak fix
-/// Previous implementation spawned a new `systemd-inhibit` process on every call
-/// without tracking or killing prior instances, causing an unbounded process leak.
-/// This implementation stores the `Child` handle in a global `Mutex` and kills the
-/// old process before spawning a new one.
+/// Manages `systemd-logind` `handle-lid-switch` inhibition natively via `zbus` `OwnedFd`.
+/// Zero external `systemd-inhibit` or `sleep infinity` child processes.
 pub fn set_lid_inhibit_active(hold: bool) {
-    let mut child_guard = LID_INHIBIT_CHILD.lock().unwrap();
+    let Ok(mut guard) = LID_INHIBIT_GUARD.lock() else {
+        return;
+    };
 
     if hold {
-        // Only spawn a new inhibitor if one is not already running.
-        if let Some(ref mut child) = *child_guard {
-            // Check if the existing inhibitor is still alive.
-            match child.try_wait() {
-                Ok(None) => return, // still running — nothing to do
-                _ => {}             // exited or error — fall through to respawn
-            }
+        if guard.is_some() {
+            return;
         }
+        let acquired: Result<(zbus::Connection, zbus::zvariant::OwnedFd), zbus::Error> =
+            async_io::block_on(async {
+                let conn = zbus::Connection::system().await?;
+                let proxy = zbus::Proxy::new(
+                    &conn,
+                    "org.freedesktop.login1",
+                    "/org/freedesktop/login1",
+                    "org.freedesktop.login1.Manager",
+                )
+                .await?;
+                let fd: zbus::zvariant::OwnedFd = proxy
+                    .call(
+                        "Inhibit",
+                        &(
+                            "handle-lid-switch",
+                            "NexaDisplay",
+                            "External display active in Clamshell mode",
+                            "block",
+                        ),
+                    )
+                    .await?;
+                Ok((conn, fd))
+            });
 
-        // Kill any stale handle before spawning.
-        if let Some(mut old) = child_guard.take() {
-            let _ = old.kill();
-            let _ = old.wait();
-        }
-
-        match Command::new("systemd-inhibit")
-            .args([
-                "--what=handle-lid-switch",
-                "--who=NexaDisplaySubsystem",
-                "--why=External display active in Clamshell mode",
-                "--mode=block",
-                "sleep",
-                "infinity",
-            ])
-            .spawn()
-        {
-            Ok(child) => {
-                *child_guard = Some(child);
+        match acquired {
+            Ok(pair) => {
+                *guard = Some(pair);
             }
             Err(e) => {
-                eprintln!("[NexaDisplay] Failed to spawn lid inhibitor: {e}");
+                eprintln!("[NexaDisplay] Native D-Bus lid inhibitor notice: {e}");
             }
         }
     } else {
-        // Kill the tracked child if present.
-        if let Some(mut child) = child_guard.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        // Also kill any stray processes that might have escaped tracking.
-        let _ = Command::new("pkill")
-            .args(["-f", "NexaDisplaySubsystem"])
-            .status();
+        // Dropping the OwnedFd immediately closes the file descriptor and releases the logind lock.
+        let _ = guard.take();
     }
 }
 

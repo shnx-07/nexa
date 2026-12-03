@@ -20,6 +20,15 @@ Item {
 
     property bool still: false
     property bool unlocking: false
+    property bool surfaceAlive: true
+
+    Component.onDestruction: {
+        root.surfaceAlive = false
+        lockInfoProcess.running = false
+        avatarFinder.running = false
+        authProcess.running = false
+        inactivityTimer.stop()
+    }
     // ============================================================
     // SIGNALS
     // ============================================================
@@ -104,7 +113,7 @@ Item {
         stdout: SplitParser {
             splitMarker: "\n"
             onRead: path => {
-                if (root.avatarLoaded) return
+                if (!root.surfaceAlive || root.avatarLoaded) return
                 const p = path.trim()
                 if (p.length > 0) {
                     root.avatarUrl = "file://" + p
@@ -175,6 +184,8 @@ Item {
 
 
     function parseLockInfo(output) {
+        if (!root.surfaceAlive)
+            return
         const text =
             String(output).trim()
 
@@ -218,7 +229,7 @@ Item {
             inactivityTimer.restart()
 
         Qt.callLater(function() {
-            if (!authenticating)
+            if (root.surfaceAlive && !authenticating)
                 passwordInput.forceActiveFocus()
         })
     }
@@ -353,7 +364,8 @@ Item {
         failureShake.restart()
 
         Qt.callLater(function() {
-            passwordInput.forceActiveFocus()
+            if (root.surfaceAlive)
+                passwordInput.forceActiveFocus()
         })
 
         inactivityTimer.restart()

@@ -117,7 +117,7 @@ Item {
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: true
-            source: (root.isGif && root.selected) ? root.mediaSource : ""
+            source: (root.isGif && root.selected && !root.mediaSource.toLowerCase().endsWith(".mp4") && !root.mediaSource.toLowerCase().endsWith(".webm")) ? root.mediaSource : ""
             playing: root.selected && root.isGif
             visible: root.selected && root.isGif
         }

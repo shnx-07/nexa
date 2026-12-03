@@ -15,7 +15,7 @@
 //! Also computes synchronous `GDK_SCALE` integers for GTK and XWayland crispness.
 
 use crate::display::math::snap_scale;
-use std::process::Command;
+use std::fs;
 
 /// Computes raw pixel density in dots per inch.
 pub fn calculate_dpi(width: u32, physical_width_mm: u32) -> f32 {
@@ -43,8 +43,8 @@ pub fn dpi_bucket(dpi: f32) -> f32 {
     }
 }
 
-/// Detects whether Nexa is running inside a virtual machine guest (QEMU, KVM, VirtualBox, VMware).
-/// Hypervisors fabricate EDID mm dimensions, so physical DPI math produces nonsensical scales.
+/// Detects whether Nexa is running inside a virtual machine guest (QEMU, KVM, VirtualBox, VMware, Hyper-V, Xen).
+/// Pure Rust sysfs/procfs inspection — zero external process spawns.
 pub fn is_vm_guest() -> bool {
     if let Ok(v) = std::env::var("NEXA_DISPLAY_VM") {
         match v.trim() {
@@ -54,11 +54,45 @@ pub fn is_vm_guest() -> bool {
         }
     }
 
-    Command::new("systemd-detect-virt")
-        .args(["--vm", "--quiet"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    const VM_SIGNATURES: &[&str] = &[
+        "qemu",
+        "kvm",
+        "virtualbox",
+        "oracle vm",
+        "vmware",
+        "bochs",
+        "xen",
+        "parallels",
+        "bhyve",
+        "microsoft corporation virtual machine",
+        "amazon ec2",
+        "google compute engine",
+    ];
+
+    for dmi_file in [
+        "/sys/class/dmi/id/product_name",
+        "/sys/class/dmi/id/sys_vendor",
+        "/sys/class/dmi/id/board_vendor",
+        "/sys/class/dmi/id/chassis_vendor",
+        "/sys/hypervisor/type",
+    ] {
+        if let Ok(raw) = fs::read_to_string(dmi_file) {
+            let lower = raw.trim().to_ascii_lowercase();
+            if !lower.is_empty() && VM_SIGNATURES.iter().any(|sig| lower.contains(sig)) {
+                return true;
+            }
+        }
+    }
+
+    if let Ok(cpuinfo) = fs::read_to_string("/proc/cpuinfo") {
+        for line in cpuinfo.lines() {
+            if line.starts_with("flags") && line.split_whitespace().any(|w| w == "hypervisor") {
+                return true;
+            }
+        }
+    }
+
+    false
 }
 
 /// Computes the mathematically snapped auto-scale for a monitor based on physical DPI.

@@ -104,6 +104,20 @@ PanelWindow {
         return res;
     }
 
+    property var _entryCache: ({})
+    property var _iconCache: ({})
+    property var _titleCache: ({})
+
+    Connections {
+        target: typeof DesktopEntries !== "undefined" ? DesktopEntries.applications : null
+        ignoreUnknownSignals: true
+        function onValuesChanged() {
+            root._entryCache = ({});
+            root._iconCache = ({});
+            root._titleCache = ({});
+        }
+    }
+
     function activateOrLaunch(appId) {
         const wins = windowsFor(appId);
         if (wins.length > 0) {
@@ -114,17 +128,31 @@ PanelWindow {
                     break;
                 }
             }
-            Quickshell.execDetached(["hyprctl", "dispatch", "focuswindow", "address:" + target.address]);
+            if (typeof Hyprland !== "undefined" && Hyprland.dispatch) {
+                Hyprland.dispatch('hl.dsp.focus({ window = "address:' + target.address + '" })');
+            } else {
+                Quickshell.execDetached(["hyprctl", "dispatch", 'hl.dsp.focus({ window = "address:' + target.address + '" })']);
+            }
         } else {
             launchApp(appId);
         }
     }
 
     function findEntry(appId) {
+        if (!appId) return null;
+        if (Object.prototype.hasOwnProperty.call(root._entryCache, appId)) {
+            return root._entryCache[appId];
+        }
         let entry = DesktopEntries.heuristicLookup(appId);
-        if (entry && entry.icon) return entry;
+        if (entry && entry.icon) {
+            root._entryCache[appId] = entry;
+            return entry;
+        }
         const low = String(appId || "").toLowerCase();
-        if (!low || typeof DesktopEntries === "undefined" || !DesktopEntries.applications) return entry;
+        if (!low || typeof DesktopEntries === "undefined" || !DesktopEntries.applications) {
+            root._entryCache[appId] = entry || null;
+            return entry;
+        }
         const apps = DesktopEntries.applications.values;
         for (let i = 0; i < apps.length; i++) {
             const a = apps[i];
@@ -133,9 +161,11 @@ PanelWindow {
             const nm = String(a.name || "").toLowerCase();
             const sc = String(a.startupClass || "").toLowerCase();
             if (id === low || sc === low || nm === low || id.indexOf(low) >= 0 || sc.indexOf(low) >= 0) {
+                root._entryCache[appId] = a;
                 return a;
             }
         }
+        root._entryCache[appId] = entry || null;
         return entry;
     }
 
@@ -149,14 +179,23 @@ PanelWindow {
     }
 
     function iconPathFor(appId) {
+        if (!appId) return "";
+        if (root._iconCache[appId] !== undefined) return root._iconCache[appId];
         const entry = findEntry(appId);
-        if (entry && entry.icon) return Quickshell.iconPath(entry.icon, "application-x-executable");
-        return Quickshell.iconPath(appId.toLowerCase(), "application-x-executable");
+        const p = (entry && entry.icon)
+            ? Quickshell.iconPath(entry.icon, "application-x-executable")
+            : Quickshell.iconPath(appId.toLowerCase(), "application-x-executable");
+        root._iconCache[appId] = p;
+        return p;
     }
 
     function appTitleFor(appId) {
+        if (!appId) return "";
+        if (root._titleCache[appId] !== undefined) return root._titleCache[appId];
         const entry = findEntry(appId);
-        return (entry && entry.name) ? entry.name : appId;
+        const t = (entry && entry.name) ? entry.name : appId;
+        root._titleCache[appId] = t;
+        return t;
     }
 
     MouseArea {

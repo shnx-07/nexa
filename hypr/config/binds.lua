@@ -99,6 +99,12 @@ hl.on("window.open", function(win)
 		return
 	end
 
+	-- Fast-path: skip the 50ms timer + full window scan unless the window opened in special:files
+	local init_ws = win.workspace and tostring(win.workspace.name or "") or ""
+	if init_ws ~= "" and init_ws ~= "special:files" then
+		return
+	end
+
 	hl.timer(function()
 		for _, w in ipairs(hl.get_windows() or {}) do
 			if tostring(w.address) == addr then
@@ -128,6 +134,10 @@ hl.bind(MOD .. " + grave", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
 
 -- Settings Hub (SUPER + ,)
 hl.bind(MOD .. " + comma", hl.dsp.exec_cmd(nexad .. " qs settings toggleWindow"))
+
+-- Display Projection Switcher OSD (XF86Display / SUPER + ALT + P — keeps SUPER + P pseudo intact)
+hl.bind("XF86Display", hl.dsp.exec_cmd("qs -p " .. config_home .. "/nexa/quickshell ipc call displayProjection toggle"))
+hl.bind(MOD .. " + ALT + P", hl.dsp.exec_cmd("qs -p " .. config_home .. "/nexa/quickshell ipc call displayProjection toggle"))
 
 -- Workspace Manager / Expo Overview (SUPER + TAB / SUPER + SHIFT + W / SUPER + O)
 hl.bind(MOD .. " + TAB", hl.dsp.exec_cmd(nexad .. " qs workspaceManager toggle"))

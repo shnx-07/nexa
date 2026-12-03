@@ -38,7 +38,6 @@ Item {
     property real lastFrameTime: 0
 
     Component.onCompleted: {
-        console.log("SmoothScroll active, flickable =", flickable, "width =", root.width, "height =", root.height)
         if (flickable) {
             flickable.pixelAligned = false
             flickable.flickDeceleration = 700
@@ -203,7 +202,6 @@ Item {
                                 root.touchVelocity = exitV
                                 root.lastFrameTime = 0
                                 frameDriver.running = true
-                                console.log("Touchpad fling launched, exit velocity =", exitV.toFixed(1))
                             }
                         }
                     }

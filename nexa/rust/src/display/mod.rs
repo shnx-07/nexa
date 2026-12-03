@@ -41,7 +41,8 @@ pub fn run_cli(args: &[String]) -> i32 {
 
     let json_output = rest.iter().any(|a| *a == "--json");
     let pretty = rest.iter().any(|a| *a == "--pretty");
-    rest.retain(|a| !matches!(*a, "--json" | "--pretty"));
+    let require_confirm = rest.iter().any(|a| *a == "--require-confirm" || *a == "--confirm");
+    rest.retain(|a| !matches!(*a, "--json" | "--pretty" | "--require-confirm" | "--confirm"));
 
     let cmd = rest.first().copied().unwrap_or("info");
     let config_path = DisplayConfigStore::default_config_path();
@@ -92,12 +93,15 @@ pub fn run_cli(args: &[String]) -> i32 {
                 }
             };
 
-            match apply_json_layout(&config_path, json_str) {
-                Ok(()) => {
+            match apply_json_layout(&config_path, json_str, require_confirm) {
+                Ok(token) => {
                     if json_output {
-                        println!("{}", json!({"status": "ok", "action": "apply-layout"}));
+                        println!(
+                            "{}",
+                            json!({"status": "ok", "action": "apply-layout", "confirm_token": token})
+                        );
                     } else {
-                        println!("Layout successfully applied and persisted.");
+                        println!("Layout successfully applied.");
                     }
                     0
                 }
@@ -117,19 +121,22 @@ pub fn run_cli(args: &[String]) -> i32 {
                 Some(m) => *m,
                 None => {
                     eprintln!(
-                        "Usage: nexad display mode <extend|mirror|internal-only|external-only> [right|left|above|below] OR nexad display apply <layout_json>"
+                        "Usage: nexad display mode <extend|mirror|internal-only|external-only> [right|left|above|below] OR nexad display apply <layout_json> [--require-confirm]"
                     );
                     return 2;
                 }
             };
 
             if mode_str.starts_with('[') || mode_str.starts_with('{') {
-                return match apply_json_layout(&config_path, mode_str) {
-                    Ok(()) => {
+                return match apply_json_layout(&config_path, mode_str, require_confirm) {
+                    Ok(token) => {
                         if json_output {
-                            println!("{}", json!({"status": "ok", "action": "apply-layout"}));
+                            println!(
+                                "{}",
+                                json!({"status": "ok", "action": "apply-layout", "confirm_token": token})
+                            );
                         } else {
-                            println!("Layout successfully applied and persisted.");
+                            println!("Layout successfully applied.");
                         }
                         0
                     }
@@ -423,6 +430,94 @@ pub fn run_cli(args: &[String]) -> i32 {
             }
         }
 
+        "confirm" | "keep" => match manager::confirm_pending_changes(&config_path) {
+            Ok(confirmed) => {
+                if json_output {
+                    println!("{}", json!({"status": "ok", "confirmed": confirmed}));
+                } else {
+                    println!("Display changes confirmed (had_pending={confirmed}).");
+                }
+                0
+            }
+            Err(e) => {
+                eprintln!("Failed to confirm display changes: {e}");
+                1
+            }
+        },
+
+        "revert-pending" => match manager::revert_pending_changes(&config_path) {
+            Ok(reverted) => {
+                if json_output {
+                    println!("{}", json!({"status": "ok", "reverted": reverted}));
+                } else {
+                    println!("Reverted pending display changes (had_pending={reverted}).");
+                }
+                0
+            }
+            Err(e) => {
+                eprintln!("Failed to revert pending display changes: {e}");
+                1
+            }
+        },
+
+        "internal-watchdog" => {
+            if let Some(token) = rest.get(1) {
+                let secs: u64 = rest.get(2).and_then(|s| s.parse().ok()).unwrap_or(15);
+                manager::run_rollback_watchdog(token, secs);
+            }
+            0
+        }
+
+        "identify" => {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/home/shnx".to_string());
+            let qs_path = format!("{home}/.config/nexa/quickshell");
+            let status = std::process::Command::new("qs")
+                .args(["-p", &qs_path, "ipc", "call", "displayIdentify", "show"])
+                .status();
+            match status {
+                Ok(s) if s.success() => 0,
+                _ => 1,
+            }
+        }
+
+        "xwayland-scale" | "xwayland-zero-scaling" => {
+            let val = match rest.get(1).map(|s| s.to_ascii_lowercase()) {
+                Some(ref s) if matches!(s.as_str(), "1" | "true" | "on" | "yes") => true,
+                Some(ref s) if matches!(s.as_str(), "0" | "false" | "off" | "no") => false,
+                _ => {
+                    eprintln!("Usage: nexad display xwayland-zero-scaling <on|off>");
+                    return 2;
+                }
+            };
+            let mut store = DisplayConfigStore::load_from_path(&config_path).unwrap_or_default();
+            store.xwayland_force_zero_scaling = val;
+            let _ = store.save_to_path(&config_path);
+            let xw_bool = if val { "true" } else { "false" };
+            if backend::hyprctl_command(&format!(
+                "eval hl.config({{ xwayland = {{ force_zero_scaling = {xw_bool} }} }})"
+            ))
+            .is_err()
+            {
+                let _ = backend::hyprctl_command(&format!(
+                    "keyword xwayland:force_zero_scaling {xw_bool}"
+                ));
+            }
+            if let Ok(snap) = backend::capture_snapshot_auto() {
+                if let Ok(plan) = planner::build_layout_plan(&snap, &store, None, None) {
+                    let _ = persistence::persist_hyprland_layout(&plan, &snap);
+                }
+            }
+            if json_output {
+                println!(
+                    "{}",
+                    json!({"status": "ok", "xwayland_force_zero_scaling": val})
+                );
+            } else {
+                println!("Set XWayland zero scaling (gaming native resolution) = {val}");
+            }
+            0
+        }
+
         "emergency" | "revert" | "fallback" => {
             println!("[NexaDisplay] Triggering emergency fallback...");
             match DisplayManager::new(&config_path) {
@@ -535,13 +630,22 @@ where
 /// Helper that produces the structured info JSON consumed by Quickshell.
 fn capture_info(config_path: &std::path::Path) -> Result<Value, DisplayError> {
     let store = DisplayConfigStore::load_from_path(config_path).unwrap_or_default();
-    let snapshot = backend::capture_snapshot(false)?;
+    let snapshot = backend::capture_snapshot_auto()?;
     let (current_mode, direction) = store.resolve_desired_mode(&snapshot);
+    let topo_key = DisplayConfigStore::compute_topology_key(&snapshot);
+    let saved_profile = store.topology_profiles.get(&topo_key);
+    let wallpaper_cfg = crate::wallpaper::settings::load_settings();
+    let (global_wp, _) = crate::wallpaper::apply::get_current_desktop();
 
     let displays: Vec<Value> = snapshot
         .monitors
         .iter()
         .map(|m| {
+            let pref = store.preference_for_monitor(m);
+            let vrr_mode = pref.map(|p| p.vrr).unwrap_or(u8::from(m.vrr));
+            let bitdepth = pref.map(|p| p.bitdepth).unwrap_or(8);
+            let resolved_wallpaper = store
+                .resolve_wallpaper_for_monitor(m, Some(&global_wp));
             let available_modes: Vec<String> = m
                 .available_modes
                 .iter()
@@ -565,7 +669,9 @@ fn capture_info(config_path: &std::path::Path) -> Result<Value, DisplayError> {
                 "is_ghost": m.is_ghost,
                 "physical_width": m.physical_width,
                 "physical_height": m.physical_height,
-                "vrr": m.vrr,
+                "vrr": m.vrr || vrr_mode > 0,
+                "vrr_mode": vrr_mode,
+                "bitdepth": bitdepth,
                 "dpi": (m.calculate_dpi().round() as u32),
                 "valid_scales": m.valid_ladder(),
                 "current_mode": m.current_mode.as_ref().map(|cm| json!({
@@ -575,6 +681,7 @@ fn capture_info(config_path: &std::path::Path) -> Result<Value, DisplayError> {
                     "formatted": cm.to_hyprland_mode(),
                 })),
                 "preferred_mode": m.preferred_mode.as_ref().map(|pm| pm.to_hyprland_mode()),
+                "max_refresh_mode": m.highest_refresh_mode().map(|hm| hm.to_hyprland_mode()),
                 "available_modes": available_modes,
                 "position": {
                     "x": m.position.x,
@@ -584,6 +691,7 @@ fn capture_info(config_path: &std::path::Path) -> Result<Value, DisplayError> {
                 "transform": m.transform as u8,
                 "active_workspace_id": m.active_workspace_id,
                 "mirror_of": m.mirror_of,
+                "wallpaper": resolved_wallpaper,
             })
         })
         .collect();
@@ -608,7 +716,7 @@ fn capture_info(config_path: &std::path::Path) -> Result<Value, DisplayError> {
         json!({
             "mode": "extend",
             "label": "Extend Desktop",
-            "available": has_externals && internals.is_some(),
+            "available": has_externals && (internals.is_some() || externals.len() > 1),
             "current": current_mode == ProjectionMode::Extend,
             "direction": match direction {
                 ExtendDirection::Right => "right",
@@ -620,15 +728,25 @@ fn capture_info(config_path: &std::path::Path) -> Result<Value, DisplayError> {
         json!({
             "mode": "mirror",
             "label": "Duplicate / Mirror",
-            "available": has_externals && internals.is_some(),
+            "available": has_externals && (internals.is_some() || externals.len() > 1),
             "current": current_mode == ProjectionMode::Mirror,
         }),
     ];
 
-    let primary_name = snapshot
-        .monitors
-        .iter()
-        .find(|m| m.enabled_in_compositor)
+    let primary_name = saved_profile
+        .and_then(|prof| prof.primary_edid.as_ref())
+        .and_then(|pedid| {
+            snapshot.monitors.iter().find(|m| {
+                m.enabled_in_compositor
+                    && (m.identity.edid_hash == *pedid || m.identity.mon_id(&m.name) == *pedid)
+            })
+        })
+        .or_else(|| {
+            snapshot.monitors.iter().find(|m| {
+                m.enabled_in_compositor && m.position == Position::ORIGIN && m.mirror_of.is_none()
+            })
+        })
+        .or_else(|| snapshot.monitors.iter().find(|m| m.enabled_in_compositor))
         .map(|m| m.name.clone())
         .unwrap_or_default();
 
@@ -657,10 +775,34 @@ fn capture_info(config_path: &std::path::Path) -> Result<Value, DisplayError> {
         },
         "primary": primary_name,
         "primary_name": primary_name,
+        "xwayland_force_zero_scaling": store.xwayland_force_zero_scaling,
+        "prefer_highest_refresh": store.prefer_highest_refresh,
+        "matugen_policy": wallpaper_cfg.matugen_monitor_policy,
         "projection_modes": modes,
         "displays": displays,
         "wallpapers": store.wallpapers,
     }))
+}
+
+fn deserialize_vrr<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum BoolOrU8 {
+        Bool(bool),
+        Num(u8),
+    }
+    match BoolOrU8::deserialize(deserializer)? {
+        BoolOrU8::Bool(b) => Ok(u8::from(b)),
+        BoolOrU8::Num(n) => Ok(n.min(2)),
+    }
+}
+
+fn default_bitdepth_spec() -> u8 {
+    8
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -678,10 +820,16 @@ struct InputMonitorSpec {
     pub y: i32,
     #[serde(default)]
     pub transform: u8,
-    #[serde(default)]
-    pub vrr: bool,
+    #[serde(default, deserialize_with = "deserialize_vrr")]
+    pub vrr: u8,
+    #[serde(default = "default_bitdepth_spec")]
+    pub bitdepth: u8,
     #[serde(default)]
     pub mirror: String,
+    #[serde(default)]
+    pub primary: bool,
+    #[serde(default)]
+    pub xwayland_zero_scaling: Option<bool>,
 }
 
 fn default_true() -> bool {
@@ -691,23 +839,42 @@ fn default_one_f32() -> f32 {
     1.0
 }
 
-fn apply_json_layout(config_path: &std::path::Path, json_str: &str) -> Result<(), DisplayError> {
+fn parse_mode_dims(spec: &str) -> Option<(u32, u32)> {
+    let wh = spec.split('@').next()?;
+    let mut parts = wh.splitn(2, 'x');
+    let w: u32 = parts.next()?.trim().parse().ok()?;
+    let h: u32 = parts.next()?.trim().parse().ok()?;
+    if w > 0 && h > 0 { Some((w, h)) } else { None }
+}
+
+fn apply_json_layout(
+    config_path: &std::path::Path,
+    json_str: &str,
+    require_confirm: bool,
+) -> Result<Option<String>, DisplayError> {
     let specs: Vec<InputMonitorSpec> = serde_json::from_str(json_str)
         .map_err(|e| DisplayError::ConfigParseError(format!("Invalid layout JSON: {e}")))?;
 
     let mut store = DisplayConfigStore::load_from_path(config_path).unwrap_or_default();
-    let snapshot = backend::capture_snapshot(false)?;
+    let snapshot = backend::capture_snapshot_auto()?;
+    let baseline_plan = manager::capture_baseline_plan_from_snapshot(&snapshot, &store);
 
     let mut enable_configs = Vec::new();
     let mut disable_configs = Vec::new();
-    let mut primary_monitor = String::new();
+    let mut explicit_primary = String::new();
+    let mut origin_primary = String::new();
 
     for spec in specs {
+        if let Some(xw) = spec.xwayland_zero_scaling {
+            store.xwayland_force_zero_scaling = xw;
+        }
+
         let matching_mon = snapshot.monitors.iter().find(|m| m.name == spec.name);
-        let (raw_w, raw_h) = matching_mon
+        let fallback_dims = matching_mon
             .and_then(|m| m.preferred_mode.or(m.current_mode))
             .map(|m| (m.width, m.height))
             .unwrap_or((1920, 1080));
+        let (raw_w, raw_h) = parse_mode_dims(&spec.mode).unwrap_or(fallback_dims);
 
         let snapped_scale = math::snap_scale(raw_w, raw_h, spec.scale);
         let mirror_source = if spec.mirror.is_empty() || spec.mirror == "none" {
@@ -715,10 +882,14 @@ fn apply_json_layout(config_path: &std::path::Path, json_str: &str) -> Result<()
         } else {
             Some(spec.mirror.clone())
         };
+        let bitdepth = if spec.bitdepth == 10 { 10 } else { 8 };
 
         if spec.enabled {
-            if primary_monitor.is_empty() || (spec.x == 0 && spec.y == 0) {
-                primary_monitor = spec.name.clone();
+            if spec.primary && mirror_source.is_none() {
+                explicit_primary = spec.name.clone();
+            }
+            if origin_primary.is_empty() && spec.x == 0 && spec.y == 0 && mirror_source.is_none() {
+                origin_primary = spec.name.clone();
             }
 
             enable_configs.push(TargetMonitorConfig {
@@ -733,61 +904,123 @@ fn apply_json_layout(config_path: &std::path::Path, json_str: &str) -> Result<()
                 scale: snapped_scale,
                 transform: Transform::from_u8(spec.transform),
                 mirror_source: mirror_source.clone(),
+                vrr: spec.vrr.min(2),
+                bitdepth,
             });
         } else {
-            disable_configs.push(TargetMonitorConfig {
-                name: spec.name.clone(),
-                enabled: false,
-                mode_spec: String::new(),
-                position: Position::ORIGIN,
-                scale: 1.0,
-                transform: Transform::Normal,
-                mirror_source: None,
-            });
+            disable_configs.push(TargetMonitorConfig::disabled(&spec.name));
         }
 
-        // Save preference keyed by mon_id and edid_hash
+        // Save per-monitor preference (only overwrite mode/scale if not a mirror replica)
         if let Some(mon) = matching_mon {
-            let pref = SavedMonitorPreference {
-                edid_hash: mon.identity.edid_hash.clone(),
-                make: mon.identity.make.clone(),
-                model: mon.identity.model.clone(),
-                preferred_mode_spec: if spec.mode.is_empty() || spec.mode == "preferred" {
-                    None
-                } else {
-                    Some(spec.mode.clone())
-                },
-                scale: snapped_scale,
-                transform: Transform::from_u8(spec.transform),
-            };
-            let id = mon.identity.mon_id(&mon.name);
-            store.monitor_preferences.insert(id, pref.clone());
-            if !mon.identity.edid_hash.is_empty() {
-                store.monitor_preferences.insert(mon.identity.edid_hash.clone(), pref);
+            if mirror_source.is_none() {
+                let pref = SavedMonitorPreference {
+                    edid_hash: mon.identity.edid_hash.clone(),
+                    make: mon.identity.make.clone(),
+                    model: mon.identity.model.clone(),
+                    preferred_mode_spec: if spec.mode.is_empty() || spec.mode == "preferred" {
+                        None
+                    } else {
+                        Some(spec.mode.clone())
+                    },
+                    scale: snapped_scale,
+                    transform: Transform::from_u8(spec.transform),
+                    vrr: spec.vrr.min(2),
+                    bitdepth,
+                };
+                let id = mon.identity.mon_id(&mon.name);
+                store.monitor_preferences.insert(id, pref.clone());
+                if !mon.identity.edid_hash.is_empty() {
+                    store
+                        .monitor_preferences
+                        .insert(mon.identity.edid_hash.clone(), pref);
+                }
             }
         }
     }
 
-    if primary_monitor.is_empty() {
-        primary_monitor = enable_configs
-            .first()
+    // Normalize coordinates so bounding box top-left sits at (0, 0) (prevents negative XWayland bugs)
+    planner::normalize_positions(&mut enable_configs);
+
+    let primary_monitor = if !explicit_primary.is_empty() {
+        explicit_primary
+    } else if !origin_primary.is_empty() {
+        origin_primary
+    } else {
+        enable_configs
+            .iter()
+            .find(|c| c.mirror_source.is_none())
             .map(|c| c.name.clone())
-            .unwrap_or_else(|| "eDP-1".to_string());
-    }
+            .unwrap_or_else(|| safety::select_failsafe_monitor_name(Some(&snapshot), &[]))
+    };
+
+    // Infer projection mode & lid inhibit state accurately
+    let any_mirror = enable_configs.iter().any(|c| c.mirror_source.is_some());
+    let has_internal_enabled = enable_configs
+        .iter()
+        .any(|c| ConnectorType::from_name(&c.name) == ConnectorType::Internal);
+    let has_external_enabled = enable_configs
+        .iter()
+        .any(|c| ConnectorType::from_name(&c.name) == ConnectorType::External);
+
+    let inferred_mode = if any_mirror {
+        ProjectionMode::Mirror
+    } else if has_internal_enabled && has_external_enabled {
+        ProjectionMode::Extend
+    } else if has_external_enabled {
+        ProjectionMode::ExternalOnly
+    } else {
+        ProjectionMode::InternalOnly
+    };
+
+    let workspace_migrations = planner::compute_workspace_migrations(
+        &snapshot,
+        &store,
+        &enable_configs,
+        &disable_configs,
+        &primary_monitor,
+    );
 
     let plan = LayoutPlan {
-        mode: ProjectionMode::Extend,
+        mode: inferred_mode,
         primary_monitor,
         enable_configs,
+        workspace_migrations,
         disable_configs,
-        workspace_migrations: Vec::new(),
-        hold_lid_inhibit: false,
+        hold_lid_inhibit: has_external_enabled,
+        xwayland_zero_scaling: store.xwayland_force_zero_scaling,
     };
 
     safety::validate_plan(&plan, &snapshot)?;
-    backend::apply_layout_plan(&plan)?;
-    let _ = persistence::persist_hyprland_layout(&plan, &snapshot);
-    let _ = store.save_to_path(config_path);
 
-    Ok(())
+    // Arm 15-second Rust rollback watchdog BEFORE applying if confirmation is required!
+    let confirm_token = if require_confirm {
+        Some(manager::arm_rollback_watchdog(
+            baseline_plan.clone(),
+            plan.clone(),
+            15,
+        )?)
+    } else {
+        None
+    };
+
+    backend::set_lid_inhibit_active(plan.hold_lid_inhibit);
+    // Defer writing cold-boot `monitors_generated.lua` until confirmed when `require_confirm` is true!
+    backend::apply_layout_plan_with_options(&plan, !require_confirm, true)?;
+
+    // Post-apply sanity verification: if 0 monitors ended up active, immediately restore baseline!
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    if let Ok(post_snap) = backend::capture_snapshot_auto() {
+        if let Err(verify_err) = safety::verify_applied_state(&post_snap, &plan) {
+            eprintln!("[NexaDisplay] Post-apply verification failed ({verify_err}); reverting immediately!");
+            let _ = backend::apply_layout_plan(&baseline_plan);
+            return Err(verify_err);
+        }
+        store.record_custom_plan(&post_snap, &plan);
+    } else {
+        store.record_custom_plan(&snapshot, &plan);
+    }
+
+    let _ = store.save_to_path(config_path);
+    Ok(confirm_token)
 }

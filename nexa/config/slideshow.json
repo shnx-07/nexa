@@ -4,6 +4,8 @@
   "interval": "1m",
   "type_filter": "all",
   "apply_target": "Background",
-  "last_wallpaper": "/home/shnx/Pictures/Wallpapers/Slideshow/gruvbox-dark-japanese-robot.png",
-  "last_changed": 1795856470
+  "order": "shuffle",
+  "source": "slideshow",
+  "last_wallpaper": "/home/shnx/Pictures/Wallpapers/Slideshow/City_dark.png",
+  "last_changed": 1796233845
 }

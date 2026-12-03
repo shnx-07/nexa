@@ -41,6 +41,7 @@ pub fn replace_if_changed(target_path: &Path, content: &str) -> std::io::Result<
 }
 
 /// Resolves standard path for the generated Hyprland monitors Lua file.
+/// Prioritizes `~/.config/hypr/config/monitors_generated.lua` to match `config/monitors.lua`.
 pub fn resolve_monitors_lua_path() -> PathBuf {
     if let Ok(p) = std::env::var("NEXA_HYPR_MONITORS_LUA") {
         if !p.trim().is_empty() {
@@ -49,13 +50,14 @@ pub fn resolve_monitors_lua_path() -> PathBuf {
     }
 
     if let Ok(home) = std::env::var("HOME") {
-        let nexa_hypr = PathBuf::from(&home).join(".config/nexa/hypr/config/monitors_generated.lua");
-        if nexa_hypr.parent().map(|p| p.exists()).unwrap_or(false) {
-            return nexa_hypr;
-        }
         let std_hypr = PathBuf::from(&home).join(".config/hypr/config/monitors_generated.lua");
         if std_hypr.parent().map(|p| p.exists()).unwrap_or(false) {
             return std_hypr;
+        }
+        let nexa_hypr =
+            PathBuf::from(&home).join(".config/nexa/hypr/config/monitors_generated.lua");
+        if nexa_hypr.parent().map(|p| p.exists()).unwrap_or(false) {
+            return nexa_hypr;
         }
         return PathBuf::from(&home).join(".config/hypr/monitors_generated.lua");
     }
@@ -69,7 +71,7 @@ pub fn generate_hyprland_lua(plan: &LayoutPlan, _snapshot: &HardwareSnapshot) ->
 
     lua.push_str("-- ============================================================\n");
     lua.push_str("-- Managed by Nexa Display Subsystem. DO NOT EDIT DIRECTLY.\n");
-    lua.push_str("-- User overrides belong in ~/.config/hypr/monitors_user.lua\n");
+    lua.push_str("-- User overrides belong in ~/.config/hypr/config/monitors_user.lua\n");
     lua.push_str("-- ============================================================\n\n");
 
     let mut active_scales = Vec::new();
@@ -84,14 +86,28 @@ pub fn generate_hyprland_lua(plan: &LayoutPlan, _snapshot: &HardwareSnapshot) ->
             cfg.mode_spec.clone()
         };
 
-        lua.push_str(&format!(
-            "hl.monitor({{\n    output = \"{}\",\n    mode = \"{}\",\n    position = \"{}\",\n    scale = {},\n    transform = {}\n}})\n\n",
-            cfg.name,
-            mode_str,
-            cfg.position.to_hyprland_pos(),
-            cfg.scale,
-            cfg.transform as u8
-        ));
+        let mut fields = vec![
+            format!("    output = \"{}\"", cfg.name),
+            format!("    mode = \"{}\"", mode_str),
+            format!("    position = \"{}\"", cfg.position.to_hyprland_pos()),
+            format!("    scale = {}", cfg.scale),
+            format!("    transform = {}", cfg.transform as u8),
+            format!("    vrr = {}", cfg.vrr.min(2)),
+        ];
+
+        if cfg.bitdepth == 10 {
+            fields.push("    bitdepth = 10".to_string());
+        }
+
+        if let Some(ref src) = cfg.mirror_source {
+            if !src.is_empty() {
+                fields.push(format!("    mirror = \"{}\"", src));
+            }
+        }
+
+        lua.push_str("hl.monitor({\n");
+        lua.push_str(&fields.join(",\n"));
+        lua.push_str("\n})\n\n");
     }
 
     // 2. Disabled Outputs
@@ -102,10 +118,22 @@ pub fn generate_hyprland_lua(plan: &LayoutPlan, _snapshot: &HardwareSnapshot) ->
         ));
     }
 
-    // 3. GDK_SCALE synchronization
+    // 3. Gaming XWayland Native Pixel Accuracy + Toolkit & Cursor Scaling
+    lua.push_str("-- Gaming XWayland zero-scaling & toolkit/cursor synchronization\n");
+    lua.push_str(&format!(
+        "hl.config({{\n    xwayland = {{\n        force_zero_scaling = {}\n    }}\n}})\n",
+        if plan.xwayland_zero_scaling { "true" } else { "false" }
+    ));
+
     let gdk = calculate_gdk_scale(&active_scales);
-    lua.push_str("-- Synchronize toolkit scaling for GTK and XWayland apps\n");
-    lua.push_str(&format!("hl.env(\"GDK_SCALE\", \"{}\")\n\n", gdk));
+    let max_scale = active_scales
+        .iter()
+        .copied()
+        .fold(1.0_f32, f32::max);
+    let cursor_px = ((24.0 * max_scale).round() as u32).clamp(24, 72);
+    lua.push_str(&format!("hl.env(\"GDK_SCALE\", \"{}\")\n", gdk));
+    lua.push_str(&format!("hl.env(\"XCURSOR_SIZE\", \"{}\")\n", cursor_px));
+    lua.push_str(&format!("hl.env(\"HYPRCURSOR_SIZE\", \"{}\")\n\n", cursor_px));
 
     // 4. Hotplug Catch-All Fallback
     lua.push_str("-- Safe hotplug catch-all: unconfigured displays come up at preferred mode\n");

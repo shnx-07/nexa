@@ -141,8 +141,13 @@ pub fn run_daemon() -> Result<(), String> {
                 if let Some((event, data)) = l.trim().split_once(">>") {
                     match event {
                         "openwindow" => {
-                            let data = data.to_string();
-                            std::thread::spawn(move || binds::handle_window_opened(&data));
+                            // Fast-path: `openwindow>>ADDRESS,WORKSPACE,CLASS,TITLE`
+                            // Only spawn a worker thread if the window opened in `special:files`
+                            let ws_field = data.split(',').nth(1).unwrap_or("").trim();
+                            if ws_field.is_empty() || ws_field == "special:files" {
+                                let data = data.to_string();
+                                std::thread::spawn(move || binds::handle_window_opened(&data));
+                            }
                         }
                         "activespecial" => {
                             if data.starts_with(',') {

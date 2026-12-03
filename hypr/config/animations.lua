@@ -33,7 +33,7 @@ local home = os.getenv("HOME") or ""
 local generated = home .. "/.config/hypr/config/animations_generated.lua"
 
 if file_exists(generated) then
-	pcall(require, "config.animations_generated")
+	pcall(dofile, generated)
 else
 	local nexad = home .. "/.config/nexa/rust/target/release/nexad"
 	hl.exec_cmd(nexad .. " hypr animations sync")

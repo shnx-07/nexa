@@ -20,6 +20,7 @@ PanelWindow {
     // NEXA BAR (Supports Island, Full, Fit, Dock, Notch + 3 Lanes)
     // ============================================================
 
+    property bool isPrimaryBarInstance: true
     readonly property string barPosition: Services.BarConfig.position || "top"
     readonly property bool isVertical: barPosition === "left" || barPosition === "right"
     readonly property bool isAutohide: Services.BarConfig.autohide || false
@@ -232,12 +233,14 @@ PanelWindow {
         }
     }
     IpcHandler {
+        enabled: root.isPrimaryBarInstance
         target: "performancePopup"
         function toggle() { performancePopup.toggle(-1, -1); }
         function open() { performancePopup.toggle(-1, -1); }
     }
 
     IpcHandler {
+        enabled: root.isPrimaryBarInstance
         target: "powerPopup"
         function toggle() { powerPopup.toggle(-1, -1); }
         function open() { powerPopup.toggle(-1, -1); }
@@ -540,7 +543,9 @@ PanelWindow {
 
     Component {
         id: workspacesComp
-        WorkspaceModule.Workspace {}
+        WorkspaceModule.Workspace {
+            targetScreen: root.screen
+        }
     }
 
     Component {
@@ -869,15 +874,18 @@ PanelWindow {
                 return 0;
             }
 
-            // Constellation Rail (shown when gap animation is not active; obeys user's Decorations settings)
-            Item {
+            // Constellation Rail (loaded only when gap animation is not active and bar is not compactFit)
+            Loader {
+                id: constellationRailLoader
                 anchors.fill: parent
-                visible: !hContent.compactFit && !(Services.BarConfig.motion !== "off" && (Services.Media.isPlaying || Services.BarConfig.driftWhenSilent))
-                ConstellationRailModule.ConstellationRail {
-                    id: constellationRail
-                    anchors.fill: parent
-                    leftMargin: leftRowItem.width + NexaUI.NexaTokens.spacingLg
-                    rightMargin: Math.max(150, rightRowItem.width + NexaUI.NexaTokens.spacingLg)
+                active: !hContent.compactFit && !(Services.BarConfig.motion !== "off" && (Services.Media.isPlaying || Services.BarConfig.driftWhenSilent))
+                visible: active
+                sourceComponent: Component {
+                    ConstellationRailModule.ConstellationRail {
+                        anchors.fill: parent
+                        leftMargin: leftRowItem.width + NexaUI.NexaTokens.spacingLg
+                        rightMargin: Math.max(150, rightRowItem.width + NexaUI.NexaTokens.spacingLg)
+                    }
                 }
             }
 
@@ -910,27 +918,35 @@ PanelWindow {
                 opacity: 0.45
             }
 
-            // Ryoku Gap Animation (ParticleStream — active when motion != "off" and either music is playing or driftWhenSilent is on)
-            ParticleStream {
+            // Ryoku Gap Animation (ParticleStream — loaded only when bar is not compactFit and motion != "off")
+            Loader {
+                id: particleStreamLoader
                 anchors.fill: parent
-                active: !hContent.compactFit && Services.BarConfig.motion !== "off" && (Services.Media.isPlaying || Services.BarConfig.driftWhenSilent)
-                visible: active
-                layout: hContent
-                theme: ({
-                    seal: root.barAccent,
-                    colorsPath: "",
-                    themeNamePath: "",
-                    lastAppliedName: ""
-                })
-                mode: {
-                    const m = Services.BarConfig.motion;
-                    if (m === "stream") return 1;
-                    if (m === "surge") return 2;
-                    if (m === "bolt") return 3;
-                    if (m === "bolt2") return 4;
-                    if (m === "reactor") return 7;
-                    if (m === "quotes") return 8;
-                    return 1;
+                active: !hContent.compactFit && Services.BarConfig.motion !== "off"
+                visible: active && (Services.Media.isPlaying || Services.BarConfig.driftWhenSilent)
+                sourceComponent: Component {
+                    ParticleStream {
+                        anchors.fill: parent
+                        active: !hContent.compactFit && Services.BarConfig.motion !== "off" && (Services.Media.isPlaying || Services.BarConfig.driftWhenSilent)
+                        visible: active
+                        layout: hContent
+                        theme: ({
+                            seal: root.barAccent,
+                            colorsPath: "",
+                            themeNamePath: "",
+                            lastAppliedName: ""
+                        })
+                        mode: {
+                            const m = Services.BarConfig.motion;
+                            if (m === "stream") return 1;
+                            if (m === "surge") return 2;
+                            if (m === "bolt") return 3;
+                            if (m === "bolt2") return 4;
+                            if (m === "reactor") return 7;
+                            if (m === "quotes") return 8;
+                            return 1;
+                        }
+                    }
                 }
             }
 

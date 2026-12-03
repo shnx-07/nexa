@@ -23,6 +23,12 @@ pub struct WallpaperSettings {
     pub idle_pause_seconds: u32, // 0 = disabled, or 30, 60, 120, 300
     #[serde(default = "default_auto_theme")]
     pub auto_theme: bool,
+    /// Multi-monitor Matugen theme policy:
+    /// - `"primary"` (default): only wallpaper changes on Primary / All Screens regenerate system colors
+    /// - `"last_changed"`: every wallpaper change regenerates system colors
+    /// - `"off"`: disable automatic Matugen extraction
+    #[serde(default = "default_matugen_policy")]
+    pub matugen_monitor_policy: String,
     #[serde(default = "default_recursive_scan")]
     pub recursive_scan: bool,
     #[serde(default = "default_sort")]
@@ -54,6 +60,9 @@ fn default_video_volume() -> u32 {
 fn default_auto_theme() -> bool {
     true
 }
+fn default_matugen_policy() -> String {
+    "primary".to_string()
+}
 fn default_recursive_scan() -> bool {
     true
 }
@@ -78,6 +87,7 @@ impl Default for WallpaperSettings {
             video_volume: default_video_volume(),
             idle_pause_seconds: 0,
             auto_theme: default_auto_theme(),
+            matugen_monitor_policy: default_matugen_policy(),
             recursive_scan: default_recursive_scan(),
             default_sort: default_sort(),
             close_on_apply: default_close_on_apply(),
@@ -115,8 +125,20 @@ pub fn save_settings(cfg: &WallpaperSettings) -> Result<(), String> {
     crate::core::fs_utils::atomic_write(&path, json)
 }
 
-/// Lists connected monitor names via `hyprctl monitors -j` or `skwd-paper-v2 outputs`.
+/// Lists connected monitor names via native Hyprland IPC snapshot (zero shell/hyprctl spawn).
 pub fn list_monitors() -> Vec<String> {
+    if let Ok(snap) = crate::display::backend::capture_snapshot_auto() {
+        let names: Vec<String> = snap
+            .monitors
+            .into_iter()
+            .filter(|m| m.connected_in_drm && !m.is_ghost)
+            .map(|m| m.name)
+            .collect();
+        if !names.is_empty() {
+            return names;
+        }
+    }
+
     let mut names = Vec::new();
     if let Ok(out) = Command::new("hyprctl").args(["monitors", "-j"]).output() {
         if let Ok(arr) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) {
@@ -316,6 +338,29 @@ pub fn handle_settings_cli(args: &[String]) {
                 );
             }
             println!("{{\"success\":true}}");
+        }
+        "set-matugen-policy" => {
+            let policy = match args.get(1).map(|s| s.to_ascii_lowercase()) {
+                Some(ref p) if matches!(p.as_str(), "primary" | "last_changed" | "off") => {
+                    p.clone()
+                }
+                _ => {
+                    eprintln!("Usage: nexad wallpaper settings set-matugen-policy <primary|last_changed|off>");
+                    return;
+                }
+            };
+            let mut cfg = load_settings();
+            cfg.matugen_monitor_policy = policy.clone();
+            if policy == "off" {
+                cfg.auto_theme = false;
+            } else {
+                cfg.auto_theme = true;
+            }
+            if let Err(e) = save_settings(&cfg) {
+                eprintln!("Failed to save matugen policy: {e}");
+            } else {
+                println!("{{\"success\":true,\"matugen_monitor_policy\":\"{policy}\"}}");
+            }
         }
         other => {
             eprintln!("Unknown wallpaper settings subcommand: {other}");

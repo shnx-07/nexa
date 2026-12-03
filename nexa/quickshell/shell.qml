@@ -14,6 +14,7 @@ import "modules/dock" as DockModule
 import "modules/desktopWidgets" as DesktopWidgetsModule
 import "modules/recorder" as RecorderModule
 import "modules/search" as SearchModule
+import "modules/display" as DisplayModule
 import "services" as Services
 import "NewNexaUI" as NexaUI
 
@@ -48,6 +49,8 @@ ShellRoot {
     DesktopWidgetsModule.DesktopWidgets {}
     RecorderModule.RecordPill {}
     SearchModule.SearchCenter {}
+    DisplayModule.MonitorIdentifyOverlay {}
+    DisplayModule.DisplayProjectionOsd {}
 
     Process {
         id: notificationDaemonStartup
@@ -149,7 +152,16 @@ ShellRoot {
     }
     
 
-    TopBar {}
+    Variants {
+        model: Quickshell.screens
+        delegate: TopBar {
+            required property var modelData
+            readonly property int screenIndex: Math.max(0, Quickshell.screens.indexOf(modelData))
+            screen: modelData
+            isPrimaryBarInstance: screenIndex === 0
+            visible: Services.BarConfig.multiMonitorMode !== "primary" || screenIndex === 0
+        }
+    }
 
     Island {
         id: dynamicIsland
@@ -182,13 +194,37 @@ ShellRoot {
         source: "modules/appLauncher/AppLauncherCenter.qml"
     }
 
+    // WallpaperView loads on first open (saves ~350MB RAM until used) and stays warm once opened
+    Timer {
+        id: wallpaperPreloadTimer
+        interval: 3200
+        running: false
+        repeat: false
+        onTriggered: {
+            if (!wallpaperLoader.active) {
+                wallpaperLoader.asynchronous = true
+                wallpaperLoader.active = true
+            }
+        }
+    }
+
     Loader {
         id: wallpaperLoader
         active: false
+        asynchronous: false
+        property string pendingMonitor: ""
+        property bool pendingOpenOnLoad: false
         source: "modules/wallpaper/WallpaperView.qml"
         onLoaded: {
             if (item) {
-                item.visible = true
+                if (wallpaperLoader.pendingMonitor !== "") {
+                    item.overrideMonitorTarget = wallpaperLoader.pendingMonitor
+                    wallpaperLoader.pendingMonitor = ""
+                }
+                if (wallpaperLoader.pendingOpenOnLoad) {
+                    wallpaperLoader.pendingOpenOnLoad = false
+                    item.visible = true
+                }
             }
         }
     }
@@ -199,15 +235,13 @@ ShellRoot {
         description: "Toggle NEXA wallpaper picker"
 
         onPressed: {
-            if (!wallpaperLoader.active) {
+            wallpaperPreloadTimer.stop()
+            if (!wallpaperLoader.item) {
+                wallpaperLoader.asynchronous = false
+                wallpaperLoader.pendingOpenOnLoad = true
                 wallpaperLoader.active = true
-            } else if (wallpaperLoader.item) {
-                wallpaperLoader.item.visible = !wallpaperLoader.item.visible
-                if (!wallpaperLoader.item.visible) {
-                    wallpaperLoader.active = false
-                }
             } else {
-                wallpaperLoader.active = false
+                wallpaperLoader.item.visible = !wallpaperLoader.item.visible
             }
         }
     }
@@ -215,30 +249,41 @@ ShellRoot {
     IpcHandler {
         target: "wallpaper"
         function toggle() {
-            if (!wallpaperLoader.active) {
+            wallpaperPreloadTimer.stop()
+            if (!wallpaperLoader.item) {
+                wallpaperLoader.asynchronous = false
+                wallpaperLoader.pendingOpenOnLoad = true
                 wallpaperLoader.active = true
-            } else if (wallpaperLoader.item) {
-                wallpaperLoader.item.visible = !wallpaperLoader.item.visible
-                if (!wallpaperLoader.item.visible) {
-                    wallpaperLoader.active = false
-                }
             } else {
-                wallpaperLoader.active = false
+                wallpaperLoader.item.visible = !wallpaperLoader.item.visible
             }
         }
         function open() {
-            if (!wallpaperLoader.active) {
+            wallpaperPreloadTimer.stop()
+            if (!wallpaperLoader.item) {
+                wallpaperLoader.asynchronous = false
+                wallpaperLoader.pendingOpenOnLoad = true
                 wallpaperLoader.active = true
-            } else if (wallpaperLoader.item) {
+            } else {
                 wallpaperLoader.item.visible = true
-                wallpaperLoader.item.forceActiveFocus()
+            }
+        }
+        function openForMonitor(monName: string) {
+            wallpaperPreloadTimer.stop()
+            if (!wallpaperLoader.item) {
+                wallpaperLoader.asynchronous = false
+                wallpaperLoader.pendingMonitor = monName
+                wallpaperLoader.pendingOpenOnLoad = true
+                wallpaperLoader.active = true
+            } else {
+                wallpaperLoader.item.overrideMonitorTarget = monName
+                wallpaperLoader.item.visible = true
             }
         }
         function close() {
             if (wallpaperLoader.item) {
                 wallpaperLoader.item.visible = false
             }
-            wallpaperLoader.active = false
         }
     }
 
@@ -247,12 +292,19 @@ ShellRoot {
         visible: false
         onVisibleChanged: {
             if (visible) {
-                wallpaperLoader.active = true
+                wallpaperPreloadTimer.stop()
+                if (!wallpaperLoader.item) {
+                    wallpaperLoader.asynchronous = false
+                    wallpaperLoader.pendingOpenOnLoad = true
+                    wallpaperLoader.active = true
+                } else {
+                    wallpaperLoader.item.visible = true
+                }
             }
         }
         function forceActiveFocus() {
             if (wallpaperLoader.item) {
-                wallpaperLoader.item.forceActiveFocus()
+                wallpaperLoader.item.visible = true
             }
         }
     }
@@ -262,7 +314,6 @@ ShellRoot {
         ignoreUnknownSignals: true
         function onVisibleChanged() {
             if (wallpaperLoader.item && !wallpaperLoader.item.visible) {
-                wallpaperLoader.active = false
                 wallpaperView.visible = false
             }
         }
@@ -275,16 +326,6 @@ ShellRoot {
         onLoaded: {
             if (item) {
                 item.openClipboard()
-            }
-        }
-    }
-
-    Connections {
-        target: clipboardLoader.item
-        ignoreUnknownSignals: true
-        function onWindowAliveChanged() {
-            if (clipboardLoader.item && !clipboardLoader.item.windowAlive) {
-                clipboardLoader.active = false
             }
         }
     }
@@ -315,15 +356,20 @@ ShellRoot {
         }
     }
 
-    // Settings is loaded on-demand when requested via IPC or shortcut
+    // Preload Settings & Controls asynchronously after desktop settles so first open is 0ms
     Timer {
         id: settingsPreloadTimer
-        interval: 1500
-        running: false
+        interval: 2200
+        running: true
         repeat: false
         onTriggered: {
             if (!settingsLoader.active) {
+                settingsLoader.asynchronous = true
                 settingsLoader.active = true
+            }
+            if (!controlsLoader.active) {
+                controlsLoader.asynchronous = true
+                controlsLoader.active = true
             }
         }
     }
@@ -331,6 +377,7 @@ ShellRoot {
     Loader {
         id: settingsLoader
         active: false
+        asynchronous: false
         source: "modules/settings/SettingsWindow.qml"
         property var pendingAction: null
 
@@ -338,17 +385,6 @@ ShellRoot {
             if (item && pendingAction) {
                 pendingAction()
                 pendingAction = null
-            }
-        }
-    }
-
-    Connections {
-        target: settingsLoader.item
-        ignoreUnknownSignals: true
-        function onWindowAliveChanged() {
-            if (settingsLoader.item && !settingsLoader.item.windowAlive) {
-                settingsLoader.active = false
-                if (typeof gc === "function") gc()
             }
         }
     }
@@ -361,6 +397,7 @@ ShellRoot {
             if (settingsLoader.item) {
                 settingsLoader.item.openWindow(tabName || "")
             } else {
+                settingsLoader.asynchronous = false
                 settingsLoader.pendingAction = function() {
                     if (settingsLoader.item) settingsLoader.item.openWindow(tabName || "")
                 }
@@ -393,6 +430,7 @@ ShellRoot {
             if (settingsLoader.item) {
                 settingsLoader.item.toggleWindow()
             } else {
+                settingsLoader.asynchronous = false
                 settingsLoader.pendingAction = function() {
                     if (settingsLoader.item) settingsLoader.item.openWindow()
                 }
@@ -409,6 +447,7 @@ ShellRoot {
             if (settingsLoader.item) {
                 settingsLoader.item.openWindow(tabName || "lock")
             } else {
+                settingsLoader.asynchronous = false
                 settingsLoader.pendingAction = function() {
                     if (settingsLoader.item) settingsLoader.item.openWindow(tabName || "lock")
                 }
@@ -441,6 +480,7 @@ ShellRoot {
             if (settingsLoader.item) {
                 settingsLoader.item.toggleWindow()
             } else {
+                settingsLoader.asynchronous = false
                 settingsLoader.pendingAction = function() {
                     if (settingsLoader.item) settingsLoader.item.openWindow("lock")
                 }
@@ -476,6 +516,7 @@ ShellRoot {
     Loader {
         id: controlsLoader
         active: false
+        asynchronous: false
         source: "modules/controls/ControlsWindow.qml"
         property var pendingAction: null
 
@@ -487,17 +528,6 @@ ShellRoot {
         }
     }
 
-    Connections {
-        target: controlsLoader.item
-        ignoreUnknownSignals: true
-        function onWindowAliveChanged() {
-            if (controlsLoader.item && !controlsLoader.item.windowAlive) {
-                controlsLoader.active = false
-                if (typeof gc === "function") gc()
-            }
-        }
-    }
-
     IpcHandler {
         target: "controls"
 
@@ -505,7 +535,7 @@ ShellRoot {
             if (controlsLoader.item) {
                 controlsLoader.item.open()
             } else {
-                controlsLoader.active = false
+                controlsLoader.asynchronous = false
                 controlsLoader.pendingAction = function() {
                     if (controlsLoader.item) controlsLoader.item.open()
                 }
@@ -523,7 +553,7 @@ ShellRoot {
             if (controlsLoader.item) {
                 controlsLoader.item.toggle()
             } else {
-                controlsLoader.active = false
+                controlsLoader.asynchronous = false
                 controlsLoader.pendingAction = function() {
                     if (controlsLoader.item) controlsLoader.item.open()
                 }

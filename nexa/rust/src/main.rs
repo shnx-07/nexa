@@ -236,6 +236,12 @@ fn main() {
                                     i += 1;
                                 }
                             }
+                            "--monitor" | "--output" | "-o" => {
+                                if i + 1 < args.len() {
+                                    monitor = Some(args[i + 1].as_str());
+                                    i += 1;
+                                }
+                            }
                             m if !m.starts_with("--") => monitor = Some(m),
                             _ => {}
                         }
@@ -731,7 +737,23 @@ fn main() {
                 return;
             }
             match args[2].as_str() {
-                "capture" => screenshot::capture(),
+                "capture" => {
+                    let mut monitor: Option<&str> = Some("focused");
+                    let mut i = 3;
+                    while i < args.len() {
+                        match args[i].as_str() {
+                            "--all" | "--desktop" => monitor = Some("all"),
+                            "--monitor" | "-o" if i + 1 < args.len() => {
+                                monitor = Some(args[i + 1].as_str());
+                                i += 1;
+                            }
+                            m if !m.starts_with("--") => monitor = Some(m),
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                    screenshot::capture_with_options(monitor);
+                }
                 _ => print_usage(),
             }
         }
@@ -742,7 +764,23 @@ fn main() {
                 return;
             }
             match args[2].as_str() {
-                "capture" => snipping::capture(),
+                "capture" => {
+                    let mut monitor: Option<&str> = None;
+                    let mut i = 3;
+                    while i < args.len() {
+                        match args[i].as_str() {
+                            "--all" => monitor = Some("all"),
+                            "--focused" => monitor = Some("focused"),
+                            "--monitor" | "-o" if i + 1 < args.len() => {
+                                monitor = Some(args[i + 1].as_str());
+                                i += 1;
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                    snipping::capture_with_options(monitor);
+                }
                 _ => print_usage(),
             }
         }
@@ -758,12 +796,32 @@ fn main() {
                 print_usage();
                 return;
             }
+            let mut monitor: Option<&str> = None;
+            let mut region: Option<&str> = None;
+            let mut i = 3;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--monitor" | "-o" if i + 1 < args.len() => {
+                        monitor = Some(args[i + 1].as_str());
+                        i += 1;
+                    }
+                    "--region" | "-g" if i + 1 < args.len() => {
+                        region = Some(args[i + 1].as_str());
+                        i += 1;
+                    }
+                    "--slurp" => {
+                        region = Some("slurp");
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
             match args[2].as_str() {
-                "start" => recorder::start(),
+                "start" => recorder::start_with_options(monitor, region),
                 "pause" => recorder::pause(),
                 "resume" => recorder::resume(),
                 "stop" => recorder::stop(),
-                "toggle" => recorder::toggle(),
+                "toggle" => recorder::toggle_with_options(monitor, region),
                 "status" => recorder::status(),
                 _ => print_usage(),
             }

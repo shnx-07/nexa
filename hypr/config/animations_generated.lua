@@ -16,3 +16,24 @@ hl.curve("nexa_slidefade", { type = "bezier", points = { { 0.16, 1.0 }, { 0.3, 1
 hl.curve("nexa_gentle", { type = "bezier", points = { { 0.25, 1.0 }, { 0.5, 1.0 } } })
 hl.curve("nexa_pop", { type = "bezier", points = { { 0.34, 1.56 }, { 0.64, 1.0 } } })
 
+-- Active Profile: snappy
+hl.config({ animations = { enabled = true } })
+hl.curve("nexa_snappy", { type = "bezier", points = { { 0.2, 0.9 }, { 0.1, 1.0 } } })
+hl.animation({ leaf = "workspaces", enabled = true, speed = 2.4, bezier = "nexa_snappy", style = "slide" })
+hl.animation({ leaf = "workspacesIn", enabled = true, speed = 2.4, bezier = "nexa_snappy", style = "slide" })
+hl.animation({ leaf = "workspacesOut", enabled = true, speed = 2.4, bezier = "nexa_snappy", style = "slide" })
+hl.animation({ leaf = "windows", enabled = true, speed = 2.2, bezier = "nexa_snappy", style = "popin 90%" })
+hl.animation({ leaf = "windowsIn", enabled = true, speed = 2.2, bezier = "nexa_snappy", style = "popin 90%" })
+hl.animation({ leaf = "windowsOut", enabled = true, speed = 1.8, bezier = "nexa_snappy", style = "popin 90%" })
+hl.animation({ leaf = "windowsMove", enabled = true, speed = 2.5, bezier = "nexa_snappy" })
+hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 2.4, bezier = "nexa_snappy", style = "slidevert" })
+hl.animation({ leaf = "layers", enabled = true, speed = 2.0, bezier = "nexa_snappy", style = "popin 95%" })
+hl.animation({ leaf = "fade", enabled = true, speed = 1.8, bezier = "nexa_snappy" })
+hl.animation({ leaf = "border", enabled = true, speed = 2.0, bezier = "nexa_snappy" })
+
+-- User Defined Custom Curves
+hl.curve("nexa_bouncy", { type = "bezier", points = { { 0.100, 1.500 }, { 0.200, 1.000 } } })
+hl.curve("nexa_fluid", { type = "bezier", points = { { 0.250, 0.100 }, { 0.250, 1.000 } } })
+hl.curve("nexa_snappy", { type = "bezier", points = { { 0.450, 0.000 }, { 0.250, 1.000 } } })
+hl.curve("nexa_slidefade", { type = "bezier", points = { { 0.340, 1.500 }, { 0.640, 1.000 } } })
+
