@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../Singletons"
+import "../../../NewNexaUI" as NexaUI
 
 // A scratch pad that rides the wallpaper: a wrapping TextEdit over a faint
 // plate, ink resolved against the tone under the widget the way the clock faces
@@ -81,10 +82,10 @@ Item {
     // below the content and drags.
     Rectangle {
         anchors.fill: parent
-        radius: 18 * root.s
-        color: Qt.rgba(root.plateInk.r, root.plateInk.g, root.plateInk.b, 0.26)
-        border.width: 1
-        border.color: Qt.rgba(root.plateInk.r, root.plateInk.g, root.plateInk.b, 0.5)
+        radius: NexaUI.NexaTokens.radiusLg * root.s
+        color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surface, 0.88)
+        border.width: NexaUI.NexaTokens.borderThin
+        border.color: NexaUI.NexaColors.border
     }
 
     // A non-interactive viewport: it clips and follows the caret without ever

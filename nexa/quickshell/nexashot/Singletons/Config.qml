@@ -30,7 +30,7 @@ Singleton {
     signal loaded()
 
     readonly property string dir: (Quickshell.env("XDG_CONFIG_HOME")
-        || (Quickshell.env("HOME") + "/.config")) + "/nexa"
+        || (Quickshell.env("HOME") + "/.config")) + "/nexa/config"
     readonly property string path: dir + "/nexashot.json"
 
     property bool dirReady: false

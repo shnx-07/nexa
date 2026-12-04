@@ -13,14 +13,14 @@ Item {
     property color color: NexaUI.NexaColors.primary
     property real gain: 1.0
 
-    property bool mirrored: true
-    property real curve: 1.25
+    property bool mirrored: false
+    property real curve: 0.75
     property bool interpolate: true
-    property real threshold: 0.03
-    property real gamma: 1.15
+    property real threshold: 0.015
+    property real gamma: 1.05
 
-    property real rise: 0.65
-    property real fall: 0.35
+    property real rise: 0.45
+    property real fall: 0.20
 
     property real maxLength: vertical ? width : height
     property real spacing: 4
@@ -115,7 +115,9 @@ Item {
             }
         } else {
             for (let i = 0; i < n; i++) {
-                target[i] = mapped[i];
+                const prev = i > 0 ? mapped[i - 1] : mapped[i];
+                const next = i < n - 1 ? mapped[i + 1] : mapped[i];
+                target[i] = prev * 0.12 + mapped[i] * 0.76 + next * 0.12;
             }
         }
 
@@ -157,7 +159,7 @@ Item {
             const n = root.levelCount;
             const target = root._targetBuf;
             const cur = root._curBuf;
-            const dtRatio = frameTime / 0.016;
+            const dtRatio = Math.min(3.0, Math.max(0.1, frameTime / 0.016667));
             const r = 1.0 - Math.pow(1.0 - root.rise, dtRatio);
             const f = 1.0 - Math.pow(1.0 - root.fall, dtRatio);
             let moving = false;
@@ -167,7 +169,7 @@ Item {
                 const t = target[i];
                 let c = cur[i];
                 const diff = t - c;
-                if (diff > 0.001 || diff < -0.001) {
+                if (diff > 0.0002 || diff < -0.0002) {
                     c += diff * (diff > 0.0 ? r : f);
                     moving = true;
                 } else {

@@ -94,7 +94,7 @@ Item {
         Rectangle {
             radius: Theme.radiusWidget * root.s
             color: Qt.rgba(Theme.surface.r, Theme.surface.g, Theme.surface.b, hover.hovered ? 0.65 : 0.52)
-            border.width: 1
+            border.width: NexaUI.NexaTokens.borderThin
             border.color: Theme.line
         }
     }
@@ -135,7 +135,7 @@ Item {
             y: 0
             width: root.coverSize
             height: root.coverSize
-            radius: 10 * root.s
+            radius: NexaUI.NexaTokens.radiusMd * root.s
             source: root.artSource
             plate: Theme.tile
             ink: root.dim
@@ -148,7 +148,7 @@ Item {
             y: cover.height - height - 8 * root.s
             width: pulse.implicitWidth + 14 * root.s
             height: 20 * root.s
-            radius: height / 2
+            radius: NexaUI.NexaTokens.nexaRounding === 0 ? 0 : (height / 2)
             color: Qt.rgba(0, 0, 0, 0.42)
             MusicPulse {
                 id: pulse

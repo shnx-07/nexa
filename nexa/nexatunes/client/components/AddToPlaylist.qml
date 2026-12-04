@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Effects
 import "../Singletons"
 import "../"
+import "../lib/ids.js" as Ids
 
 // The "Add to playlist" picker, ported from AddToPlaylist.svelte. A reusable overlay any surface can
 // raise with open(songs): it fills its parent, blurs the page behind it once on open (spec §9) under
@@ -51,8 +52,8 @@ Item {
         Daemon.call("get_library")
             .then((p) => {
                 root.playlists = (p || []).filter((i) => i.kind === "playlist"
-                    && i.id !== "NEXATUNES_ON_REPEAT" && i.id !== "NEXATUNES_RECENTLY_PLAYED"
-                    && i.id !== "NEXATUNES_REDISCOVER" && i.id !== "VLLM");
+                    && i.id !== Ids.ON_REPEAT && i.id !== Ids.RECENTLY_PLAYED
+                    && i.id !== Ids.REDISCOVER && i.id !== "VLLM");
                 root.loading = false;
             })
             .catch((e) => {
@@ -66,7 +67,7 @@ Item {
         root.close();
         if (!list.length)
             return;
-        var isLocal = String(pl.id).indexOf("NEXATUNES_LOCAL_PLAYLIST:") === 0;
+        var isLocal = String(pl.id).indexOf(Ids.LOCAL_PLAYLIST) === 0;
         var added = 0;
         var chain = Promise.resolve();
         for (var i = 0; i < list.length; i++) {

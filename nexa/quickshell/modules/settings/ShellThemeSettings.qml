@@ -127,7 +127,7 @@ Item {
         root.isDirty = false;
     }
 
-    function saveAll() {
+    function saveAll(skipShapes) {
         // 1. Build ui.json payload
         var uiData = {
             font_scale: root.fontScaleVal,
@@ -149,17 +149,19 @@ Item {
         };
         var uiStr = JSON.stringify(uiData, null, 2);
 
-        // 2. Build shapes.json patch
-        var shapeUpdate = "mkdir -p ~/.config/nexa/config && jq '.nexa_rounding = " + root.shellRadius + " | .border_size = " + root.shellBorder + "' " + root.shapesPath + " > " + root.shapesPath + ".tmp && mv " + root.shapesPath + ".tmp " + root.shapesPath + " 2>/dev/null || true";
+        // 2. Build shapes.json patch (skipped when WindowManagerSettings.saveConfig() writes it)
+        var shapeUpdate = "mkdir -p ~/.config/nexa/config && jq '.nexa_rounding = " + root.shellRadius + " | .border_size = " + root.shellBorder + "' " + root.shapesPath + " > " + root.shapesPath + ".tmp.$$ && mv " + root.shapesPath + ".tmp.$$ " + root.shapesPath + " 2>/dev/null || true";
 
         // 3. Build island.json patch
-        var islandUpdate = "mkdir -p ~/.config/nexa/config && jq '.rounding = " + root.islandRadius + "' " + root.islandPath + " > " + root.islandPath + ".tmp && mv " + root.islandPath + ".tmp " + root.islandPath + " 2>/dev/null || true";
+        var islandUpdate = "mkdir -p ~/.config/nexa/config && jq '.rounding = " + root.islandRadius + "' " + root.islandPath + " > " + root.islandPath + ".tmp.$$ && mv " + root.islandPath + ".tmp.$$ " + root.islandPath + " 2>/dev/null || true";
 
         // Write files asynchronously
-        persistProc.command = [
-            "bash", "-c",
-            "mkdir -p ~/.config/nexa/config && echo '" + uiStr.replace(/'/g, "'\\''") + "' > " + root.uiConfigPath + " && " + shapeUpdate + " && " + islandUpdate
-        ];
+        var cmdStr = "mkdir -p ~/.config/nexa/config && echo '" + uiStr.replace(/'/g, "'\\''") + "' > " + root.uiConfigPath;
+        if (!skipShapes) {
+            cmdStr += " && " + shapeUpdate;
+        }
+        cmdStr += " && " + islandUpdate;
+        persistProc.command = ["bash", "-c", cmdStr];
         persistProc.running = true;
 
         root.originalSnapshot = root.captureSnapshot();

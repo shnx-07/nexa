@@ -30,7 +30,7 @@ impl Default for VisualizerFrame {
             amp: 0.0,
             speed: 1.0,
             wave_profile: vec![0.0; 12],
-            bars: vec![0.0; 24],
+            bars: vec![0.0; 48],
         }
     }
 }
@@ -78,7 +78,7 @@ pub fn run_stream() {
     let mut bass_ema: f32 = 0.0;
     let mut wave_amp: f32 = 0.0;
     let mut silent_frames: u32 = 0;
-    let mut smoothed_bars = vec![0.0f32; 24];
+    let mut smoothed_bars = vec![0.0f32; 48];
     let mut smoothed_wave = vec![0.0f32; 12];
 
     loop {
@@ -120,18 +120,24 @@ pub fn run_stream() {
             continue;
         }
 
-        // Parse raw values with Ryoku's power-law acoustic curve (pow 0.72)
-        // This brings out quiet details and prevents loud peaks from flattening/clipping
-        let mut raw_bins = Vec::with_capacity(40);
+        // Parse raw mono spectrum bins (low -> mid -> high) with acoustic curve
+        // and gentle high-frequency tilt compensation so vocals & hi-hats read clearly
+        let mut raw_bins = Vec::with_capacity(64);
         let mut total_raw: f32 = 0.0;
+        let parts: Vec<&str> = trimmed.split(';').filter(|p| !p.is_empty()).collect();
+        let bin_total = parts.len().max(1);
 
-        for part in trimmed.split(';') {
-            if part.is_empty() {
-                continue;
-            }
+        for (idx, part) in parts.into_iter().enumerate() {
             if let Ok(val) = part.parse::<u16>() {
                 let norm = (val as f32 / 1000.0).clamp(0.0, 1.0);
-                let curved = (norm.powf(0.72) * 1.6).clamp(0.0, 1.0);
+                let freq_frac = if bin_total > 1 {
+                    idx as f32 / (bin_total - 1) as f32
+                } else {
+                    0.0
+                };
+                // Natural music rolls off ~3-6 dB/oct; gentle tilt keeps vocals & treble balanced with bass
+                let eq_tilt = 1.0 + 0.32 * freq_frac;
+                let curved = (norm.powf(0.78) * 1.45 * eq_tilt).clamp(0.0, 1.0);
                 raw_bins.push(curved);
                 total_raw += curved;
             }
@@ -163,7 +169,7 @@ pub fn run_stream() {
                         amp: (wave_amp * 100.0).round() / 100.0,
                         speed: 1.0,
                         wave_profile: vec![0.0; 12],
-                        bars: vec![0.0; 24],
+                        bars: vec![0.0; 48],
                     };
                     if let Ok(json) = serde_json::to_string(&idle) {
                         let _ = writeln!(out, "{json}");
@@ -177,14 +183,14 @@ pub fn run_stream() {
             silent_frames = 0;
         }
 
-        // Frequency band split:
-        // Sub-bass & Bass (first 25% of bins)
-        let bass_count = (raw_bins.len() / 4).max(1);
+        // Frequency band split (mono 30 Hz - 18 kHz logarithmic bins):
+        // Sub-bass & Bass (~30-250 Hz: first ~33% of log bins)
+        let bass_count = (raw_bins.len() / 3).max(1);
         let bass_sum: f32 = raw_bins[0..bass_count].iter().sum();
         let bass = (bass_sum / bass_count as f32).clamp(0.0, 1.0);
 
-        // Mids & Vocals (next 40% of bins)
-        let mid_end = (bass_count + (raw_bins.len() * 4 / 10)).min(raw_bins.len());
+        // Mids & Vocals (~250 Hz - 4 kHz: next ~44% of log bins)
+        let mid_end = (bass_count + (raw_bins.len() * 44 / 100)).min(raw_bins.len());
         let mid_count = mid_end - bass_count;
         let mid_sum: f32 = if mid_count > 0 { raw_bins[bass_count..mid_end].iter().sum() } else { 0.0 };
         let mid = if mid_count > 0 { (mid_sum / mid_count as f32).clamp(0.0, 1.0) } else { 0.0 };
@@ -217,37 +223,49 @@ pub fn run_stream() {
         // Dynamic bead drift speed multiplier
         let speed = 1.0 + (energy * 0.70).clamp(0.0, 0.70);
 
-        // Resample down to 24 smooth bars using Ryoku's Asymmetric Attack/Decay Easing
-        // (fast attack for crisp transients, exponential decay for silky glide)
-        let target_bars_count = 24;
+        // Resample to 48 high-precision bars (Bass left -> Vocals middle -> Treble right)
+        // with linear interpolation and fluid asymmetric attack/decay (no 0.01 stair-stepping)
+        let target_bars_count = 48;
         let mut bars = Vec::with_capacity(target_bars_count);
-        let step = raw_bins.len() as f32 / target_bars_count as f32;
+        let last_src = raw_bins.len().saturating_sub(1) as f32;
         for i in 0..target_bars_count {
-            let idx = ((i as f32 * step) as usize).min(raw_bins.len().saturating_sub(1));
-            let target = raw_bins[idx];
+            let pos = if target_bars_count > 1 {
+                (i as f32 / (target_bars_count - 1) as f32) * last_src
+            } else {
+                0.0
+            };
+            let i0 = (pos.floor() as usize).min(raw_bins.len().saturating_sub(1));
+            let i1 = (i0 + 1).min(raw_bins.len().saturating_sub(1));
+            let frac = pos - i0 as f32;
+            let interp = raw_bins[i0] * (1.0 - frac) + raw_bins[i1] * frac;
+            let prev_bin = raw_bins[i0.saturating_sub(1)];
+            let next_bin = raw_bins[(i1 + 1).min(raw_bins.len().saturating_sub(1))];
+            let target = prev_bin * 0.12 + interp * 0.76 + next_bin * 0.12;
+
             let cur = smoothed_bars[i];
             let eased = if target > cur {
-                cur * 0.25 + target * 0.75
+                cur * 0.42 + target * 0.58
             } else {
-                cur * 0.88 + target * 0.12
+                cur * 0.82 + target * 0.18
             };
             smoothed_bars[i] = eased;
-            bars.push((eased * 100.0).round() / 100.0);
+            bars.push((eased * 10000.0).round() / 10000.0);
         }
 
-        // 12 dynamic wave profile nodes with fluid smoothing
+        // 12 dynamic wave profile nodes spanning the full spectrum with fluid smoothing
         let mut wave_profile = Vec::with_capacity(12);
         for i in 0..12 {
-            let sample_idx = (i * 2).min(raw_bins.len().saturating_sub(1));
-            let target = (raw_bins[sample_idx] * 0.8 + 0.1).clamp(0.0, 1.0);
+            let sample_idx = ((i as f32 / 11.0) * last_src).round() as usize;
+            let sample_idx = sample_idx.min(raw_bins.len().saturating_sub(1));
+            let target = (raw_bins[sample_idx] * 0.85 + 0.08).clamp(0.0, 1.0);
             let cur = smoothed_wave[i];
             let eased = if target > cur {
-                cur * 0.30 + target * 0.70
+                cur * 0.38 + target * 0.62
             } else {
-                cur * 0.85 + target * 0.15
+                cur * 0.84 + target * 0.16
             };
             smoothed_wave[i] = eased;
-            wave_profile.push((eased * 100.0).round() / 100.0);
+            wave_profile.push((eased * 10000.0).round() / 10000.0);
         }
 
         let frame = VisualizerFrame {

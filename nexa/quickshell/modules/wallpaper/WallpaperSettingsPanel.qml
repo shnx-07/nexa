@@ -9,7 +9,7 @@ Item {
     visible: false
     z: 90
 
-    required property var wallpaperView
+    property var wallpaperView: null
 
     // "general" | "presets" | "transitions" | "media" | "slideshow" | "theme"
     property string activePage: "general"

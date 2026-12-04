@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../Singletons"
 import "../"
+import "../lib/ids.js" as Ids
 
 // The library Songs tab, ported from LibrarySongs.svelte: the account's saved songs, which browse
 // like a playlist (FEmusic_liked_videos). One get_playlist + get_playlist_more on the scroll
@@ -14,7 +15,7 @@ Item {
     // Signed in to YouTube Music: its liked videos. Otherwise the device's own Liked Songs,
     // the local playlist the heart writes to (the daemon's LIKED_SONGS_ID).
     readonly property bool youtubeLibrary: !!(Playback.auth && Playback.auth.signedIn)
-    readonly property string songsId: root.youtubeLibrary ? "FEmusic_liked_videos" : "NEXATUNES_LOCAL_PLAYLIST:liked"
+    readonly property string songsId: root.youtubeLibrary ? "FEmusic_liked_videos" : (Ids.LOCAL_PLAYLIST + "liked")
     readonly property string sourceName: root.youtubeLibrary ? "Your songs" : "Liked Songs"
     onSongsIdChanged: root.load()
 
@@ -23,6 +24,8 @@ Item {
         target: Daemon
         function onEvent(name: string, data: var): void {
             if (name === "library-changed" && data && data.id === root.songsId)
+                root.load();
+            else if (name === "rating" && root.started)
                 root.load();
         }
     }

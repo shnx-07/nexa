@@ -8,6 +8,7 @@ import "../visualizer/Singletons" as VizCfg
 
 Item {
     id: root
+    signal requestClose()
 
     Flickable {
         id: scroll
@@ -17,6 +18,7 @@ Item {
         contentHeight: mainCol.implicitHeight + 48
         boundsBehavior: Flickable.StopAtBounds
         QQC.ScrollBar.vertical: QQC.ScrollBar { policy: QQC.ScrollBar.AsNeeded }
+        NexaUI.NexaSmoothScroll {}
 
         ColumnLayout {
             id: mainCol
@@ -493,7 +495,7 @@ Item {
                         Layout.fillWidth: true
                         spacing: 2
                         Text { text: "Visualizer"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 14; font.weight: Font.DemiBold; color: NexaUI.NexaColors.text }
-                        Text { text: "Desktop audio spectrum & shader visualizer (~/.config/nexa/visualizer.json)"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
+                        Text { text: "Desktop audio spectrum & shader visualizer (~/.config/nexa/config/visualizer.json)"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; color: NexaUI.NexaColors.mutedText }
                     }
                     NexaUI.NexaToggle {
                         Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
@@ -521,7 +523,9 @@ Item {
                             variant: vizCard.vizCfg.editing ? "filled" : "outline"
                             onClicked: {
                                 if (!vizCard.vizCfg.enabled) vizCard.vizCfg.setEnabled(true)
-                                vizCard.vizCfg.editing = !vizCard.vizCfg.editing
+                                const entering = !vizCard.vizCfg.editing
+                                vizCard.vizCfg.editing = entering
+                                if (entering) root.requestClose()
                             }
                         }
                         NexaUI.NexaButton {

@@ -30,9 +30,9 @@ Singleton {
     readonly property int medium: 220
     readonly property int quick: 140
     readonly property int ease: Easing.OutCubic
-    readonly property real radius: 14
-    readonly property real radiusWidget: 18
-    readonly property real hair: 1
+    readonly property real radius: NexaUI.NexaTokens.radiusMd
+    readonly property real radiusWidget: NexaUI.NexaTokens.radiusLg
+    readonly property real hair: NexaUI.NexaTokens.borderThin
 
     function inkOn(l) { return ink }
     function inkDimOn(l) { return inkDim }

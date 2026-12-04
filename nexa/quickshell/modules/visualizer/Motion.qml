@@ -76,22 +76,29 @@ Item {
             SpectrumMath.srcIndex(i, motion.bands, motion.cfg.mirror) * 0.4 + motion.idlePhase));
     }
 
-    Timer {
+    FrameAnimation {
         id: ticker
-        interval: Math.round(1000 / (motion.sourceSounding ? motion.fps : Math.max(20, motion.fps / 2)))
         running: motion.active && Config.enabled && motion.animating
-        repeat: true
-        property real last: 0
-        // A stop leaves `last` stale: the first tick after a hard freeze or
-        // inactive surface would otherwise clock the whole frozen span as one
-        // frame and spike the governor. Reseed that first tick.
-        onRunningChanged: if (!ticker.running) ticker.last = 0;
+        property real accum: 0
+        readonly property real targetFps: motion.sourceSounding ? motion.fps : Math.max(20, motion.fps / 2)
+        onRunningChanged: if (!ticker.running) ticker.accum = 0;
         onTriggered: {
-            var now = Date.now();
-            var raw = ticker.last > 0 ? (now - ticker.last) / 1000 : ticker.interval / 1000;
-            ticker.last = now;
+            var dt = Math.min(0.05, Math.max(0.001, frameTime));
+            // When user picks >= 60 fps and audio is active, step every VSync frame for silk-smooth motion
+            if (ticker.targetFps >= 60 && motion.sourceSounding) {
+                if (motion.govOn)
+                    motion.governor(dt, 1 / ticker.targetFps);
+                motion.tick(dt);
+                return;
+            }
+            ticker.accum += dt;
+            var step = 1 / Math.max(15, ticker.targetFps);
+            if (ticker.accum < step)
+                return;
+            var raw = ticker.accum;
+            ticker.accum = 0;
             if (motion.govOn)
-                motion.governor(raw, ticker.interval / 1000);
+                motion.governor(raw, step);
             motion.tick(Math.min(0.05, raw));
         }
     }

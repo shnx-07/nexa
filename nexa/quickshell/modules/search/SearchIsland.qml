@@ -17,6 +17,15 @@ Item {
 
     property var results: []
     property int selectedIndex: 0
+    property bool allowHoverSelection: false
+    property real lastPointerX: -1
+    property real lastPointerY: -1
+
+    function resetHoverSelection() {
+        root.allowHoverSelection = false
+        root.lastPointerX = -1
+        root.lastPointerY = -1
+    }
 
     property string pendingQuery: ""
     property string activeQuery: ""
@@ -138,6 +147,8 @@ Item {
     }
 
     function activate() {
+        root.resetHoverSelection()
+        root.selectedIndex = 0
         searchInput.forceActiveFocus()
         searchInput.selectAll()
         focusRetryTimer.restart()
@@ -174,6 +185,7 @@ Item {
 
     function queueSearch() {
         root.pendingQuery = searchInput.text.trim()
+        root.resetHoverSelection()
         root.selectedIndex = 0
 
         if (root.pendingQuery.length === 0) {
@@ -213,6 +225,7 @@ Item {
         const list = root.currentList
         if (!list || list.length === 0) return
 
+        root.resetHoverSelection()
         let next = root.selectedIndex + amount
         if (next < 0) next = list.length - 1
         if (next >= list.length) next = 0
@@ -265,9 +278,7 @@ Item {
                 try {
                     const parsed = JSON.parse(text)
                     root.results = Array.isArray(parsed) ? parsed : []
-                    if (root.selectedIndex >= root.results.length) {
-                        root.selectedIndex = 0
-                    }
+                    root.selectedIndex = 0
                 } catch (error) {
                     root.results = []
                 }
@@ -549,13 +560,30 @@ Item {
                 }
 
                 MouseArea {
+                    id: rowMouse
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
 
                     onEntered: {
                         resultRow.hovered = true
-                        root.selectedIndex = resultRow.index
+                        if (root.allowHoverSelection) {
+                            root.selectedIndex = resultRow.index
+                        }
+                    }
+                    onPositionChanged: mouse => {
+                        const pt = rowMouse.mapToItem(resultList, mouse.x, mouse.y)
+                        if (root.lastPointerX < 0 || root.lastPointerY < 0) {
+                            root.lastPointerX = pt.x
+                            root.lastPointerY = pt.y
+                            return
+                        }
+                        if (Math.abs(pt.x - root.lastPointerX) > 2 || Math.abs(pt.y - root.lastPointerY) > 2) {
+                            root.lastPointerX = pt.x
+                            root.lastPointerY = pt.y
+                            root.allowHoverSelection = true
+                            root.selectedIndex = resultRow.index
+                        }
                     }
                     onExited: resultRow.hovered = false
                     onClicked: {

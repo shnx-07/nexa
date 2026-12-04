@@ -349,14 +349,20 @@ Item {
         };
     }
 
-    function restoreSnapshot(snap) {
+    function restoreSnapshot(snap, detached) {
         if (!snap) return;
         for (var k in snap) {
             if (root[k] !== undefined) root[k] = snap[k];
         }
         root.isDirty = false;
         root.statusMessage = "/// SAVED · LIVE ON YOUR DESKTOP";
-        root.applyLiveToHyprland();
+        root.applyLiveToHyprland(!!detached);
+    }
+
+    onVisibleChanged: {
+        if (!visible && root.isDirty && root.originalSnapshot) {
+            root.restoreSnapshot(root.originalSnapshot, true);
+        }
     }
 
     function saveConfig() {
@@ -365,8 +371,9 @@ Item {
         saveFileProc.command = ["bash", "-c", "echo '" + jsonStr.replace(/'/g, "'\\''") + "' > " + root.configPath];
         saveFileProc.running = true;
 
-        // Also update shapes.json if present
-        var shapeUpdate = "mkdir -p ~/.config/nexa/config && jq '.rounding = " + root.rounding + " | .gaps_in = " + root.gapsIn + " | .gaps_out = " + root.gapsOut + " | .border_size = " + root.borderSize + "' " + root.shapesPath + " > " + root.shapesPath + ".tmp && mv " + root.shapesPath + ".tmp " + root.shapesPath + " 2>/dev/null || true";
+        // Also update shapes.json atomically (including nexa_rounding from shellTabView so there is no concurrent race)
+        var nexaRoundVal = (typeof shellTabView !== "undefined" && shellTabView) ? shellTabView.shellRadius : root.rounding;
+        var shapeUpdate = "mkdir -p ~/.config/nexa/config && if [ -s " + root.shapesPath + " ] && jq empty " + root.shapesPath + " 2>/dev/null; then jq '.rounding = " + root.rounding + " | .nexa_rounding = " + nexaRoundVal + " | .gaps_in = " + root.gapsIn + " | .gaps_out = " + root.gapsOut + " | .border_size = " + root.borderSize + "' " + root.shapesPath + " > " + root.shapesPath + ".tmp.$$ && mv " + root.shapesPath + ".tmp.$$ " + root.shapesPath + "; else printf '{\"rounding\":%d,\"nexa_rounding\":%d,\"gaps_in\":%d,\"gaps_out\":%d,\"border_size\":%d}\\n' " + root.rounding + " " + nexaRoundVal + " " + root.gapsIn + " " + root.gapsOut + " " + root.borderSize + " > " + root.shapesPath + "; fi";
         saveShapesProc.command = ["bash", "-c", shapeUpdate];
         saveShapesProc.running = true;
 
@@ -1402,6 +1409,100 @@ Item {
                                 divider: true
                                 onColorChosen: c => { root.inactiveBorderColor = c; root.notifyChange(); }
                             }
+
+                            Item {
+                                visible: !root.borderFollowsPalette
+                                width: parent.width
+                                implicitHeight: visible ? presetWrap.implicitHeight + 24 : 0
+
+                                Column {
+                                    id: presetWrap
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.leftMargin: 16
+                                    anchors.rightMargin: 16
+                                    anchors.topMargin: 12
+                                    spacing: 8
+
+                                    Text {
+                                        text: "PREDEFINED PRESETS"
+                                        font.family: NexaUI.NexaTypography.familyMono
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                        font.letterSpacing: 0.8
+                                        color: NexaUI.NexaColors.mutedText
+                                    }
+
+                                    Flow {
+                                        width: parent.width
+                                        spacing: 8
+
+                                        Repeater {
+                                            model: [
+                                                { name: "Gold", active: "#f5b800", inactive: "#3d341a" },
+                                                { name: "Coral", active: "#e0563b", inactive: "#313a4d" },
+                                                { name: "Frost", active: "#88c0d0", inactive: "#3b4252" },
+                                                { name: "Emerald", active: "#34d399", inactive: "#1f3a30" },
+                                                { name: "Violet", active: "#a78bfa", inactive: "#2e2647" },
+                                                { name: "Rose", active: "#fb7185", inactive: "#42252d" },
+                                                { name: "Cyan", active: "#22d3ee", inactive: "#1a353d" },
+                                                { name: "Mono", active: "#e5e7eb", inactive: "#374151" }
+                                            ]
+
+                                            delegate: Rectangle {
+                                                id: presetSwatch
+                                                required property var modelData
+                                                readonly property bool isCurrent: root.activeBorderColor.toLowerCase() === modelData.active
+                                                width: presetInner.implicitWidth + 14
+                                                height: 26
+                                                radius: root.rad(6)
+                                                color: isCurrent
+                                                    ? NexaUI.NexaColors.primaryContainer
+                                                    : (presetMa.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
+                                                border.width: 1
+                                                border.color: isCurrent ? modelData.active : NexaUI.NexaColors.border
+
+                                                Row {
+                                                    id: presetInner
+                                                    anchors.centerIn: parent
+                                                    spacing: 6
+
+                                                    Rectangle {
+                                                        width: 12
+                                                        height: 12
+                                                        radius: 6
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        color: presetSwatch.modelData.active
+                                                        border.width: 1
+                                                        border.color: Qt.rgba(1, 1, 1, 0.25)
+                                                    }
+
+                                                    Text {
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        text: presetSwatch.modelData.name
+                                                        font.family: NexaUI.NexaTypography.familyMono
+                                                        font.pixelSize: 11
+                                                        color: presetSwatch.isCurrent ? NexaUI.NexaColors.text : NexaUI.NexaColors.mutedText
+                                                    }
+                                                }
+
+                                                MouseArea {
+                                                    id: presetMa
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        root.activeBorderColor = presetSwatch.modelData.active;
+                                                        root.inactiveBorderColor = presetSwatch.modelData.inactive;
+                                                        root.notifyChange();
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         // Card: ANIMATED
@@ -1585,7 +1686,7 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             root.saveConfig();
-                            if (shellTabView) shellTabView.saveAll();
+                            if (shellTabView) shellTabView.saveAll(true);
                         }
                     }
                 }

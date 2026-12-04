@@ -34,7 +34,7 @@ Item {
 
     readonly property bool isLiked: page.playlistId === "VLLM"
     readonly property bool isSmart: Ids.isSmartPlaylistId(page.playlistId)
-    readonly property bool isLocal: String(page.playlistId).indexOf("NEXATUNES_LOCAL_PLAYLIST:") === 0
+    readonly property bool isLocal: String(page.playlistId).indexOf(Ids.LOCAL_PLAYLIST) === 0
     readonly property bool owned: !!(page.pl && page.pl.owned) && !page.isLiked
     readonly property bool hasSortMenu: !!(page.pl && page.pl.sortMenu)
     readonly property var sorts: [
@@ -74,8 +74,12 @@ Item {
     Connections {
         target: Daemon
         function onEvent(name: string, data: var): void {
-            if (name === "library-changed" && data && data.id === page.playlistId)
-                page.refreshMeta();
+            if (name === "library-changed" && data && data.id === page.playlistId) {
+                if (page.isLocal) page.load();
+                else page.refreshMeta();
+            } else if (name === "rating" && page.isLiked) {
+                page.load();
+            }
         }
     }
 

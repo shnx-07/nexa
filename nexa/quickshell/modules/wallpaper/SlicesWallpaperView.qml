@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Shapes
 import QtQuick.Effects
+import QtMultimedia
 import "../../NewNexaUI" as NexaUI
 
 Item {
@@ -15,20 +16,34 @@ Item {
     signal applyPath(string path)
 
     readonly property bool small: width < 1400
-    readonly property real cardH: Math.max(250, Math.min(350, height * 0.56))
-    readonly property real selW: small ? 520 : 620
-    readonly property real sideW: small ? 132 : 156
-    readonly property real skewFactor: -0.26
+    readonly property real cardH: Math.max(270, Math.min(380, height * 0.60))
+    readonly property real selW: small ? 640 : 760
+    readonly property real sideW: small ? 176 : 210
+    readonly property real skewPx: small ? 76 : 96
 
     property bool instantPositioning: false
+    property real scrollBend: 0.0
+    property real _lastContentX: 0.0
+    property bool _hasLastX: false
+
+    FrameAnimation {
+        id: bendDriver
+        running: Math.abs(root.scrollBend) > 0.002
+        onTriggered: {
+            const decay = Math.exp(-10.0 * Math.min(0.05, Math.max(0.004, frameTime)))
+            root.scrollBend *= decay
+            if (Math.abs(root.scrollBend) <= 0.002) {
+                root.scrollBend = 0.0
+            }
+        }
+    }
 
     Timer {
         id: slicesPostPolishTimer
         interval: 16
         repeat: false
         onTriggered: {
-            if (root.wallModel && root.wallModel.count > 0 && root.currentIndex >= 0) {
-                list.currentIndex = root.currentIndex
+            if (root.wallModel && root.wallModel.count > 0 && root.currentIndex >= 0 && list.width > 0) {
                 list.forceLayout()
                 list.positionViewAtIndex(root.currentIndex, ListView.Center)
                 list.forceLayout()
@@ -38,9 +53,8 @@ Item {
     }
 
     function centerOnCurrent() {
-        if (!root.wallModel || root.wallModel.count === 0 || root.currentIndex < 0) return
+        if (!root.wallModel || root.wallModel.count === 0 || root.currentIndex < 0 || list.width <= 0) return
         root.instantPositioning = true
-        list.currentIndex = root.currentIndex
         list.forceLayout()
         list.positionViewAtIndex(root.currentIndex, ListView.Center)
         list.forceLayout()
@@ -62,7 +76,7 @@ Item {
         id: list
         anchors.fill: parent
         orientation: ListView.Horizontal
-        spacing: 18
+        spacing: -Math.round(root.skewPx * 0.94)
         clip: true
         model: root.wallModel
         currentIndex: root.currentIndex
@@ -72,9 +86,29 @@ Item {
         highlightRangeMode: root.instantPositioning ? ListView.NoHighlightRange : ListView.StrictlyEnforceRange
         preferredHighlightBegin: (width / 2) - (root.selW / 2)
         preferredHighlightEnd: (width / 2) + (root.selW / 2)
-        highlightMoveDuration: root.instantPositioning ? 0 : 300
-        header: Item { width: Math.max(0, (list.width / 2) - (root.selW / 2)) }
-        footer: Item { width: Math.max(0, (list.width / 2) - (root.selW / 2)) }
+        highlightMoveDuration: root.instantPositioning ? 0 : 260
+        header: Item { width: Math.max(0, (list.width / 2) - (root.selW / 2) - list.spacing) }
+        footer: Item { width: Math.max(0, (list.width / 2) - (root.selW / 2) - list.spacing) }
+        onWidthChanged: if (width > 0 && root.currentIndex >= 0) Qt.callLater(root.centerOnCurrent)
+        onContentXChanged: {
+            if (root.instantPositioning) {
+                root._lastContentX = contentX
+                root._hasLastX = true
+                root.scrollBend = 0.0
+                return
+            }
+            if (!root._hasLastX) {
+                root._lastContentX = contentX
+                root._hasLastX = true
+                return
+            }
+            const dx = contentX - root._lastContentX
+            root._lastContentX = contentX
+            if (Math.abs(dx) > 0.5) {
+                const kick = Math.max(-2.0, Math.min(2.0, dx / 42.0))
+                root.scrollBend = Math.max(-2.2, Math.min(2.2, root.scrollBend * 0.65 + kick * 0.55))
+            }
+        }
         Component.onCompleted: root.centerOnCurrent()
 
         delegate: Item {
@@ -86,84 +120,122 @@ Item {
             readonly property int dist: Math.abs(index - root.currentIndex)
             readonly property bool isApplied: root.activeWallpaperPath.length > 0 && model.wallPath === root.activeWallpaperPath
             readonly property string wallTypeLower: String(model.wallType || "image").toLowerCase()
+            readonly property bool isGif: wallTypeLower === "gif"
+            readonly property bool isVideo: wallTypeLower === "video"
+            readonly property string mediaSrc: root.fileUrlFn(model.wallProxy && model.wallProxy.length > 0 ? model.wallProxy : model.wallPath)
+            readonly property bool useVideoPlayer: sliceWrap.sel && (isVideo || (isGif && (mediaSrc.toLowerCase().endsWith(".mp4") || mediaSrc.toLowerCase().endsWith(".webm") || mediaSrc.toLowerCase().endsWith(".mkv"))))
+            readonly property bool useGifPlayer: sliceWrap.sel && isGif && !useVideoPlayer
 
             width: sel ? root.selW : root.sideW
             height: list.height
             z: sel ? 10 : (sliceMouse.containsMouse ? 5 : Math.max(1, 4 - Math.min(3, dist)))
 
-            Behavior on width { enabled: !root.instantPositioning; SpringAnimation { spring: 3.6; damping: 0.48 } }
-
-            // Jiggle state triggered on hover enter or selection
-            property real jiggleTilt: 0
-            function triggerJiggle(dir) {
-                jiggleTilt = dir * 2.2;
-                jiggleReset.restart();
-            }
-            Timer {
-                id: jiggleReset
-                interval: 60
-                onTriggered: sliceWrap.jiggleTilt = 0
-            }
-            onSelChanged: if (sel) triggerJiggle(1)
+            Behavior on width { enabled: !root.instantPositioning; NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
 
             Item {
                 id: cardBody
                 anchors.centerIn: parent
-                width: parent.width
-                height: root.cardH
-                scale: sliceWrap.sel ? 1.05 : (sliceMouse.containsMouse ? 1.04 : Math.max(0.92, 0.96 - sliceWrap.dist * 0.015))
-                rotation: sliceWrap.jiggleTilt
-                opacity: sliceWrap.sel ? 1.0 : (sliceMouse.containsMouse ? 0.94 : Math.max(0.45, 0.80 - sliceWrap.dist * 0.08))
+                width: parent.width + 12
+                height: (sliceWrap.sel ? root.cardH : (sliceWrap.dist === 1 ? root.cardH * 0.94 : (sliceWrap.dist === 2 ? root.cardH * 0.88 : root.cardH * 0.82))) + 12
+                opacity: sliceWrap.sel ? 1.0 : (sliceMouse.containsMouse && sliceWrap.dist <= 3 ? 0.94 : (sliceWrap.dist === 1 ? 0.80 : (sliceWrap.dist === 2 ? 0.45 : (sliceWrap.dist === 3 ? 0.18 : 0.0))))
+                visible: opacity > 0.01
 
-                Behavior on scale { SpringAnimation { spring: 4.5; damping: 0.30 } }
-                Behavior on rotation { SpringAnimation { spring: 6.0; damping: 0.25 } }
+                Behavior on height { enabled: !root.instantPositioning; NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: 180 } }
 
-                WallpaperCardContent {
+                Item {
+                    id: cardMedia
                     anchors.fill: parent
-                    thumbSource: root.fileUrlFn(sliceWrap.model.wallThumb && sliceWrap.model.wallThumb.length > 0 ? sliceWrap.model.wallThumb : sliceWrap.model.wallPath)
-                    mediaSource: root.fileUrlFn(sliceWrap.model.wallProxy && sliceWrap.model.wallProxy.length > 0 ? sliceWrap.model.wallProxy : sliceWrap.model.wallPath)
-                    wallType: sliceWrap.model.wallType || "image"
-                    selected: sliceWrap.sel
-                    isApplied: sliceWrap.isApplied
-                    skewX: root.skewFactor
-                    borderColor: "transparent"
-                    borderWidth: 0
-                    decodeWidth: sliceWrap.sel ? 960 : 320
-                    decodeHeight: 460
-                }
+                    anchors.margins: 6
 
-                // Crisp parallelogram border matching NexaPerspectiveCard's exact centered skew vertices
-                Shape {
-                    id: sliceBorder
-                    anchors.fill: parent
-                    antialiasing: true
-                    readonly property real skewPx: cardBody.height * root.skewFactor * 0.5
-                    ShapePath {
-                        fillColor: "transparent"
-                        strokeColor: sliceWrap.isApplied ? NexaUI.NexaColors.primary
-                            : (sliceWrap.sel ? Qt.rgba(1, 1, 1, 0.85)
-                            : (sliceMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.45) : Qt.rgba(1, 1, 1, 0.16)))
-                        strokeWidth: sliceWrap.sel ? 2.0 : 1.0
-                        startX: -sliceBorder.skewPx; startY: 0
-                        PathLine { x: cardBody.width - sliceBorder.skewPx; y: 0 }
-                        PathLine { x: cardBody.width + sliceBorder.skewPx; y: cardBody.height }
-                        PathLine { x: sliceBorder.skewPx; y: cardBody.height }
-                        PathLine { x: -sliceBorder.skewPx; y: 0 }
+                    Image {
+                        anchors.fill: parent
+                        source: root.fileUrlFn(sliceWrap.model.wallThumb && sliceWrap.model.wallThumb.length > 0 ? sliceWrap.model.wallThumb : sliceWrap.model.wallPath)
+                        sourceSize: Qt.size(960, 540)
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
+                        cache: true
+                    }
+
+                    AnimatedImage {
+                        anchors.fill: parent
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
+                        cache: true
+                        source: sliceWrap.useGifPlayer ? sliceWrap.mediaSrc : ""
+                        playing: sliceWrap.useGifPlayer
+                        visible: sliceWrap.useGifPlayer && status === AnimatedImage.Ready
+                    }
+
+                    Loader {
+                        anchors.fill: parent
+                        active: sliceWrap.useVideoPlayer
+                        visible: active
+                        sourceComponent: Component {
+                            Item {
+                                anchors.fill: parent
+                                MediaPlayer {
+                                    id: slicePlayer
+                                    source: sliceWrap.mediaSrc
+                                    loops: MediaPlayer.Infinite
+                                    audioOutput: AudioOutput { muted: true }
+                                    videoOutput: sliceVidOut
+                                    autoPlay: true
+                                    Component.onCompleted: play()
+                                }
+                                VideoOutput {
+                                    id: sliceVidOut
+                                    anchors.fill: parent
+                                    fillMode: VideoOutput.PreserveAspectCrop
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 36
+                        visible: sliceWrap.sel
+                        color: Qt.rgba(0, 0, 0, 0.52)
                     }
                 }
 
-                // Top-left type badge on selected slice (aligned inside top-left skewed corner)
+                ShaderEffectSource {
+                    id: cardTex
+                    sourceItem: cardMedia
+                    live: true
+                    hideSource: true
+                    visible: false
+                }
+
+                ShaderEffect {
+                    anchors.fill: parent
+                    property variant source: cardTex
+                    property real itemWidth: width
+                    property real itemHeight: height
+                    property real skewPx: root.skewPx
+                    property real radius: sliceWrap.sel ? 16 : 12
+                    property real borderWidth: sliceWrap.sel ? 1.8 : (sliceMouse.containsMouse ? 1.0 : 0.0)
+                    property real bend: root.scrollBend
+                    property color borderColor: sliceWrap.isApplied ? NexaUI.NexaColors.primary
+                        : (sliceWrap.sel ? Qt.rgba(1, 1, 1, 0.85) : Qt.rgba(1, 1, 1, 0.45))
+
+                    fragmentShader: Qt.resolvedUrl("../../shaders/wallpaperShaders/slice_card.frag.qsb")
+                }
+
+                // Top-left type badge on selected slice (offset inside skewed corner)
                 Rectangle {
                     visible: sliceWrap.sel
-                    x: Math.round(-cardBody.height * root.skewFactor * 0.5) + 14
-                    y: 12
+                    x: Math.round(root.skewPx) + 16
+                    y: 18
                     width: sliceTypeTxt.implicitWidth + 12
                     height: 18
-                    radius: 4
-                    color: Qt.rgba(0.06, 0.07, 0.08, 0.85)
+                    radius: 5
+                    color: Qt.rgba(0.06, 0.07, 0.08, 0.78)
                     border.width: 1
-                    border.color: Qt.rgba(1, 1, 1, 0.2)
+                    border.color: Qt.rgba(1, 1, 1, 0.22)
                     Text {
                         id: sliceTypeTxt
                         anchors.centerIn: parent
@@ -175,26 +247,44 @@ Item {
                     }
                 }
 
-                // Bottom filename pill on selected slice (aligned inside bottom-left skewed corner)
+                // Active badge
                 Rectangle {
-                    visible: sliceWrap.sel
-                    x: Math.round(cardBody.height * root.skewFactor * 0.5) + 16
-                    y: cardBody.height - height - 12
-                    width: Math.min(cardBody.width - 40, sliceNameTxt.implicitWidth + 18)
-                    height: 24
+                    visible: sliceWrap.isApplied && sliceWrap.sel
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.topMargin: 18
+                    anchors.rightMargin: 24
+                    width: activeTxt.implicitWidth + 14
+                    height: 18
                     radius: 5
-                    color: Qt.rgba(0.05, 0.06, 0.08, 0.82)
+                    color: NexaUI.NexaColors.primary
                     Text {
-                        id: sliceNameTxt
+                        id: activeTxt
                         anchors.centerIn: parent
-                        width: parent.width - 14
-                        text: sliceWrap.model.wallName || ""
-                        color: "#f0f2f5"
-                        font.family: NexaUI.NexaTypography.familyBody
-                        font.pixelSize: 11
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
+                        text: "ACTIVE"
+                        color: NexaUI.NexaColors.onPrimary
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.pixelSize: 9
+                        font.weight: Font.Bold
                     }
+                }
+
+                // Bottom filename on selected slice
+                Text {
+                    visible: sliceWrap.sel
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.leftMargin: 30
+                    anchors.rightMargin: Math.round(root.skewPx) + 20
+                    anchors.bottomMargin: 16
+                    text: sliceWrap.model.wallName || ""
+                    color: "#f0f2f5"
+                    font.family: NexaUI.NexaTypography.familyMono
+                    font.pixelSize: 11
+                    font.italic: true
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
                 }
 
                 MouseArea {
@@ -202,7 +292,6 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onEntered: sliceWrap.triggerJiggle(sliceWrap.index >= root.currentIndex ? 1 : -1)
                     onClicked: root.selectIndex(sliceWrap.index)
                     onDoubleClicked: {
                         root.selectIndex(sliceWrap.index)

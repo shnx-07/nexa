@@ -66,15 +66,15 @@ PanelWindow {
         active: root.isPlaying
         continuous: false
         mirrored: false
-        curve: 1.0
+        curve: 0.75
         alignment: "end"
         count: root.autoCount
         spacing: 12
         minLength: 8
         radiusRatio: 0.5
-        rise: 0.68
-        fall: root.isPlaying ? 0.32 : 0.06
-        edgeFade: true
+        rise: 0.42
+        fall: root.isPlaying ? 0.18 : 0.06
+        edgeFade: false
         tintStrength: 0.18
         color: NexaUI.NexaColors.primary
     }
@@ -106,15 +106,15 @@ PanelWindow {
         active: root.isPlaying
         continuous: false
         mirrored: false
-        curve: 1.0
+        curve: 0.75
         alignment: "start"
         count: root.autoCount
         spacing: 12
         minLength: 4
         radiusRatio: 0.5
-        rise: 0.68
-        fall: root.isPlaying ? 0.32 : 0.06
-        edgeFade: true
+        rise: 0.42
+        fall: root.isPlaying ? 0.18 : 0.06
+        edgeFade: false
         tintStrength: 0.08
         color: NexaUI.NexaColors.primary
     }

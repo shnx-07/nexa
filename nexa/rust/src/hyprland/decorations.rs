@@ -59,6 +59,88 @@ impl Default for ShapesConfig {
     }
 }
 
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase", default)]
+struct WindowManagerConfig {
+    layout_mode: String,
+    gaps_in: i32,
+    gaps_out: i32,
+    resize_on_border: bool,
+    dwindle_preserve_split: bool,
+    rounding: i32,
+    rounding_power: i32,
+    blur_enabled: bool,
+    blur_size: i32,
+    blur_passes: i32,
+    blur_vibrancy: f64,
+    active_opacity: f64,
+    inactive_opacity: f64,
+    dim_inactive: bool,
+    dim_strength: f64,
+    shadow_enabled: bool,
+    shadow_range: i32,
+    border_size: i32,
+    border_follows_palette: bool,
+    active_border_color: String,
+    inactive_border_color: String,
+}
+
+impl Default for WindowManagerConfig {
+    fn default() -> Self {
+        Self {
+            layout_mode: "dwindle".to_string(),
+            gaps_in: 5,
+            gaps_out: 10,
+            resize_on_border: true,
+            dwindle_preserve_split: true,
+            rounding: 10,
+            rounding_power: 2,
+            blur_enabled: true,
+            blur_size: 3,
+            blur_passes: 1,
+            blur_vibrancy: 0.1696,
+            active_opacity: 1.0,
+            inactive_opacity: 1.0,
+            dim_inactive: false,
+            dim_strength: 0.0,
+            shadow_enabled: true,
+            shadow_range: 30,
+            border_size: 1,
+            border_follows_palette: true,
+            active_border_color: String::new(),
+            inactive_border_color: String::new(),
+        }
+    }
+}
+
+fn wm_config_path() -> PathBuf {
+    if let Ok(home) = env::var("HOME") {
+        PathBuf::from(home)
+            .join(".config")
+            .join("nexa")
+            .join("config")
+            .join("window-manager.json")
+    } else {
+        PathBuf::from("/tmp/window-manager.json")
+    }
+}
+
+fn load_wm_config() -> Option<WindowManagerConfig> {
+    let bytes = fs::read(wm_config_path()).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn hex_to_hypr_rgba(hex: &str) -> String {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() == 6 {
+        format!("rgba({clean}ff)")
+    } else if clean.len() == 8 {
+        format!("rgba({clean})")
+    } else {
+        "rgba(ffffffff)".to_string()
+    }
+}
+
 pub fn config_path() -> PathBuf {
     if let Ok(home) = env::var("HOME") {
         PathBuf::from(home)
@@ -95,13 +177,87 @@ pub fn save_config(config: &ShapesConfig) -> Result<(), String> {
 /// directly into Hyprland compositor in < 2ms via UNIX domain socket.
 pub fn sync_decorations() -> Result<(), String> {
     let config = load_config();
+    let wm = load_wm_config();
 
-    let rounding = config.rounding;
-    let border_size = config.border_size;
-    let shadow_enabled = if config.shadow_enabled { "true" } else { "false" };
-    let shadow_range = config.shadow_range;
-    let dim_inactive = if config.dim_inactive { "true" } else { "false" };
-    let dim_strength = config.dim_strength;
+    let (
+        rounding,
+        rounding_power,
+        border_size,
+        gaps_in,
+        gaps_out,
+        resize_on_border,
+        layout_mode,
+        preserve_split,
+        shadow_enabled,
+        shadow_range,
+        dim_inactive,
+        dim_strength,
+        active_opacity,
+        inactive_opacity,
+        blur_enabled,
+        blur_size,
+        blur_passes,
+        blur_vibrancy,
+        custom_colors_lua,
+    ) = if let Some(ref w) = wm {
+        let custom_lua = if !w.border_follows_palette
+            && !w.active_border_color.trim().is_empty()
+            && !w.inactive_border_color.trim().is_empty()
+        {
+            let act = hex_to_hypr_rgba(&w.active_border_color);
+            let inact = hex_to_hypr_rgba(&w.inactive_border_color);
+            Some(format!(
+                r#"colors = {{ active_border = {{ colors = {{ "{act}" }} }}, inactive_border = "{inact}" }}"#
+            ))
+        } else {
+            None
+        };
+        (
+            w.rounding,
+            w.rounding_power,
+            w.border_size,
+            w.gaps_in,
+            w.gaps_out,
+            if w.resize_on_border { "true" } else { "false" },
+            w.layout_mode.as_str(),
+            if w.dwindle_preserve_split { "true" } else { "false" },
+            if w.shadow_enabled { "true" } else { "false" },
+            w.shadow_range,
+            if w.dim_inactive { "true" } else { "false" },
+            w.dim_strength,
+            w.active_opacity,
+            w.inactive_opacity,
+            if w.blur_enabled { "true" } else { "false" },
+            w.blur_size,
+            w.blur_passes,
+            w.blur_vibrancy,
+            custom_lua,
+        )
+    } else {
+        (
+            config.rounding,
+            2,
+            config.border_size,
+            5,
+            10,
+            "true",
+            "dwindle",
+            "true",
+            if config.shadow_enabled { "true" } else { "false" },
+            config.shadow_range,
+            if config.dim_inactive { "true" } else { "false" },
+            config.dim_strength,
+            1.0,
+            1.0,
+            "true",
+            3,
+            1,
+            0.1696,
+            None,
+        )
+    };
+
+    let colors_override = custom_colors_lua.unwrap_or_default();
 
     let lua_script = format!(
         r#"
@@ -115,13 +271,16 @@ pub fn sync_decorations() -> Result<(), String> {
             cache .. "/matugen/colors.lua",
         }}
         local colors = nil
-        for _, path in ipairs(paths) do
-            local chunk = loadfile(path)
-            if chunk then
-                local ok, theme_colors = pcall(chunk)
-                if ok and type(theme_colors) == "table" and theme_colors.active_border then
-                    colors = theme_colors
-                    break
+        {colors_override}
+        if not colors then
+            for _, path in ipairs(paths) do
+                local chunk = loadfile(path)
+                if chunk then
+                    local ok, theme_colors = pcall(chunk)
+                    if ok and type(theme_colors) == "table" and theme_colors.active_border then
+                        colors = theme_colors
+                        break
+                    end
                 end
             end
         end
@@ -134,22 +293,22 @@ pub fn sync_decorations() -> Result<(), String> {
 
         hl.config({{
             general = {{
-                gaps_in = 5,
-                gaps_out = 10,
+                gaps_in = {gaps_in},
+                gaps_out = {gaps_out},
                 border_size = {border_size},
                 col = {{
                     active_border = colors.active_border,
                     inactive_border = colors.inactive_border,
                 }},
-                resize_on_border = true,
+                resize_on_border = {resize_on_border},
                 allow_tearing = false,
-                layout = "dwindle"
+                layout = "{layout_mode}"
             }},
             decoration = {{
                 rounding = {rounding},
-                rounding_power = 2,
-                active_opacity = 1.0,
-                inactive_opacity = 1.0,
+                rounding_power = {rounding_power},
+                active_opacity = {active_opacity},
+                inactive_opacity = {inactive_opacity},
                 dim_inactive = {dim_inactive},
                 dim_strength = {dim_strength},
                 shadow = {{
@@ -162,13 +321,13 @@ pub fn sync_decorations() -> Result<(), String> {
                     scale = 1.0
                 }},
                 blur = {{
-                    enabled = true,
-                    size = 3,
-                    passes = 1,
-                    vibrancy = 0.1696
+                    enabled = {blur_enabled},
+                    size = {blur_size},
+                    passes = {blur_passes},
+                    vibrancy = {blur_vibrancy}
                 }}
             }},
-            dwindle = {{ preserve_split = true }},
+            dwindle = {{ preserve_split = {preserve_split} }},
             master = {{ new_status = "master" }},
             misc = {{
                 force_default_wallpaper = -1,

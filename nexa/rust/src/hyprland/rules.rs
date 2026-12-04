@@ -110,12 +110,14 @@ hl.window_rule({ match = { class = terminals, title = "^(.*[Yy]azi.*)$" }, float
 hl.window_rule({ match = { class = terminals, initial_title = "^(.*[Yy]azi.*)$" }, float = true, center = true, size = { "monitor_w*0.55", "monitor_h*0.55" } })
 
 -- 10. Music Scratchpad Geometry (Exact 9x6 inches: 1270x848)
+-- Suppress activate/activatefocus so it never pops up on its own unless SUPER + M is pressed
 hl.window_rule({
     name = "music-scratchpad-geometry",
     match = { workspace = "special:music" },
     float = true,
     center = true,
     size = { "monitor_w*0.662", "monitor_h*0.785" },
+    suppress_event = "activate activatefocus",
 })
 
 -- 11. Specific Application Floating & Sizing Rules

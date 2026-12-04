@@ -30,7 +30,7 @@ Item {
         ShapePath {
             strokeColor: root.color
             strokeWidth: root.glyph ? root.glyph.w : 1.5
-            fillColor: "transparent"
+            fillColor: (root.glyph && root.glyph.fill) ? root.color : "transparent"
             capStyle: root.glyph && root.glyph.cap === "round" ? ShapePath.RoundCap : ShapePath.FlatCap
             joinStyle: ShapePath.RoundJoin
             PathSvg { path: root.glyph ? root.glyph.d : "" }

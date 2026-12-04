@@ -2515,6 +2515,7 @@ PanelWindow {
             wallpaperSettingsLoader.item.open(page || "general");
         } else {
             wallpaperSettingsLoader.pendingPage = page || "general";
+            wallpaperSettingsLoader.setSource("WallpaperSettingsPanel.qml", { wallpaperView: root });
             wallpaperSettingsLoader.active = true;
         }
     }
@@ -2525,7 +2526,6 @@ PanelWindow {
         z: 90
         active: false
         property string pendingPage: "general"
-        source: "WallpaperSettingsPanel.qml"
         onLoaded: {
             if (item) {
                 item.wallpaperView = root;

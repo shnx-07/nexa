@@ -52,10 +52,31 @@ Item {
         var n = Playback.now;
         if (!n || !root.hasYouTubeTrack)
             return;
-        var next = Playback.rating === "like" ? "indifferent" : "like";
+        var prev = Playback.rating;
+        var next = prev === "like" ? "indifferent" : "like";
         Playback.rating = next;
+        var localId = Ids.LOCAL_PLAYLIST + "liked";
+        var item = {
+            video_id: n.videoId,
+            title: n.title || "",
+            artists: n.artists || "",
+            album: n.album || "",
+            duration: n.duration || "",
+            thumbnail: n.thumbnail || ""
+        };
         Daemon.call("rate", { videoId: n.videoId, rating: next })
-            .catch((e) => Playback.toast((e && e.message) ? e.message : "Could not rate", "error"));
+            .then(() => {
+                if (next === "like")
+                    Daemon.call("add_to_local_playlist", { playlistId: localId, item: item }).catch(() => {});
+                else
+                    Daemon.call("remove_from_playlist", { playlistId: localId, videoId: n.videoId, setVideoId: n.videoId }).catch(() => {});
+                Playback.toast(next === "like" ? "Saved to Liked Music" : "Removed from Liked Music", "success");
+            })
+            .catch((e) => {
+                if (Playback.now && Playback.now.videoId === n.videoId)
+                    Playback.rating = prev;
+                Playback.toast((e && e.message) ? e.message : "Could not rate", "error");
+            });
     }
     function toggleMute() {
         var muted = Playback.volume === 0;
@@ -298,7 +319,7 @@ Item {
                         spacing: 6
                         IconButton {
                             visible: root.hasYouTubeTrack
-                            icon: "heart"; iconSize: 16; diameter: 32
+                            icon: Playback.rating === "like" ? "heart-filled" : "heart"; iconSize: 16; diameter: 32
                             active: Playback.rating === "like"
                             iconColor: Playback.rating === "like" ? Style.accent : Tokens.inkMuted
                             tip: "Like"

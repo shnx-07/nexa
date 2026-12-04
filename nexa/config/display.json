@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "default_hotplug_mode": "ExternalOnly",
+  "default_extend_direction": "Right",
+  "clamshell_on_ac": true,
+  "clamshell_on_battery": true,
+  "monitor_preferences": {
+    "a492149b24412ee7": {
+      "edid_hash": "a492149b24412ee7",
+      "make": "Lenovo Group Limited",
+      "model": "0x9051",
+      "preferred_mode_spec": "1920x1080@60.00",
+      "scale": 1.0,
+      "transform": "Normal"
+    }
+  },
+  "topology_profiles": {
+    "a492149b24412ee7": {
+      "topology_key": "a492149b24412ee7",
+      "mode": "InternalOnly",
+      "extend_direction": "Right",
+      "preferred_external_edid": null
+    }
+  },
+  "wallpapers": {}
+}

@@ -230,10 +230,13 @@ fn focused_monitor() -> Option<MonitorRef> {
     })
 }
 
-fn get_music_app() -> String {
-    if let Ok(m) = env::var("MUSIC") {
-        if !m.trim().is_empty() {
-            return m.trim().to_string();
+/// Reads an app variable (e.g. `TERMINAL`, `FILE_MANAGER`, `MUSIC`) from the
+/// environment first, then `~/.config/hypr/config/variables.lua`, falling back
+/// to `default`.
+fn get_hypr_app_var(var_name: &str, default: &str) -> String {
+    if let Ok(val) = env::var(var_name) {
+        if !val.trim().is_empty() {
+            return val.trim().to_string();
         }
     }
     let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
@@ -241,16 +244,19 @@ fn get_music_app() -> String {
     if let Ok(content) = fs::read_to_string(var_file) {
         for line in content.lines() {
             let line = line.trim();
-            if let Some(rest) = line.strip_prefix("MUSIC") {
-                let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '=');
-                let app = rest.trim().trim_matches('"').trim_matches('\'');
-                if !app.is_empty() {
-                    return app.to_string();
+            if let Some(rest) = line.strip_prefix(var_name) {
+                let rest = rest.trim_start();
+                if let Some(after_eq) = rest.strip_prefix('=') {
+                    let value_part = after_eq.split("--").next().unwrap_or("");
+                    let app = value_part.trim().trim_matches('"').trim_matches('\'');
+                    if !app.is_empty() {
+                        return app.to_string();
+                    }
                 }
             }
         }
     }
-    "spotify".to_string()
+    default.to_string()
 }
 
 fn get_target_dimensions(kind: &str) -> (i32, i32) {
@@ -402,6 +408,15 @@ fn focus_window(addr: &str) -> bool {
     false
 }
 
+/// Toggles `no_focus` on a scratchpad window so Hyprland's layer-unmap `refocus()`
+/// cannot accidentally pull a hidden special workspace back onto the screen.
+fn set_scratchpad_nofocus(addr: &str, no_focus: bool) {
+    let val = if no_focus { "true" } else { "false" };
+    let _ = dispatch(&format!(
+        r#"hl.dsp.window.set_prop({{ window = "address:{addr}", prop = "no_focus", value = "{val}" }})"#,
+    ));
+}
+
 /// Moves focus to the scratchpad's own window once it is on screen.
 fn focus_scratchpad(kind: &str, target_ws: &str) {
     // Park the cursor over the (centered) scratchpad so follow_mouse
@@ -410,6 +425,7 @@ fn focus_scratchpad(kind: &str, target_ws: &str) {
     let _ = dispatch(&format!(r#"hl.dsp.cursor.move({{ x = {cx}, y = {cy} }})"#));
 
     if let Some(addr) = owner_address(kind, target_ws).or_else(|| find_client_address(target_ws)) {
+        set_scratchpad_nofocus(&addr, false);
         focus_window(&addr);
     } else {
         debug("no client found to focus");
@@ -652,8 +668,13 @@ fn toggle_scratchpad_inner(kind: &str) -> Result<(), String> {
 
     if is_open {
         // HIDE
+        let target_ws = format!("special:{kind}");
+        let hide_addr = owner_address(kind, &target_ws).or_else(|| find_client_address(&target_ws));
         dispatch(&format!(r#"hl.dsp.workspace.toggle_special("{kind}")"#))?;
         wait_for_special(kind, false, 800);
+        if let Some(ref addr) = hide_addr {
+            set_scratchpad_nofocus(addr, true);
+        }
         restore_previous(Some(kind));
         return Ok(());
     }
@@ -699,8 +720,13 @@ fn toggle_scratchpad_inner(kind: &str) -> Result<(), String> {
     save_state(&state);
 
     if let Some(other_kind) = other_open {
+        let other_ws = format!("special:{other_kind}");
+        let other_addr = owner_address(other_kind, &other_ws).or_else(|| find_client_address(&other_ws));
         let _ = dispatch(&format!(r#"hl.dsp.workspace.toggle_special("{other_kind}")"#));
         wait_for_special(other_kind, false, 800);
+        if let Some(ref addr) = other_addr {
+            set_scratchpad_nofocus(addr, true);
+        }
     }
 
     let target_ws = format!("special:{kind}");
@@ -733,15 +759,15 @@ fn toggle_scratchpad_inner(kind: &str) -> Result<(), String> {
         let (w, h) = get_target_dimensions(kind);
         let command_to_run = match kind {
             "terminal" => {
-                let term = env::var("TERMINAL").unwrap_or_else(|_| "kitty".to_string());
+                let term = get_hypr_app_var("TERMINAL", "kitty");
                 format!("[workspace special:terminal silent; float; size {w} {h}; center] {term}")
             }
             "files" => {
-                let fm = env::var("FILE_MANAGER").unwrap_or_else(|_| "dolphin".to_string());
+                let fm = get_hypr_app_var("FILE_MANAGER", "dolphin");
                 format!("[workspace special:files silent; float; size {w} {h}; center] {fm}")
             }
             "music" => {
-                let music = get_music_app();
+                let music = get_hypr_app_var("MUSIC", "spotify");
                 format!("[workspace special:music silent; float; size {w} {h}; center] {music}")
             }
             other => format!("[workspace special:{other} silent; float; size {w} {h}; center] {other}"),

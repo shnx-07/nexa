@@ -1113,8 +1113,8 @@ PanelWindow {
                         onClicked: { const pt = vMusicPill.mapToItem(surfaceContainer, vMusicPill.width / 2, vMusicPill.height / 2); musicPopup.toggle(pt.x, pt.y); }
                     }
                 }
-                VerticalBarPill { visible: Services.BarConfig.showNetwork; NetworkModule.Wifi { anchors.centerIn: parent } }
-                VerticalBarPill { visible: Services.BarConfig.showNetwork; NetworkModule.Bluetooth { anchors.centerIn: parent } }
+                VerticalBarPill { visible: Services.BarConfig.showNetwork; NetworkModule.Wifi { anchors.centerIn: parent; enableIpc: false } }
+                VerticalBarPill { visible: Services.BarConfig.showNetwork; NetworkModule.Bluetooth { anchors.centerIn: parent; enableIpc: false } }
                 VerticalBarPill {
                     visible: Services.BarConfig.showSettings
                     NexaUI.NexaButton {

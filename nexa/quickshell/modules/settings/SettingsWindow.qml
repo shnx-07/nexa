@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import "../visualizer/Singletons" as VizCfg
 
 PanelWindow {
     id: root
@@ -22,8 +23,10 @@ PanelWindow {
 
     visible: windowAlive
     property bool windowAlive: false
+    property bool reopenAfterVizEdit: false
 
     function openWindow(initialTab) {
+        reopenAfterVizEdit = false
         windowAlive = true
         if (initialTab && initialTab !== "") {
             panel.tab = initialTab
@@ -53,12 +56,31 @@ PanelWindow {
         width: root.width
         height: root.height
 
+        onVizEditRequested: {
+            root.reopenAfterVizEdit = true
+            root.closeWindow()
+        }
+
         Connections {
             target: panel
             function onVisibleChanged() {
                 if (!panel.visible) {
                     root.windowAlive = false
                 }
+            }
+        }
+    }
+
+    Connections {
+        target: VizCfg.Config
+        function onEditingChanged() {
+            if (!VizCfg.Config.editing && root.reopenAfterVizEdit) {
+                root.reopenAfterVizEdit = false
+                root.windowAlive = true
+                panel.tab = "widgets"
+                panel.open()
+                panel.visible = true
+                panel.forceActiveFocus()
             }
         }
     }

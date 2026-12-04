@@ -1,63 +1,80 @@
 #!/usr/bin/env bash
-# NEXA Avatar Manager
-# Allows quick switching and previewing of lockscreen profile pictures.
+# NEXA Profile Picture Manager
+# Fast raster profile picture shared across Profile Settings, Lock Screens, and SDDM.
 
-AVATARS_DIR="$HOME/.config/nexa/config/avatars"
-CONFIG_DIR="$HOME/.config/nexa"
+set -uo pipefail
 
-case "$1" in
-    list)
-        echo "=== NEXA Curated Avatars ==="
-        if [ -d "$AVATARS_DIR" ]; then
-            for f in "$AVATARS_DIR"/*; do
-                b=$(basename "$f" | sed 's/\.[^.]*$//')
-                echo "  • $b ($f)"
-            done
+CONFIG_DIR="$HOME/.config/nexa/config"
+AVATAR_FILE="$CONFIG_DIR/avatar.png"
+AVATAR_JSON="$CONFIG_DIR/avatar.json"
+CACHE_AVATAR="$HOME/.cache/current_avatar"
+FACE_FILE="$HOME/.face"
+
+write_json() {
+    local path="$1"
+    local ts
+    ts=$(date +%s%3N 2>/dev/null || date +%s)
+    printf '{"path":"%s","updated":%s}\n' "$path" "$ts" > "$AVATAR_JSON"
+}
+
+set_avatar() {
+    local chosen="${1:-}"
+    if [ -z "$chosen" ] || [ ! -f "$chosen" ]; then
+        echo "Error: Image file not found: $chosen" >&2
+        exit 1
+    fi
+
+    mkdir -p "$CONFIG_DIR" "$HOME/.cache"
+    rm -f "$HOME/.config/nexa"/avatar.* 2>/dev/null || true
+
+    if command -v ffmpeg >/dev/null 2>&1; then
+        if ! ffmpeg -y -loglevel error -i "$chosen" \
+            -vf "scale='min(512,iw)':'min(512,ih)':force_original_aspect_ratio=decrease" \
+            "$AVATAR_FILE" 2>/dev/null; then
+            cp -f "$chosen" "$AVATAR_FILE"
         fi
-        echo ""
-        echo "Custom avatar files can also be placed at ~/.face or ~/.config/nexa/avatar.png"
-        ;;
+    else
+        cp -f "$chosen" "$AVATAR_FILE"
+    fi
+
+    cp -f "$AVATAR_FILE" "$CACHE_AVATAR"
+    cp -f "$AVATAR_FILE" "$FACE_FILE"
+    write_json "$AVATAR_FILE"
+    echo "$AVATAR_FILE"
+}
+
+clear_avatar() {
+    mkdir -p "$CONFIG_DIR"
+    rm -f "$AVATAR_FILE" "$CACHE_AVATAR" "$FACE_FILE" "$HOME/.config/nexa"/avatar.* 2>/dev/null || true
+    write_json ""
+}
+
+pick_avatar() {
+    local picked=""
+    if command -v zenity >/dev/null 2>&1; then
+        picked=$(zenity --file-selection --title="Choose Profile Picture" \
+            --file-filter="Images | *.png *.jpg *.jpeg *.webp *.bmp" 2>/dev/null || true)
+    elif command -v kdialog >/dev/null 2>&1; then
+        picked=$(kdialog --getopenfilename "$HOME/Pictures" "Image files (*.png *.jpg *.jpeg *.webp *.bmp)" 2>/dev/null || true)
+    fi
+
+    if [ -n "$picked" ] && [ -f "$picked" ]; then
+        set_avatar "$picked"
+    fi
+}
+
+case "${1:-}" in
     set)
-        CHOSEN="$2"
-        if [ -z "$CHOSEN" ]; then
-            echo "Usage: nexa-avatar set <name-or-filepath>"
-            exit 1
-        fi
-
-        # Remove previous active avatars
-        rm -f "$CONFIG_DIR"/avatar.* "$HOME/.face"
-
-        # Check if direct file
-        if [ -f "$CHOSEN" ]; then
-            ext="${CHOSEN##*.}"
-            target_ext=$(echo "$ext" | tr '[:upper:]' '[:lower:]')
-            dest="$CONFIG_DIR/avatar.$target_ext"
-            cp -f "$CHOSEN" "$dest"
-            cp -f "$CHOSEN" "$HOME/.face"
-            echo "✓ Avatar updated from: $CHOSEN -> $dest"
-        # Check in curated directory
-        elif [ -f "$AVATARS_DIR/${CHOSEN}.svg" ]; then
-            dest="$CONFIG_DIR/avatar.svg"
-            cp -f "$AVATARS_DIR/${CHOSEN}.svg" "$dest"
-            cp -f "$AVATARS_DIR/${CHOSEN}.svg" "$HOME/.face"
-            echo "✓ Active avatar set to preset: $CHOSEN"
-        elif [ -f "$AVATARS_DIR/${CHOSEN}.png" ]; then
-            dest="$CONFIG_DIR/avatar.png"
-            cp -f "$AVATARS_DIR/${CHOSEN}.png" "$dest"
-            cp -f "$AVATARS_DIR/${CHOSEN}.png" "$HOME/.face"
-            echo "✓ Active avatar set to preset: $CHOSEN"
-        else
-            echo "Error: Avatar '$CHOSEN' not found in $AVATARS_DIR or as a file."
-            exit 1
-        fi
-
-        # Quick restart of NEXA to load the new avatar
-        if [ -f "$CONFIG_DIR/scripts/nexa.sh" ]; then
-            bash "$CONFIG_DIR/scripts/nexa.sh" restart >/dev/null 2>&1
-        fi
+        set_avatar "${2:-}"
+        ;;
+    pick)
+        pick_avatar
+        ;;
+    clear|remove)
+        clear_avatar
         ;;
     get)
-        for f in "$HOME/.face" "$HOME/.face.icon" "$CONFIG_DIR/avatar.png" "$CONFIG_DIR/avatar.jpg" "$CONFIG_DIR/avatar.svg" "$CONFIG_DIR/avatar.webp" "$CONFIG_DIR/avatar.jpeg" "$AVATARS_DIR/cyber_neon.svg"; do
+        for f in "$AVATAR_FILE" "$CACHE_AVATAR" "$FACE_FILE"; do
             if [ -f "$f" ]; then
                 echo "$f"
                 exit 0
@@ -65,10 +82,10 @@ case "$1" in
         done
         ;;
     *)
-        echo "NEXA Avatar Tool"
-        echo "  nexa-avatar list           List available avatar presets"
-        echo "  nexa-avatar get            Print current avatar file path"
-        echo "  nexa-avatar set <name>     Set avatar (e.g. cyber_neon, astro_space, mecha_cat)"
-        echo "  nexa-avatar set <path>     Set custom image from disk"
+        echo "NEXA Profile Picture Manager"
+        echo "  nexa-avatar pick           Open file picker to choose a profile picture"
+        echo "  nexa-avatar set <path>     Set profile picture from an image file"
+        echo "  nexa-avatar clear          Remove profile picture"
+        echo "  nexa-avatar get            Print current profile picture path"
         ;;
 esac

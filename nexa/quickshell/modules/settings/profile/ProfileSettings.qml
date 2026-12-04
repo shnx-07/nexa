@@ -36,15 +36,7 @@ Item {
 
     property string avatarUrl: ""
     property bool avatarLoaded: false
-    property string activeAvatarPreset: ""
-
-    readonly property var avatarPresets: [
-        { id: "cyber_neon", label: "Cyber Neon", file: "cyber_neon.svg" },
-        { id: "astro_space", label: "Astro Space", file: "astro_space.svg" },
-        { id: "mecha_cat", label: "Mecha Cat", file: "mecha_cat.svg" },
-        { id: "crystal_prism", label: "Crystal Prism", file: "crystal_prism.svg" },
-        { id: "minimal_silhouette", label: "Silhouette", file: "minimal_silhouette.svg" }
-    ]
+    readonly property string avatarScript: Quickshell.env("HOME") + "/.config/nexa/scripts/nexa-avatar.sh"
 
     function cleanPath(raw) {
         if (!raw || raw === "") return "";
@@ -67,17 +59,12 @@ Item {
         return "file://" + cPath;
     }
 
-    function setAvatarPreset(presetId) {
-        activeAvatarPreset = presetId;
-        const nexad = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad";
-        Quickshell.execDetached([nexad, "system", "avatar", "set", presetId]);
-        for (let i = 0; i < avatarPresets.length; i++) {
-            if (avatarPresets[i].id === presetId) {
-                root.avatarUrl = "file://" + Quickshell.env("HOME") + "/.config/nexa/config/avatars/" + avatarPresets[i].file;
-                root.avatarLoaded = true;
-                break;
-            }
-        }
+    function pickProfilePhoto() {
+        Quickshell.execDetached(["bash", root.avatarScript, "pick"]);
+    }
+
+    function clearProfilePhoto() {
+        Quickshell.execDetached(["bash", root.avatarScript, "clear"]);
     }
 
     function lockNow() {
@@ -92,7 +79,6 @@ Item {
         repeat: false
         onTriggered: {
             sysInfoProc.running = true;
-            avatarFinder.running = true;
         }
     }
 
@@ -144,44 +130,15 @@ Item {
         onLoaded: {
             try {
                 const d = JSON.parse(text() || "{}");
-                if (d.path) {
+                if (d.path && String(d.path).length > 0) {
                     const ver = d.updated ? ("?v=" + d.updated) : "";
                     root.avatarUrl = "file://" + d.path + ver;
                     root.avatarLoaded = true;
-                }
-                if (d.preset) {
-                    root.activeAvatarPreset = d.preset;
+                } else {
+                    root.avatarUrl = "";
+                    root.avatarLoaded = false;
                 }
             } catch (_) {}
-        }
-    }
-
-    Process {
-        id: avatarFinder
-        command: [
-            Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad",
-            "system",
-            "avatar",
-            "get"
-        ]
-        running: false
-        stdout: StdioCollector {
-            onStreamFinished: {
-                if (root.avatarLoaded) return;
-                const p = text.trim();
-                if (p.length > 0) {
-                    root.avatarUrl = "file://" + p;
-                    root.avatarLoaded = true;
-
-                    // Match active preset
-                    for (let i = 0; i < root.avatarPresets.length; i++) {
-                        if (p.indexOf(root.avatarPresets[i].id) !== -1) {
-                            root.activeAvatarPreset = root.avatarPresets[i].id;
-                            break;
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -258,6 +215,28 @@ Item {
                                 font.family: NexaUI.NexaTypography.familyIcon
                                 font.pixelSize: 42
                                 color: NexaUI.NexaColors.primary
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                color: Qt.rgba(0, 0, 0, 0.45)
+                                visible: avatarHoverMa.containsMouse
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰄀"
+                                    font.family: NexaUI.NexaTypography.familyIcon
+                                    font.pixelSize: 22
+                                    color: "white"
+                                }
+                            }
+
+                            MouseArea {
+                                id: avatarHoverMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.pickProfilePhoto()
                             }
                         }
                     }
@@ -342,13 +321,13 @@ Item {
                         }
                     }
 
-                    // Right: Quick Avatar Presets Selector
+                    // Right: Simple Profile Picture Controls
                     ColumnLayout {
-                        Layout.preferredWidth: 260
+                        Layout.preferredWidth: 230
                         spacing: 8
 
                         StyledText {
-                            text: "AVATAR PRESETS"
+                            text: "PROFILE PICTURE"
                             font.pixelSize: 10
                             font.weight: Font.Bold
                             font.letterSpacing: 0.8
@@ -358,33 +337,20 @@ Item {
                         RowLayout {
                             spacing: 8
 
-                            Repeater {
-                                model: root.avatarPresets
+                            NexaUI.NexaButton {
+                                text: "Choose Photo"
+                                customHeight: 32
+                                variant: "filled"
+                                onClicked: root.pickProfilePhoto()
+                            }
 
-                                ClickableRect {
-                                    id: presetChip
-                                    required property var modelData
-                                    Layout.preferredWidth: 42
-                                    Layout.preferredHeight: 42
-                                    radius: root.rad(21)
-                                    color: root.activeAvatarPreset === modelData.id
-                                        ? NexaUI.NexaColors.primaryContainer
-                                        : (presetChip.hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
-                                    border.width: root.activeAvatarPreset === modelData.id ? 2 : 1
-                                    border.color: root.activeAvatarPreset === modelData.id ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.setAvatarPreset(modelData.id)
-
-                                    Image {
-                                        anchors.fill: parent
-                                        anchors.margins: 5
-                                        source: "file://" + Quickshell.env("HOME") + "/.config/nexa/config/avatars/" + presetChip.modelData.file
-                                        sourceSize: Qt.size(64, 64)
-                                        asynchronous: true
-                                        fillMode: Image.PreserveAspectFit
-                                        smooth: true
-                                    }
-                                }
+                            NexaUI.NexaButton {
+                                text: "Remove"
+                                customHeight: 32
+                                variant: "outline"
+                                interactive: root.avatarLoaded
+                                opacity: root.avatarLoaded ? 1.0 : 0.45
+                                onClicked: root.clearProfilePhoto()
                             }
                         }
                     }

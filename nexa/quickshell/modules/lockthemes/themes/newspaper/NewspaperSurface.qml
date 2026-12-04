@@ -951,10 +951,11 @@ Item {
         height: paper.height + (paper.photoSlot.height - paper.height) * t
         visible: capture.ready || staticOrGif.status === Image.Ready || videoOutput.visible
 
-        // The default shader draws `source` as it is.
-        ShaderEffect {
+        // Draw `photo.picture` directly beneath the press shader.
+        ShaderEffectSource {
             anchors.fill: parent
-            property variant source: photo.picture
+            sourceItem: photo.picture
+            live: !paper.still && paper.shown
         }
 
         ShaderEffect {

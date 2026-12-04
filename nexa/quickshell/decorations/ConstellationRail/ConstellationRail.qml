@@ -140,7 +140,7 @@ Item {
         to: 1.0
         duration: Math.max(1600, 7500 / Math.max(0.1, root.railSpeed * (root.isAudioActive ? (1.3 * root.audioSpeedMult) : 1.0)))
         loops: Animation.Infinite
-        running: root.visible && root.isAudioActive && root.railStyle === "constellation"
+        running: root.visible && root.railStyle === "constellation"
     }
 
     // Set 2: Slower beads drift phase (50% slower = 2x duration)
@@ -152,7 +152,7 @@ Item {
         to: 1.0
         duration: Math.max(3200, 15000 / Math.max(0.1, root.railSpeed * (root.isAudioActive ? (1.3 * root.audioSpeedMult) : 1.0)))
         loops: Animation.Infinite
-        running: root.visible && root.isAudioActive && root.railStyle === "constellation"
+        running: root.visible && root.railStyle === "constellation"
     }
 
     // Wave oscillation phase (ripples the wave when music plays)

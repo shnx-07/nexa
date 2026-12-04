@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 import QtMultimedia
-import Qt5Compat.GraphicalEffects
+import QtQuick.Effects
 
 import Quickshell
 import Quickshell.Io
@@ -25,7 +25,6 @@ Item {
     Component.onDestruction: {
         root.surfaceAlive = false
         lockInfoProcess.running = false
-        avatarFinder.running = false
         authProcess.running = false
         inactivityTimer.stop()
     }
@@ -92,34 +91,15 @@ Item {
         onLoaded: {
             try {
                 const d = JSON.parse(text() || "{}")
-                if (d.path) {
+                if (d.path && String(d.path).length > 0) {
                     const ver = d.updated ? ("?v=" + d.updated) : ""
                     root.avatarUrl = "file://" + d.path + ver
                     root.avatarLoaded = true
+                } else {
+                    root.avatarUrl = ""
+                    root.avatarLoaded = false
                 }
             } catch (_) {}
-        }
-    }
-
-    Process {
-        id: avatarFinder
-        command: [
-            Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad",
-            "system",
-            "avatar",
-            "get"
-        ]
-        running: true
-        stdout: SplitParser {
-            splitMarker: "\n"
-            onRead: path => {
-                if (!root.surfaceAlive || root.avatarLoaded) return
-                const p = path.trim()
-                if (p.length > 0) {
-                    root.avatarUrl = "file://" + p
-                    root.avatarLoaded = true
-                }
-            }
         }
     }
 
@@ -653,14 +633,14 @@ Item {
         height: 38
         z: 25
 
-        // Left Date Pill
+        // Left Date Card
         Rectangle {
             implicitWidth: dateRow.implicitWidth + 24
             implicitHeight: 32
-            radius: 16
-            color: Qt.rgba(NexaUI.NexaColors.surfaceContainer.r, NexaUI.NexaColors.surfaceContainer.g, NexaUI.NexaColors.surfaceContainer.b, 0.65)
+            radius: NexaUI.NexaTokens.radiusMd
+            color: Qt.rgba(NexaUI.NexaColors.surfaceContainerLow.r, NexaUI.NexaColors.surfaceContainerLow.g, NexaUI.NexaColors.surfaceContainerLow.b, 0.88)
             border.width: 1
-            border.color: NexaUI.NexaColors.borderSubtle
+            border.color: NexaUI.NexaColors.border
 
             Row {
                 id: dateRow
@@ -668,7 +648,7 @@ Item {
                 spacing: 8
 
                 Rectangle {
-                    width: 6; height: 6; radius: 3
+                    width: 6; height: 6; radius: 2
                     color: NexaUI.NexaColors.primary
                     anchors.verticalCenter: parent.verticalCenter
                 }
@@ -677,7 +657,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text: Qt.formatDateTime(new Date(), "dddd, d MMMM")
                     color: NexaUI.NexaColors.text
-                    font.family: NexaUI.NexaTypography.familyBody
+                    font.family: NexaUI.NexaTypography.familyMono
                     font.pixelSize: 12
                     font.weight: Font.Medium
                 }
@@ -686,14 +666,14 @@ Item {
 
         Item { Layout.fillWidth: true }
 
-        // Right System Status Pill (Battery + Host)
+        // Right System Status Card (Battery + Host)
         Rectangle {
             implicitWidth: telemetryRow.implicitWidth + 24
             implicitHeight: 32
-            radius: 16
-            color: Qt.rgba(NexaUI.NexaColors.surfaceContainer.r, NexaUI.NexaColors.surfaceContainer.g, NexaUI.NexaColors.surfaceContainer.b, 0.65)
+            radius: NexaUI.NexaTokens.radiusMd
+            color: Qt.rgba(NexaUI.NexaColors.surfaceContainerLow.r, NexaUI.NexaColors.surfaceContainerLow.g, NexaUI.NexaColors.surfaceContainerLow.b, 0.88)
             border.width: 1
-            border.color: NexaUI.NexaColors.borderSubtle
+            border.color: NexaUI.NexaColors.border
 
             Row {
                 id: telemetryRow
@@ -745,7 +725,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "cachyos"
                         color: NexaUI.NexaColors.mutedText
-                        font.family: NexaUI.NexaTypography.familyBody
+                        font.family: NexaUI.NexaTypography.familyMono
                         font.pixelSize: 12
                         font.weight: Font.Medium
                     }
@@ -802,7 +782,7 @@ Item {
 
             font {
                 family:
-                    NexaUI.NexaTypography.familyBody
+                    NexaUI.NexaTypography.familyMono
 
                 pixelSize:
                     root.loginVisible
@@ -841,7 +821,7 @@ Item {
 
             font {
                 family:
-                    NexaUI.NexaTypography.familyBody
+                    NexaUI.NexaTypography.familyMono
 
                 pixelSize:
                     NexaUI.NexaTypography.sizeMd
@@ -956,13 +936,12 @@ Item {
                 width: 92
                 height: 92
 
-                layer.enabled: true
-                layer.effect: OpacityMask {
-                    maskSource: Rectangle {
-                        width: innerAvatarCard.width
-                        height: innerAvatarCard.height
-                        radius: innerAvatarCard.width / 2
-                    }
+                Rectangle {
+                    id: innerAvatarMask
+                    anchors.fill: parent
+                    radius: width / 2
+                    visible: false
+                    layer.enabled: true
                 }
 
                 Rectangle {
@@ -979,13 +958,24 @@ Item {
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     cache: true
+                    visible: false
+                }
+
+                MultiEffect {
+                    anchors.fill: parent
+                    source: avatarImg
                     visible: root.avatarLoaded && avatarImg.status === Image.Ready
+                    maskEnabled: true
+                    maskSource: innerAvatarMask
+                    maskThresholdMin: 0.5
+                    maskSpreadAtMin: 1.0
                 }
 
                 // Fallback initial badge if image fails/empty
                 Rectangle {
                     anchors.fill: parent
-                    visible: !avatarImg.visible
+                    radius: width / 2
+                    visible: !(root.avatarLoaded && avatarImg.status === Image.Ready)
                     gradient: Gradient {
                         GradientStop { position: 0.0; color: NexaUI.NexaColors.primary }
                         GradientStop { position: 1.0; color: NexaUI.NexaColors.tertiary }
@@ -1021,9 +1011,9 @@ Item {
 
             font {
                 family:
-                    NexaUI.NexaTypography.familyBody
+                    NexaUI.NexaTypography.familyMono
 
-                pixelSize: 18
+                pixelSize: 16
 
                 weight:
                     Font.Medium
@@ -1039,14 +1029,14 @@ Item {
             id: passwordBox
 
             width: parent.width
-            height: 50
-            radius: 25
+            height: 48
+            radius: NexaUI.NexaTokens.radiusMd
 
             color: Qt.rgba(
-                NexaUI.NexaColors.surface.r,
-                NexaUI.NexaColors.surface.g,
-                NexaUI.NexaColors.surface.b,
-                passwordInput.activeFocus ? 0.90 : 0.70
+                NexaUI.NexaColors.surfaceContainerLow.r,
+                NexaUI.NexaColors.surfaceContainerLow.g,
+                NexaUI.NexaColors.surfaceContainerLow.b,
+                passwordInput.activeFocus ? 0.94 : 0.86
             )
 
             border.width: 1
@@ -1054,7 +1044,7 @@ Item {
                 ? NexaUI.NexaColors.error
                 : passwordInput.activeFocus
                     ? NexaUI.NexaColors.primary
-                    : NexaUI.NexaColors.borderSubtle
+                    : NexaUI.NexaColors.border
 
             Behavior on color {
                 ColorAnimation { duration: 150 }
@@ -1146,9 +1136,9 @@ Item {
 
                         font {
                             family:
-                                NexaUI.NexaTypography.familyBody
+                                NexaUI.NexaTypography.familyMono
 
-                            pixelSize: 14
+                            pixelSize: 13
                         }
                     }
 
@@ -1299,10 +1289,10 @@ Item {
         }
         width: 270
         height: 52
-        radius: 16
-        color: Qt.rgba(NexaUI.NexaColors.surfaceContainer.r, NexaUI.NexaColors.surfaceContainer.g, NexaUI.NexaColors.surfaceContainer.b, 0.75)
+        radius: NexaUI.NexaTokens.radiusMd
+        color: Qt.rgba(NexaUI.NexaColors.surfaceContainerLow.r, NexaUI.NexaColors.surfaceContainerLow.g, NexaUI.NexaColors.surfaceContainerLow.b, 0.88)
         border.width: 1
-        border.color: NexaUI.NexaColors.borderSubtle
+        border.color: NexaUI.NexaColors.border
         visible: root.hasLockMedia
         z: 25
 
@@ -1315,7 +1305,7 @@ Item {
             Rectangle {
                 Layout.preferredWidth: 38
                 Layout.preferredHeight: 38
-                radius: 10
+                radius: NexaUI.NexaTokens.radiusSm
                 color: NexaUI.NexaColors.surfaceContainerHighest
                 clip: true
 
@@ -1345,7 +1335,7 @@ Item {
                     Layout.fillWidth: true
                     text: root.lockPlayer ? root.lockPlayer.trackTitle : ""
                     color: NexaUI.NexaColors.text
-                    font.family: NexaUI.NexaTypography.familyBody
+                    font.family: NexaUI.NexaTypography.familyMono
                     font.pixelSize: 12
                     font.weight: Font.Bold
                     elide: Text.ElideRight
@@ -1355,7 +1345,7 @@ Item {
                     Layout.fillWidth: true
                     text: root.lockPlayer ? root.lockPlayer.trackArtist : ""
                     color: NexaUI.NexaColors.mutedText
-                    font.family: NexaUI.NexaTypography.familyBody
+                    font.family: NexaUI.NexaTypography.familyMono
                     font.pixelSize: 11
                     elide: Text.ElideRight
                 }
@@ -1365,8 +1355,10 @@ Item {
             Rectangle {
                 Layout.preferredWidth: 34
                 Layout.preferredHeight: 34
-                radius: 17
-                color: mediaBtnMouse.containsMouse ? NexaUI.NexaColors.hoverStrong : NexaUI.NexaColors.hover
+                radius: NexaUI.NexaTokens.radiusSm
+                color: mediaBtnMouse.containsMouse ? NexaUI.NexaColors.primaryContainer : NexaUI.NexaColors.surfaceContainerHigh
+                border.width: 1
+                border.color: mediaBtnMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
 
                 Text {
                     anchors.centerIn: parent
@@ -1407,17 +1399,17 @@ Item {
         Rectangle {
             width: 38
             height: 38
-            radius: 19
-            color: sleepMouse.containsMouse ? NexaUI.NexaColors.hoverStrong : Qt.rgba(NexaUI.NexaColors.surfaceContainer.r, NexaUI.NexaColors.surfaceContainer.g, NexaUI.NexaColors.surfaceContainer.b, 0.65)
+            radius: NexaUI.NexaTokens.radiusMd
+            color: sleepMouse.containsMouse ? NexaUI.NexaColors.primaryContainer : Qt.rgba(NexaUI.NexaColors.surfaceContainerLow.r, NexaUI.NexaColors.surfaceContainerLow.g, NexaUI.NexaColors.surfaceContainerLow.b, 0.88)
             border.width: 1
-            border.color: NexaUI.NexaColors.borderSubtle
+            border.color: sleepMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
             scale: sleepMouse.pressed ? 0.92 : 1.0
             Behavior on scale { NumberAnimation { duration: 100 } }
 
             Text {
                 anchors.centerIn: parent
                 text: "󰤄"
-                color: NexaUI.NexaColors.text
+                color: sleepMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
                 font.family: NexaUI.NexaTypography.familyIcon
                 font.pixelSize: 16
             }
@@ -1435,17 +1427,17 @@ Item {
         Rectangle {
             width: 38
             height: 38
-            radius: 19
-            color: rebootMouse.containsMouse ? NexaUI.NexaColors.hoverStrong : Qt.rgba(NexaUI.NexaColors.surfaceContainer.r, NexaUI.NexaColors.surfaceContainer.g, NexaUI.NexaColors.surfaceContainer.b, 0.65)
+            radius: NexaUI.NexaTokens.radiusMd
+            color: rebootMouse.containsMouse ? NexaUI.NexaColors.primaryContainer : Qt.rgba(NexaUI.NexaColors.surfaceContainerLow.r, NexaUI.NexaColors.surfaceContainerLow.g, NexaUI.NexaColors.surfaceContainerLow.b, 0.88)
             border.width: 1
-            border.color: NexaUI.NexaColors.borderSubtle
+            border.color: rebootMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.border
             scale: rebootMouse.pressed ? 0.92 : 1.0
             Behavior on scale { NumberAnimation { duration: 100 } }
 
             Text {
                 anchors.centerIn: parent
                 text: "󰜉"
-                color: NexaUI.NexaColors.text
+                color: rebootMouse.containsMouse ? NexaUI.NexaColors.primary : NexaUI.NexaColors.text
                 font.family: NexaUI.NexaTypography.familyIcon
                 font.pixelSize: 16
             }
@@ -1463,10 +1455,10 @@ Item {
         Rectangle {
             width: 38
             height: 38
-            radius: 19
-            color: powerMouse.containsMouse ? Qt.rgba(NexaUI.NexaColors.error.r, NexaUI.NexaColors.error.g, NexaUI.NexaColors.error.b, 0.25) : Qt.rgba(NexaUI.NexaColors.surfaceContainer.r, NexaUI.NexaColors.surfaceContainer.g, NexaUI.NexaColors.surfaceContainer.b, 0.65)
+            radius: NexaUI.NexaTokens.radiusMd
+            color: powerMouse.containsMouse ? Qt.rgba(NexaUI.NexaColors.error.r, NexaUI.NexaColors.error.g, NexaUI.NexaColors.error.b, 0.25) : Qt.rgba(NexaUI.NexaColors.surfaceContainerLow.r, NexaUI.NexaColors.surfaceContainerLow.g, NexaUI.NexaColors.surfaceContainerLow.b, 0.88)
             border.width: 1
-            border.color: powerMouse.containsMouse ? NexaUI.NexaColors.error : NexaUI.NexaColors.borderSubtle
+            border.color: powerMouse.containsMouse ? NexaUI.NexaColors.error : NexaUI.NexaColors.border
             scale: powerMouse.pressed ? 0.92 : 1.0
             Behavior on scale { NumberAnimation { duration: 100 } }
 
@@ -1512,18 +1504,18 @@ Item {
 
         height: 32
 
-        radius: height / 2
+        radius: NexaUI.NexaTokens.radiusMd
 
         color:
             Qt.rgba(
                 NexaUI.NexaColors.surfaceContainerLow.r,
                 NexaUI.NexaColors.surfaceContainerLow.g,
                 NexaUI.NexaColors.surfaceContainerLow.b,
-                0.68
+                0.88
             )
 
         border.width: NexaUI.NexaTokens.borderThin
-        border.color: NexaUI.NexaColors.borderSubtle
+        border.color: NexaUI.NexaColors.border
 
         SequentialAnimation on opacity {
             loops: Animation.Infinite
@@ -1561,7 +1553,7 @@ Item {
 
             font {
                 family:
-                    NexaUI.NexaTypography.familyBody
+                    NexaUI.NexaTypography.familyMono
 
                 pixelSize: 12
                 weight: Font.Medium

@@ -142,7 +142,7 @@ PanelWindow {
 
     Rectangle {
         id: card
-        width: 360
+        width: 312
         height: contentCol.implicitHeight + NexaUI.NexaTokens.spacingXl + NexaUI.NexaTokens.spacingSm
         radius: NexaUI.NexaTokens.radiusLg
         color: root.bg

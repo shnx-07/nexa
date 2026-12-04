@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell.Widgets
 import "../Singletons"
+import "../../../NewNexaUI" as NexaUI
 
 // The record's own card: the sleeve bled across the plate and washed out until
 // only its colour is left, so the widget wears whatever is playing. The bleed is
@@ -21,7 +22,7 @@ ClippingRectangle {
     radius: Theme.radiusWidget * card.s
     color: card.plate
     contentUnderBorder: true
-    border.width: 1
+    border.width: NexaUI.NexaTokens.borderThin
     border.color: card.hovered ? Theme.lineStrong : Theme.line
 
     Behavior on border.color { ColorAnimation { duration: Theme.quick } }

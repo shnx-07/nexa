@@ -367,6 +367,7 @@ Item {
 
                             // Active SDDM Badge
                             Rectangle {
+                                id: activeSddmBadge
                                 visible: sddmCard.isActiveInSddm
                                 anchors.top: parent.top
                                 anchors.right: parent.right
@@ -404,7 +405,7 @@ Item {
                             Rectangle {
                                 visible: Services.Sddm.activeDesktopSddmTheme === sddmCard.modelData.id
                                 anchors.top: parent.top
-                                anchors.right: sddmCard.isActiveInSddm ? badgeRow.left : parent.right
+                                anchors.right: sddmCard.isActiveInSddm ? activeSddmBadge.left : parent.right
                                 anchors.margins: 8
                                 height: 26
                                 width: deskBadgeRow.implicitWidth + 16

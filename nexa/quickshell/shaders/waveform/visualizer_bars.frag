@@ -95,9 +95,8 @@ void main() {
         level = levelAt(i);
         if (edgeFade > 0.5) {
             float pos = float(i) / max(1.0, n - 1.0);
-            float ramp = smoothstep(0.0, 0.12, pos) * smoothstep(1.0, 0.88, pos);
-            e = mix(0.32, 1.0, ramp);
-            level *= mix(0.25, 1.0, ramp);
+            float ramp = smoothstep(0.0, 0.05, pos) * smoothstep(1.0, 0.95, pos);
+            e = mix(0.65, 1.0, ramp);
         }
 
         // Distance from the base: bars grow from the start (top/left), the middle or the end

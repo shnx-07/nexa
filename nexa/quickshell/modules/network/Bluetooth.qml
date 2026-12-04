@@ -72,9 +72,10 @@ Item {
 
 
     property bool enablePopup: true
+    property bool enableIpc: true
 
     Loader {
-        active: root.enablePopup
+        active: root.enablePopup && root.enableIpc
         sourceComponent: Component {
             IpcHandler {
                 target: "bluetooth"

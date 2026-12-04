@@ -67,9 +67,12 @@ do_start() {
     fi
     export QS_ICON_THEME="breeze-dark"
     export QS_NO_RELOAD_POPUP=1
-    if [ -x "$CONFIG_DIR/rust/target/release/nexad" ] && ! pgrep -f "nexad daemon" >/dev/null 2>&1; then
-        setsid "$CONFIG_DIR/rust/target/release/nexad" daemon >/dev/null 2>&1 < /dev/null &
-        disown || true
+    if [ -x "$CONFIG_DIR/rust/target/release/nexad" ]; then
+        if ! pgrep -f "nexad daemon" >/dev/null 2>&1; then
+            setsid "$CONFIG_DIR/rust/target/release/nexad" daemon >/dev/null 2>&1 < /dev/null &
+            disown || true
+        fi
+        "$CONFIG_DIR/rust/target/release/nexad" hypr decorations sync >/dev/null 2>&1 || true
     fi
     export QML_IMPORT_PATH="${QML_IMPORT_PATH:+$QML_IMPORT_PATH:}$SHELL_PATH"
     setsid quickshell -p "$SHELL_PATH" >/tmp/nexa-quickshell.log 2>&1 &

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+if [[ ${1:-} != --wrapper-locked ]]; then
+  exec flock -n -o /tmp/nexashot.lock "$0" --wrapper-locked "$@"
+fi
+shift
+
+if [[ -n ${NEXASHOT_OPEN:-} ]]; then
+  exec qs -p "$HOME/.config/nexa/quickshell/nexashot"
+fi
+
+runtime=${XDG_RUNTIME_DIR:-/tmp}
+ready_dir=$runtime/nexa
+ready_file=$ready_dir/nexashot-captured-$$
+mkdir -p "$ready_dir"
+rm -f "$ready_file"
+export NEXASHOT_CAPTURE_READY_FILE=$ready_file
+
+exec qs -p "$HOME/.config/nexa/quickshell/nexashot"

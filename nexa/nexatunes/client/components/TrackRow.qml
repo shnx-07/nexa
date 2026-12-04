@@ -56,10 +56,21 @@ Rectangle {
     function toggleLike() {
         if (!root.canRate || !root.song)
             return;
-        var next = root.rated === "like" ? "indifferent" : "like";
+        var prev = root.rated;
+        var next = prev === "like" ? "indifferent" : "like";
         root.rated = next;
+        var localId = Ids.LOCAL_PLAYLIST + "liked";
         Daemon.call("rate", { videoId: root.song.video_id, rating: next })
-            .catch((e) => Playback.toast((e && e.message) ? e.message : "Could not rate", "error"));
+            .then(() => {
+                if (next === "like")
+                    Daemon.call("add_to_local_playlist", { playlistId: localId, item: root.song }).catch(() => {});
+                else
+                    Daemon.call("remove_from_playlist", { playlistId: localId, videoId: root.song.video_id, setVideoId: root.song.set_video_id || root.song.video_id }).catch(() => {});
+            })
+            .catch((e) => {
+                root.rated = prev;
+                Playback.toast((e && e.message) ? e.message : "Could not rate", "error");
+            });
     }
 
     MouseArea {
@@ -264,7 +275,7 @@ Rectangle {
                 spacing: Style.sp(1)
                 IconButton {
                     visible: root.canRate
-                    icon: "heart"
+                    icon: root.rated === "like" ? "heart-filled" : "heart"
                     iconSize: Style.fs.md
                     diameter: Style.sp(9)
                     opacity: (rowHover.hovered || root.rated === "like") ? 1 : 0

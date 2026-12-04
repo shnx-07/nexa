@@ -60,11 +60,25 @@ Item {
             "tune": "\udb81\ude35",
             "star": "\uf005",
             "star_border": "\uf006",
+            "stars": "\uf005",
             "shield": "\uf132",
             "key": "\uf084",
             "crop_square": "\uf096",
             "view_agenda": "\uf009",
-            "grid_4x4": "\uf00a"
+            "grid_4x4": "\uf00a",
+            "bedtime": "\uf186",
+            "nightlight": "\uf186",
+            "wb_twilight": "\uf185",
+            "restart_alt": "\uf021",
+            "power_settings_new": "\uf011",
+            "person": "\uf007",
+            "keyboard": "\uf11c",
+            "weekend": "\uf0f4",
+            "timer": "\uf017",
+            "verified": "\uf058",
+            "all_inclusive": "\u221e",
+            "workspace_premium": "\uf091",
+            "diamond": "\uf219"
         })
 
         text: _glyphMap[glyphName] !== undefined ? _glyphMap[glyphName] : glyphName

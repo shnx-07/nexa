@@ -134,17 +134,21 @@ impl Default for DisplayConfigStore {
 }
 
 impl DisplayConfigStore {
-    /// Returns the default configuration file path (`~/.config/nexa/display.json`).
+    /// Returns the default configuration file path (`~/.config/nexa/config/display.json`).
     pub fn default_config_path() -> PathBuf {
         if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
             if !xdg.trim().is_empty() {
-                return PathBuf::from(xdg).join("nexa").join("display.json");
+                return PathBuf::from(xdg)
+                    .join("nexa")
+                    .join("config")
+                    .join("display.json");
             }
         }
         if let Ok(home) = std::env::var("HOME") {
             return PathBuf::from(home)
                 .join(".config")
                 .join("nexa")
+                .join("config")
                 .join("display.json");
         }
         PathBuf::from("/tmp/nexa_display.json")

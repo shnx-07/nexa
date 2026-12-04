@@ -72,7 +72,7 @@ Item {
             append({
                 name: Quickshell.env("USER") || "shnx",
                 realName: Quickshell.env("USER") || "shnx",
-                icon: Quickshell.env("HOME") + "/.config/nexa/avatar.svg",
+                icon: Quickshell.env("HOME") + "/.config/nexa/config/avatar.png",
                 homeDir: "/home/" + (Quickshell.env("USER") || "shnx")
             })
         }

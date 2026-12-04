@@ -14,6 +14,7 @@ import "sound" as SoundModule
 // SettingsPanel: Unified settings modal with left sidebar navigation.
 Item {
     id: root
+    signal vizEditRequested()
 
     anchors.fill: parent
     visible: false
@@ -817,7 +818,7 @@ Item {
                         id: contentLoader
                         anchors.fill: parent
                         active: root.visible
-                        asynchronous: true
+                        asynchronous: root.tab !== "lock"
                         opacity: status === Loader.Ready ? 1.0 : 0.0
                         Behavior on opacity {
                             NumberAnimation { duration: 90; easing.type: Easing.OutQuad }
@@ -916,7 +917,9 @@ Item {
 
     Component {
         id: widgetsTabComponent
-        WidgetsSettings {}
+        WidgetsSettings {
+            onRequestClose: root.vizEditRequested()
+        }
     }
 
     Component {
