@@ -11,6 +11,7 @@ Item {
     readonly property bool charging: Services.SystemState.batteryCharging
     readonly property bool onBattery: Services.SystemState.onBattery
 
+    property bool vertical: false
     readonly property real compactWidth: 54
 
     readonly property string statusText: {
@@ -24,8 +25,8 @@ Item {
     readonly property real contentLabelWidth: 0
     readonly property real targetWidth: compactWidth
 
-    implicitWidth: targetWidth
-    implicitHeight: NexaUI.NexaTokens.controlHeightSm
+    implicitWidth: root.vertical ? 26 : targetWidth
+    implicitHeight: root.vertical ? 24 : NexaUI.NexaTokens.controlHeightSm
 
     Behavior on implicitWidth {
         enabled: !NexaUI.NexaMotion.reducedMotion
@@ -64,6 +65,7 @@ Item {
         }
 
         Row {
+            visible: !root.vertical
             anchors.centerIn: parent
             spacing: NexaUI.NexaTokens.spacingXs
 
@@ -200,6 +202,72 @@ Item {
                         family: NexaUI.NexaTypography.familyBody
                         pixelSize: NexaUI.NexaTypography.sizeXs
                         weight: NexaUI.NexaTypography.weightMedium
+                    }
+                }
+            }
+        }
+
+        // ----------------------------------------------------
+        // VERTICAL BATTERY (for Left / Right Bar, icon only)
+        // ----------------------------------------------------
+        Item {
+            visible: root.vertical
+            anchors.centerIn: parent
+            width: 12
+            height: 20
+
+            Rectangle {
+                anchors {
+                    top: parent.top
+                    horizontalCenter: parent.horizontalCenter
+                }
+                width: 6
+                height: 2
+                radius: 1
+                color: NexaUI.NexaColors.mutedText
+            }
+
+            Rectangle {
+                anchors {
+                    bottom: parent.bottom
+                    horizontalCenter: parent.horizontalCenter
+                }
+                width: 11
+                height: 17
+                radius: 2.5
+                color: "transparent"
+                border {
+                    width: NexaUI.NexaTokens.borderThin
+                    color: NexaUI.NexaColors.mutedText
+                }
+
+                Rectangle {
+                    anchors {
+                        left: parent.left
+                        right: parent.right
+                        bottom: parent.bottom
+                        margins: 2
+                    }
+                    height: Math.max(2, (parent.height - 4) * root.percent / 100)
+                    radius: 1
+                    color: root.charging
+                        ? NexaUI.NexaColors.success
+                        : root.percent <= 15
+                            ? NexaUI.NexaColors.error
+                            : root.percent <= 30
+                                ? NexaUI.NexaColors.warning
+                                : NexaUI.NexaColors.primary
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    visible: root.charging
+                    text: "⚡"
+                    z: 1
+                    color: NexaUI.NexaColors.onSurface
+                    font {
+                        family: NexaUI.NexaTypography.familyBody
+                        pixelSize: 8
                     }
                 }
             }

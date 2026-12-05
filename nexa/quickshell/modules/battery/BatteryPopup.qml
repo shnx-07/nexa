@@ -6,19 +6,24 @@ import Quickshell.Io
 import Quickshell.Wayland
 import "../../services" as Services
 import "../../NewNexaUI" as NexaUI
+import "../bar" as BarModule
 
 PanelWindow {
     id: root
 
     property Item anchorItem: null
     property real targetX: 0
+    property real targetY: 0
 
     function updatePosition() {
         if (anchorItem) {
             try {
-                let mapped = anchorItem.mapToItem(null, anchorItem.width / 2, 0)
-                if (mapped && isFinite(mapped.x) && mapped.x > 0) {
+                let mapped = anchorItem.mapToItem(null, anchorItem.width / 2, anchorItem.height / 2)
+                if (mapped && isFinite(mapped.x) && mapped.x >= 0) {
                     root.targetX = mapped.x
+                }
+                if (mapped && isFinite(mapped.y) && mapped.y >= 0) {
+                    root.targetY = mapped.y
                 }
             } catch(e) {}
         }
@@ -100,21 +105,52 @@ PanelWindow {
         onClicked: root.visible = false
     }
 
+    BarModule.PopupCaret {
+        visible: root.visible
+        cardItem: cardContainer
+        edge: Services.BarConfig.position
+        anchorX: root.targetX > 0 ? root.targetX : -1
+        anchorY: root.targetY > 0 ? root.targetY : -1
+    }
+
     // ────────────────────────────────────────────────────────────
     // POPUP CARD
     // ────────────────────────────────────────────────────────────
     Item {
         id: cardContainer
         width: 300
-        height: cardColumn.implicitHeight + 24
+        height: cardColumn.implicitHeight + 18
 
         readonly property real screenW: (root.screen && root.screen.width > 0) ? root.screen.width : (root.width > 100 ? root.width : 1920)
+        readonly property real screenH: (root.screen && root.screen.height > 0) ? root.screen.height : (root.height > 100 ? root.height : 1080)
+        readonly property int barThickness: Math.round((Services.BarConfig.height || 44) * (Services.BarConfig.sizeScale || 1.0))
+
+        Connections {
+            target: Services.BarConfig
+            function onPositionChanged() { if (root.visible) root.updatePosition() }
+            function onHeightChanged() { if (root.visible) root.updatePosition() }
+        }
 
         x: {
+            if (Services.BarConfig.position === "left") {
+                return barThickness + Services.BarConfig.gapLeft + 8
+            }
+            if (Services.BarConfig.position === "right") {
+                return screenW - width - barThickness - Services.BarConfig.gapRight - 8
+            }
             let tx = root.targetX > 0 ? root.targetX : (screenW - width - 12)
             return Math.round(Math.max(8, Math.min(tx - width / 2, screenW - width - 8)))
         }
-        y: root.visible ? 38 : 30
+        y: {
+            if (Services.BarConfig.position === "left" || Services.BarConfig.position === "right") {
+                let ty = root.targetY > 0 ? root.targetY : (screenH / 2)
+                return Math.round(Math.max(12, Math.min(screenH - height - 12, ty - height / 2)))
+            }
+            if (Services.BarConfig.position === "bottom") {
+                return screenH - barThickness - Services.BarConfig.gapBottom - 8 - height
+            }
+            return root.visible ? (barThickness + Services.BarConfig.gapTop + 4) : (barThickness + Services.BarConfig.gapTop - 4)
+        }
         opacity: root.visible ? 1.0 : 0.0
 
         Behavior on y {
@@ -124,37 +160,10 @@ PanelWindow {
             NumberAnimation { duration: NexaUI.NexaMotion.durationInstant }
         }
 
-        // Top pointer caret
-        Rectangle {
-            id: caret
-            width: 12
-            height: 12
-            x: {
-                let tx = root.targetX > 0 ? root.targetX : (cardContainer.x + cardContainer.width - 40)
-                return Math.round(Math.max(16, Math.min(cardContainer.width - 28, tx - cardContainer.x - 6)))
-            }
-            y: 2
-            rotation: 45
-            color: root.bg
-            border.color: root.cardBorder
-            border.width: 1
-            z: 2
-        }
-
-        Rectangle {
-            x: caret.x - 2
-            y: 6
-            width: 16
-            height: 6
-            color: root.bg
-            z: 3
-        }
-
         // Card Body
         Rectangle {
             id: cardSurface
             anchors.fill: parent
-            anchors.topMargin: 6
             radius: NexaUI.NexaTokens.radiusLg
             color: root.bg
             border.color: root.cardBorder

@@ -50,21 +50,27 @@ NexaUI.NexaCard {
     // SIZE & GEOMETRY (Compact Icon -> Expands on Hover)
     // ------------------------------------------------------------
 
+    property bool vertical: false
+
     readonly property int fixedPillWidth: 210
+    readonly property int fixedPillHeight: 150
     readonly property int iconOnlyWidth: NexaUI.NexaTokens.controlHeightSm
 
-    implicitHeight: NexaUI.NexaTokens.controlHeightSm
-    customHeight: NexaUI.NexaTokens.controlHeightSm
+    implicitHeight: root.vertical
+        ? ((hasApp && root.hovered) ? fixedPillHeight : iconOnlyWidth)
+        : NexaUI.NexaTokens.controlHeightSm
+    customHeight: implicitHeight
 
-    implicitWidth: (hasApp && root.hovered)
-        ? fixedPillWidth
-        : iconOnlyWidth
+    implicitWidth: root.vertical
+        ? iconOnlyWidth
+        : ((hasApp && root.hovered) ? fixedPillWidth : iconOnlyWidth)
 
     Layout.preferredWidth: implicitWidth
     Layout.preferredHeight: implicitHeight
+    Layout.alignment: root.vertical ? Qt.AlignHCenter : Qt.AlignVCenter
 
-    radius: NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(height / 2, NexaUI.NexaTokens.radiusLg)
-    customRadius: NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(height / 2, NexaUI.NexaTokens.radiusLg)
+    radius: NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(Math.min(width, height) / 2, NexaUI.NexaTokens.radiusLg)
+    customRadius: NexaUI.NexaTokens.radiusLg === 0 ? 0 : Math.min(Math.min(width, height) / 2, NexaUI.NexaTokens.radiusLg)
 
     // ------------------------------------------------------------
     // SURFACE
@@ -81,6 +87,13 @@ NexaUI.NexaCard {
         }
     }
 
+    Behavior on implicitHeight {
+        NumberAnimation {
+            duration: NexaUI.NexaMotion.durationNormal
+            easing.type: NexaUI.NexaMotion.standardEasing
+        }
+    }
+
     function appIconSource(id) {
         return AppLauncher.AppRegistry.resolveAppIcon(id)
     }
@@ -91,6 +104,7 @@ NexaUI.NexaCard {
 
     RowLayout {
         id: contentRow
+        visible: !root.vertical
 
         anchors {
             top: parent.top
@@ -216,6 +230,72 @@ NexaUI.NexaCard {
         }
 
         // Empty state dot when no active window
+        Rectangle {
+            Layout.alignment: Qt.AlignCenter
+            visible: !root.hasApp
+            width: 6
+            height: 6
+            radius: 3
+            color: NexaUI.NexaColors.mutedText
+            opacity: 0.5
+        }
+    }
+
+    // ------------------------------------------------------------
+    // VERTICAL CONTENT COLUMN (Icon -> Expands Vertically on Hover)
+    // ------------------------------------------------------------
+    ColumnLayout {
+        id: contentCol
+        visible: root.vertical
+
+        anchors {
+            fill: parent
+            topMargin: Math.round((root.iconOnlyWidth - NexaUI.NexaTokens.iconSm) / 2)
+            bottomMargin: NexaUI.NexaTokens.spacingSm
+        }
+        spacing: NexaUI.NexaTokens.spacingSm
+
+        Image {
+            Layout.preferredWidth: NexaUI.NexaTokens.iconSm
+            Layout.preferredHeight: NexaUI.NexaTokens.iconSm
+            Layout.alignment: Qt.AlignHCenter
+            source: root.hasApp ? root.appIconSource(root.appId) : ""
+            visible: root.hasApp
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
+        }
+
+        Item {
+            id: vTickerContainer
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            visible: root.hasApp && opacity > 0.01
+            opacity: root.hovered ? 1.0 : 0.0
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: NexaUI.NexaMotion.durationFast
+                    easing.type: NexaUI.NexaMotion.standardEasing
+                }
+            }
+
+            Text {
+                anchors.centerIn: parent
+                width: vTickerContainer.height
+                rotation: 90
+                horizontalAlignment: Text.AlignLeft
+                verticalAlignment: Text.AlignVCenter
+                text: root.displayText
+                color: NexaUI.NexaColors.text
+                font.family: NexaUI.NexaTypography.familyBody
+                font.pixelSize: NexaUI.NexaTypography.sizeXs
+                font.weight: NexaUI.NexaTypography.weightMedium
+                elide: Text.ElideRight
+            }
+        }
+
         Rectangle {
             Layout.alignment: Qt.AlignCenter
             visible: !root.hasApp

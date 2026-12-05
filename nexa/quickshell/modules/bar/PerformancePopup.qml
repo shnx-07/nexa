@@ -149,10 +149,20 @@ PanelWindow {
         border.width: NexaUI.NexaTokens.borderThin
         border.color: root.cardBorder
 
-        x: root.anchorX >= 0
-            ? Math.max(12, Math.min(root.width - width - 12, root.anchorX - width / 2))
-            : root.width - width - 16
-        y: root.barOffset + (1 - root.reveal) * -8
+        x: Services.BarConfig.position === "left"
+            ? (Services.BarConfig.height + Services.BarConfig.gapLeft + 8)
+            : (Services.BarConfig.position === "right"
+                ? parent.width - width - Services.BarConfig.height - Services.BarConfig.gapRight - 8
+                : (root.anchorX >= 0
+                    ? Math.max(12, Math.min(parent.width - width - 12, Math.round(root.anchorX - width / 2)))
+                    : parent.width - width - 16))
+        y: (Services.BarConfig.position === "left" || Services.BarConfig.position === "right")
+            ? (root.anchorY >= 0
+                ? Math.max(12, Math.min(parent.height - height - 12, Math.round(root.anchorY - height / 2)))
+                : Math.round((parent.height - height) / 2))
+            : (Services.BarConfig.position === "bottom"
+                ? parent.height - root.barOffset - height
+                : root.barOffset) + (1 - root.reveal) * -8
         opacity: root.reveal
 
         focus: true

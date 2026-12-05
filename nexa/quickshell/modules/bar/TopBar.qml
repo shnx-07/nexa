@@ -253,10 +253,10 @@ PanelWindow {
         right: barPosition !== "left"
     }
 
-    readonly property int outerTopGap: isVertical ? Services.BarConfig.gapTop : (barPosition === "top" ? (barForm === "dock" ? Math.max(Services.BarConfig.gapTop, 6) : Services.BarConfig.gapTop) : 0)
-    readonly property int outerBottomGap: isVertical ? Services.BarConfig.gapBottom : (barPosition === "bottom" ? (barForm === "dock" ? Math.max(Services.BarConfig.gapBottom, 6) : Services.BarConfig.gapBottom) : 0)
-    readonly property int outerLeftGap: !isVertical ? Services.BarConfig.gapLeft : (barPosition === "left" ? Services.BarConfig.gapLeft : 0)
-    readonly property int outerRightGap: !isVertical ? Services.BarConfig.gapRight : (barPosition === "right" ? Services.BarConfig.gapRight : 0)
+    readonly property int outerTopGap: isVertical ? ((barForm === "fit" || barForm === "dock") ? Math.max(Services.BarConfig.gapTop, 8) : Services.BarConfig.gapTop) : (barPosition === "top" ? (barForm === "dock" ? Math.max(Services.BarConfig.gapTop, 6) : Services.BarConfig.gapTop) : 0)
+    readonly property int outerBottomGap: isVertical ? ((barForm === "fit" || barForm === "dock") ? Math.max(Services.BarConfig.gapBottom, 8) : Services.BarConfig.gapBottom) : (barPosition === "bottom" ? (barForm === "dock" ? Math.max(Services.BarConfig.gapBottom, 6) : Services.BarConfig.gapBottom) : 0)
+    readonly property int outerLeftGap: !isVertical ? Services.BarConfig.gapLeft : (barPosition === "left" ? ((barForm === "fit" || barForm === "dock") ? Math.max(Services.BarConfig.gapLeft, 6) : Services.BarConfig.gapLeft) : 0)
+    readonly property int outerRightGap: !isVertical ? Services.BarConfig.gapRight : (barPosition === "right" ? ((barForm === "fit" || barForm === "dock") ? Math.max(Services.BarConfig.gapRight, 6) : Services.BarConfig.gapRight) : 0)
 
     implicitHeight: isVertical ? 1 : Math.max(1, effectiveSize + outerTopGap + outerBottomGap)
     implicitWidth: isVertical ? Math.max(1, effectiveSize + outerLeftGap + outerRightGap) : 1
@@ -406,6 +406,7 @@ PanelWindow {
 
                 // Vertical Layout
                 Loader {
+                    id: vLoader
                     anchors.fill: parent
                     active: root.isVertical
                     visible: active
@@ -1016,20 +1017,72 @@ PanelWindow {
         id: verticalLayoutComponent
 
         Item {
+            id: vContent
             anchors.fill: parent
 
+            // Vertical gap animation (mirrors horizontal ParticleStream rotated 90 deg)
+            Loader {
+                anchors.fill: parent
+                active: Services.BarConfig.motion !== "off"
+                visible: active && (Services.Media.isPlaying || Services.BarConfig.driftWhenSilent)
+                sourceComponent: Component {
+                    Item {
+                        anchors.fill: parent
+                        clip: true
+
+                        Item {
+                            id: vStreamLayout
+                            width: parent.height
+                            height: parent.width
+                            anchors.centerIn: parent
+                            rotation: 90
+
+                            readonly property real leftEnd: vTopCol.height + 12
+                            readonly property real centerStart: Math.max(leftEnd + 12, (vStreamLayout.width - vClockPill.height) * 0.5 - 6)
+                            readonly property real centerEnd: Math.min(vStreamLayout.width - vBottomCol.height - 20, (vStreamLayout.width + vClockPill.height) * 0.5 + 6)
+                            readonly property real rightStart: vStreamLayout.width - vBottomCol.height - 12
+
+                            ParticleStream {
+                                anchors.fill: parent
+                                active: Services.BarConfig.motion !== "off" && (Services.Media.isPlaying || Services.BarConfig.driftWhenSilent)
+                                visible: active
+                                layout: vStreamLayout
+                                theme: ({
+                                    seal: root.barAccent,
+                                    colorsPath: "",
+                                    themeNamePath: "",
+                                    lastAppliedName: ""
+                                })
+                                mode: {
+                                    const m = Services.BarConfig.motion;
+                                    if (m === "stream") return 1;
+                                    if (m === "surge") return 2;
+                                    if (m === "bolt") return 3;
+                                    if (m === "bolt2") return 4;
+                                    if (m === "reactor") return 7;
+                                    if (m === "quotes") return 8;
+                                    return 0;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Top Section: Launcher + Workspaces
             Column {
+                id: vTopCol
                 anchors {
                     top: parent.top
-                    topMargin: NexaUI.NexaTokens.spacingMd
+                    topMargin: NexaUI.NexaTokens.spacingXs
                     horizontalCenter: parent.horizontalCenter
                 }
-                spacing: 10
+                spacing: 4
 
                 // Launcher Mark
                 Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 30; height: 30; radius: 6
+                    width: 30; height: 28; radius: 6
                     color: vLaunchMa.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : "transparent"
                     Text {
                         anchors.centerIn: parent
@@ -1037,43 +1090,106 @@ PanelWindow {
                             ? Services.BarConfig.launcherLogoIcon
                             : Services.BarConfig.launcherLogoText.substring(0, 2)
                         font.family: Services.BarConfig.launcherLogoMode === "icon" ? NexaUI.NexaTypography.familyIcon : NexaUI.NexaTypography.familyMono
-                        font.pixelSize: 13; font.weight: Font.Bold; color: root.barAccent
+                        font.pixelSize: 12; font.weight: Font.Bold; color: root.barAccent
                     }
                     MouseArea {
                         id: vLaunchMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: Quickshell.execDetached(["qs", "-p", Quickshell.env("HOME") + "/.config/nexa/quickshell", "ipc", "call", "controls", "toggle"])
                     }
                 }
+
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 18; height: 1; color: NexaUI.NexaColors.border; opacity: 0.45
+                }
+
+                // Vertical Workspaces (shared Workspace module)
+                WorkspaceModule.Workspace {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    targetScreen: root.screen
+                    vertical: true
+                }
             }
 
-            // Vertical Clock (Centered in Middle)
+            // Center Section: Vertical Clock (matches top bar weather + time + date + temp)
             Rectangle {
+                id: vClockPill
                 anchors.centerIn: parent
-                width: 34; height: 38; radius: 6
+                width: 38
+                height: vClkCol.implicitHeight + 10
+                radius: 6
                 color: vClkMa.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : "transparent"
                 Column {
-                    anchors.centerIn: parent; spacing: 0
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: Qt.formatDateTime(barClock.date, "hh"); font.family: NexaUI.NexaTypography.familyMono; font.pixelSize: 11; font.weight: Font.Bold; color: NexaUI.NexaColors.text }
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: Qt.formatDateTime(barClock.date, "mm"); font.family: NexaUI.NexaTypography.familyMono; font.pixelSize: 11; color: root.barAccent }
+                    id: vClkCol
+                    anchors.centerIn: parent
+                    spacing: 2
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: Services.Weather.available ? Services.Weather.glyph : "󰥔"
+                        font.family: NexaUI.NexaTypography.familyIcon
+                        font.pixelSize: 13
+                        color: root.barAccent
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: Qt.formatDateTime(barClock.date, "hh")
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.pixelSize: 11
+                        font.weight: Font.Bold
+                        color: NexaUI.NexaColors.text
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: Qt.formatDateTime(barClock.date, "mm")
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                        color: root.barAccent
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: Qt.formatDateTime(barClock.date, "ddd")
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.pixelSize: 9
+                        color: NexaUI.NexaColors.mutedText
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: Qt.formatDateTime(barClock.date, "d")
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.pixelSize: 10
+                        font.weight: Font.Medium
+                        color: NexaUI.NexaColors.text
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        visible: Services.Weather.available && Services.Weather.current !== null
+                        text: Services.Weather.current ? (Services.Weather.current.temp + "°") : ""
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.pixelSize: 9
+                        color: NexaUI.NexaColors.mutedText
+                    }
                 }
                 MouseArea { id: vClkMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: clockPopup.toggle() }
             }
 
+            // Bottom Section: Status & Controls (flat in full mode, boxed in island mode)
             Column {
+                id: vBottomCol
                 anchors {
                     bottom: parent.bottom
-                    bottomMargin: NexaUI.NexaTokens.spacingMd
+                    bottomMargin: NexaUI.NexaTokens.spacingXs
                     horizontalCenter: parent.horizontalCenter
                 }
-                spacing: 8
+                spacing: 1
 
                 component VerticalBarPill: Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 30
-                    height: 30
+                    width: Math.max(26, Math.round(root.effectiveSize * 0.68))
+                    height: 22
                     radius: 6
-                    color: NexaUI.NexaColors.surfaceContainer
-                    border.width: Services.BarConfig.barBorder ? NexaUI.NexaTokens.borderThin : 0
+                    color: root.isIslandMode ? NexaUI.NexaColors.surfaceContainer : "transparent"
+                    border.width: (root.isIslandMode && Services.BarConfig.barBorder) ? NexaUI.NexaTokens.borderThin : 0
                     border.color: NexaUI.NexaColors.border
                 }
 
@@ -1113,6 +1229,30 @@ PanelWindow {
                         onClicked: { const pt = vMusicPill.mapToItem(surfaceContainer, vMusicPill.width / 2, vMusicPill.height / 2); musicPopup.toggle(pt.x, pt.y); }
                     }
                 }
+                VerticalBarPill {
+                    id: vPerfPill
+                    visible: !root.isIslandMode
+                    Text { anchors.centerIn: parent; text: "󰓅"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: root.barAccent }
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: { const pt = vPerfPill.mapToItem(surfaceContainer, vPerfPill.width / 2, vPerfPill.height / 2); perfPopup.toggle(pt.x, pt.y); }
+                    }
+                }
+
+                Item {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 18; height: 7
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 18; height: 1; color: NexaUI.NexaColors.border; opacity: 0.45
+                    }
+                }
+
+                VerticalBarPill {
+                    visible: Services.BarConfig.showBattery
+                    height: 24
+                    BatteryModule.Battery { anchors.centerIn: parent; vertical: true }
+                }
                 VerticalBarPill { visible: Services.BarConfig.showNetwork; NetworkModule.Wifi { anchors.centerIn: parent; enableIpc: false } }
                 VerticalBarPill { visible: Services.BarConfig.showNetwork; NetworkModule.Bluetooth { anchors.centerIn: parent; enableIpc: false } }
                 VerticalBarPill {
@@ -1128,7 +1268,20 @@ PanelWindow {
                         ])
                     }
                 }
-                VerticalBarPill { visible: Services.BarConfig.showPower; PowerModule.Power { anchors.centerIn: parent } }
+                VerticalBarPill {
+                    id: vPowerPill
+                    visible: Services.BarConfig.showPower
+                    PowerModule.Power {
+                        anchors.centerIn: parent
+                        handleClickLocally: root.isIslandMode
+                        onTriggered: {
+                            if (!root.isIslandMode) {
+                                const pt = vPowerPill.mapToItem(surfaceContainer, vPowerPill.width / 2, vPowerPill.height / 2);
+                                powerPopup.toggle(pt.x, pt.y);
+                            }
+                        }
+                    }
+                }
             }
         }
     }

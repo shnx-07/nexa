@@ -7,12 +7,15 @@ import Quickshell.Hyprland
 import "../../NewNexaUI" as NexaUI
 import "../../services" as Services
 
-RowLayout {
+GridLayout {
     id: root
 
-    spacing: NexaUI.NexaTokens.spacingSm
+    columns: root.vertical ? 1 : 8
+    rowSpacing: root.vertical ? 4 : NexaUI.NexaTokens.spacingSm
+    columnSpacing: NexaUI.NexaTokens.spacingSm
 
     property var targetScreen: null
+    property bool vertical: false
     readonly property string workspaceStyle: Services.BarConfig.workspaceStyle || "dots"
 
     function getWorkspaceLabel(wsId) {
@@ -245,8 +248,8 @@ RowLayout {
     Rectangle {
         id: workspaceContainer
 
-        implicitWidth: workspaceRow.implicitWidth + 16
-        implicitHeight: NexaUI.NexaTokens.controlHeightSm
+        implicitWidth: root.vertical ? NexaUI.NexaTokens.controlHeightSm : (workspaceRow.implicitWidth + 16)
+        implicitHeight: root.vertical ? (workspaceRow.implicitHeight + 6) : NexaUI.NexaTokens.controlHeightSm
         Layout.preferredWidth: implicitWidth
         Layout.preferredHeight: implicitHeight
 
@@ -333,11 +336,14 @@ RowLayout {
             }
         }
 
-        Row {
+        Grid {
             id: workspaceRow
 
+            columns: root.vertical ? 1 : 64
+            horizontalItemAlignment: Grid.AlignHCenter
+            verticalItemAlignment: Grid.AlignVCenter
             anchors.centerIn: parent
-            spacing: root.workspaceStyle === "dots" ? 6 : 4
+            spacing: root.vertical ? 1 : (root.workspaceStyle === "dots" ? 6 : 4)
 
             Repeater {
                 id: workspaceRepeater
@@ -357,14 +363,16 @@ RowLayout {
 
                     width: {
                         if (isDots) {
-                            return active ? 28 : 10
+                            return root.vertical ? 10 : (active ? 28 : 10)
                         } else if (root.workspaceStyle === "roman") {
                             return 32
                         } else {
                             return 26
                         }
                     }
-                    height: NexaUI.NexaTokens.controlHeightSm
+                    height: root.vertical
+                        ? (isDots ? (active ? 18 : 8) : 20)
+                        : NexaUI.NexaTokens.controlHeightSm
 
                     Behavior on width {
                         enabled: NexaUI.NexaMotion.enabled
@@ -498,8 +506,10 @@ RowLayout {
         id: scratchpadTray
 
         visible: root.activeSpecialWorkspaces.length > 0
-        implicitHeight: NexaUI.NexaTokens.controlHeightSm
-        implicitWidth: scratchpadRow.implicitWidth + 12
+        implicitHeight: root.vertical ? (scratchpadRow.implicitHeight + 6) : NexaUI.NexaTokens.controlHeightSm
+        implicitWidth: root.vertical ? NexaUI.NexaTokens.controlHeightSm : (scratchpadRow.implicitWidth + 12)
+        Layout.preferredWidth: implicitWidth
+        Layout.preferredHeight: implicitHeight
 
         NexaUI.NexaShadow {
             id: spShadow
@@ -570,10 +580,13 @@ RowLayout {
             }
         }
 
-        Row {
+        Grid {
             id: scratchpadRow
+            columns: root.vertical ? 1 : 16
+            horizontalItemAlignment: Grid.AlignHCenter
+            verticalItemAlignment: Grid.AlignVCenter
             anchors.centerIn: parent
-            spacing: 4
+            spacing: root.vertical ? 2 : 4
 
             Repeater {
                 model: root.activeSpecialWorkspaces
@@ -637,5 +650,6 @@ RowLayout {
 
     WorkspaceCurrentApp {
         id: currentApp
+        vertical: root.vertical
     }
 }
