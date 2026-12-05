@@ -237,20 +237,48 @@ pub fn pair(address: &str) -> Result<(), String> {
     connect(address)
 }
 
+fn wait_for_disconnected(address: &str, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        let connected = run("bluetoothctl", ["info", address])
+            .map(|info| info.lines().any(|l| l.trim() == "Connected: yes"))
+            .unwrap_or(false);
+        if !connected {
+            return;
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
 pub fn connect(address: &str) -> Result<(), String> {
     let _ = run("bluetoothctl", ["trust", address]);
 
     // If the speaker initiated an incoming connection and forced our adapter into
-    // SLAVE role, bounce the link outgoing from the host so `hci0` becomes MASTER.
+    // SLAVE role, disconnect cleanly and wait for its AVDTP SEP to release before
+    // reconnecting outgoing from the host so `hci0` becomes MASTER.
+    let mut bounced_from_slave = false;
     if is_acl_slave(address) {
+        bounced_from_slave = true;
         let _ = run("bluetoothctl", ["disconnect", address]);
-        thread::sleep(Duration::from_millis(1100));
+        wait_for_disconnected(address, Duration::from_secs(4));
+        thread::sleep(Duration::from_millis(1200));
     }
 
     match run("bluetoothctl", ["connect", address]) {
         Ok(_) => {}
         Err(error) if is_nonfatal_bt_connect_error(&error) => {}
-        Err(error) => return Err(error),
+        Err(error) => {
+            if bounced_from_slave {
+                thread::sleep(Duration::from_millis(1500));
+                match run("bluetoothctl", ["connect", address]) {
+                    Ok(_) => {}
+                    Err(err2) if is_nonfatal_bt_connect_error(&err2) => {}
+                    Err(err2) => return Err(err2),
+                }
+            } else {
+                return Err(error);
+            }
+        }
     }
 
     if !device_supports_a2dp_sink(address) {
@@ -268,19 +296,23 @@ pub fn connect(address: &str) -> Result<(), String> {
         sink = wait_for_sink(address, Duration::from_secs(3));
     }
 
-    if sink.is_none() || crate::hardware::bt_audio::is_a2dp_transport_stuck(address) {
-        if crate::hardware::bt_audio::recover_a2dp_profile(address).is_ok() {
-            sink = wait_for_sink(address, Duration::from_secs(4));
-        }
+    // Always renegotiate AVDTP once after A2DP card creation so devices that race
+    // AVDTP on connect (leaving `sep1` in Bad State 49) get a clean transport immediately.
+    thread::sleep(Duration::from_millis(500));
+    if crate::hardware::bt_audio::recover_a2dp_profile(address).is_ok() {
+        thread::sleep(Duration::from_millis(450));
+        sink = wait_for_sink(address, Duration::from_secs(4));
     }
 
     let sink = sink.ok_or_else(|| {
         format!("Bluetooth connected but no PipeWire A2DP sink appeared for {address}")
     })?;
 
-    run("wpctl", ["set-default", &sink.id]).map_err(|error| {
-        format!("Bluetooth audio connected, but failed to set default sink: {error}")
-    })?;
+    if let Err(error) = run("pactl", ["set-default-sink", &sink.name]) {
+        run("wpctl", ["set-default", &sink.id]).map_err(|_| {
+            format!("Bluetooth audio connected, but failed to set default sink: {error}")
+        })?;
+    }
 
     move_existing_audio_streams(&sink.name);
 
@@ -427,26 +459,21 @@ pub fn wait_for_sink(address: &str, timeout: Duration) -> Option<BluetoothAudioS
 }
 
 pub fn find_sink(address: &str) -> Option<BluetoothAudioSink> {
-    let mac = address.replace(':', "_");
-    let needle = format!("bluez_output.{mac}");
-    let output = run("wpctl", ["status", "-n"]).ok()?;
+    let mac = address.replace(':', "_").to_uppercase();
+    let needle = format!("BLUEZ_OUTPUT.{mac}");
 
-    for line in output.lines() {
-        if !line.contains(&needle) {
-            continue;
+    if let Ok(output) = run("pactl", ["list", "short", "sinks"]) {
+        for line in output.lines() {
+            let mut parts = line.split_whitespace();
+            let Some(id) = parts.next() else { continue };
+            let Some(name) = parts.next() else { continue };
+            if name.to_uppercase().contains(&needle) {
+                return Some(BluetoothAudioSink {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                });
+            }
         }
-
-        let trimmed = line.trim();
-        let cleaned = trimmed.trim_start_matches('*').trim();
-        let mut parts = cleaned.split_whitespace();
-        let id = parts.next()?.trim_end_matches('.').to_string();
-        let name = parts.next()?.to_string();
-
-        if id.is_empty() || name.is_empty() {
-            continue;
-        }
-
-        return Some(BluetoothAudioSink { id, name });
     }
 
     None

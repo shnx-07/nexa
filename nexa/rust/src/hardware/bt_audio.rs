@@ -478,8 +478,9 @@ fn best_a2dp_profile(card: &str, preferred_codec: Option<&str>) -> Option<String
     profiles.into_iter().next()
 }
 
-/// Bounces a BlueZ card profile (`off` -> `a2dp-sink*`) to clear stale AVDTP
-/// `Stream End Point in Use (19)` / `Bad State (49)` states, with a 15s cooldown.
+/// Forces BlueZ/PipeWire to renegotiate a fresh AVDTP stream (`switch-codec`
+/// bounce when multiple codecs exist, falling back to `off` -> `a2dp-sink*`)
+/// to clear stale `Stream End Point in Use (19)` / `Bad State (49)` states.
 pub fn recover_a2dp_profile(address: &str) -> Result<(), String> {
     static COOLDOWN: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
     let norm = normalize_address(address);
@@ -487,7 +488,7 @@ pub fn recover_a2dp_profile(address: &str) -> Result<(), String> {
         let map = COOLDOWN.get_or_init(|| Mutex::new(HashMap::new()));
         if let Ok(mut guard) = map.lock() {
             if let Some(last) = guard.get(&norm) {
-                if last.elapsed() < Duration::from_secs(15) {
+                if last.elapsed() < Duration::from_secs(10) {
                     return Ok(());
                 }
             }
@@ -497,8 +498,46 @@ pub fn recover_a2dp_profile(address: &str) -> Result<(), String> {
 
     let card = card_name_for(address);
     let store = load_store();
-    let pref = store.get(&norm).map(|p| p.codec.as_str());
-    let target = best_a2dp_profile(&card, pref)
+    let pref = store.get(&norm).and_then(|p| canonicalize_codec(&p.codec));
+
+    // 1. Preferred: bounce via PipeWire `switch-codec` message to trigger a fresh AVDTP SET_CONFIGURATION
+    let entries = list_codec_entries(&card);
+    let msg_entries: Vec<(&str, &str)> = entries
+        .iter()
+        .filter_map(|(slug, id)| id.as_deref().map(|m| (slug.as_str(), m)))
+        .collect();
+    if msg_entries.len() >= 2 {
+        let offered: Vec<String> = msg_entries.iter().map(|(s, _)| s.to_string()).collect();
+        let target_slug = pref
+            .as_ref()
+            .filter(|p| offered.iter().any(|o| o.eq_ignore_ascii_case(p)))
+            .cloned()
+            .unwrap_or_else(|| select_best_codec(&offered));
+        if let (Some((_, target_id)), Some((_, other_id))) = (
+            msg_entries.iter().find(|(s, _)| s.eq_ignore_ascii_case(&target_slug)),
+            msg_entries.iter().find(|(s, _)| !s.eq_ignore_ascii_case(&target_slug)),
+        ) {
+            let message_path = format!("/card/{card}/bluez");
+            let other_arg = format!("\"{other_id}\"");
+            let target_arg = format!("\"{target_id}\"");
+            let first = Command::new("pactl")
+                .args(["send-message", &message_path, "switch-codec", &other_arg])
+                .status();
+            if first.map(|s| s.success()).unwrap_or(false) {
+                thread::sleep(Duration::from_millis(250));
+                let second = Command::new("pactl")
+                    .args(["send-message", &message_path, "switch-codec", &target_arg])
+                    .status();
+                if second.map(|s| s.success()).unwrap_or(false) {
+                    println!("[NEXA BT-Audio] Renegotiated AVDTP codec '{target_slug}' for {address}");
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    // 2. Fallback: bounce card profile (`off` -> `a2dp-sink*`)
+    let target = best_a2dp_profile(&card, pref.as_deref())
         .ok_or_else(|| format!("No available A2DP sink profile on {card}"))?;
 
     let off_status = Command::new("pactl")
