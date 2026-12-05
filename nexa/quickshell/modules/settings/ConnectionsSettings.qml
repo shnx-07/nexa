@@ -220,13 +220,56 @@ Item {
     readonly property var btAdapter: Bluetooth.defaultAdapter
     readonly property bool btEnabled: btAdapter !== null && btAdapter.enabled
     readonly property bool btScanning: btEnabled && btAdapter.discovering
+    property string btBusyAddr: ""
+    property string btBusyLabel: ""
+
+    Process {
+        id: btActionProc
+        onExited: function(code) {
+            root.btBusyAddr = ""
+            root.btBusyLabel = ""
+            refreshBtAudioProc.running = false
+            refreshBtAudioProc.running = true
+        }
+    }
+
+    function btDeviceBatteryPercent(dev) {
+        if (!dev || !dev.connected) return -1
+        if (dev.batteryAvailable && dev.battery !== undefined && dev.battery !== null && dev.battery >= 0) {
+            return dev.battery <= 1.0 ? Math.round(dev.battery * 100) : Math.round(dev.battery)
+        }
+        if (dev.batteryPercentage !== undefined && dev.batteryPercentage !== null && dev.batteryPercentage >= 0) {
+            return Math.round(dev.batteryPercentage)
+        }
+        return -1
+    }
+
+    function btBatteryGlyph(pct) {
+        if (pct >= 90) return "󰁹"
+        if (pct >= 70) return "󰂀"
+        if (pct >= 50) return "󰁾"
+        if (pct >= 30) return "󰁼"
+        if (pct >= 15) return "󰁺"
+        return "󰂎"
+    }
+
     readonly property var btDevicesList: {
         var out = []
         if (btEnabled && Bluetooth.devices) {
             for (let d of Bluetooth.devices.values) {
-                if (d && (d.name || d.address)) out.push(d)
+                if (d && d.address) out.push(d)
             }
         }
+        out.sort(function(a, b) {
+            const rank = function(x) {
+                if (x.connected) return 0
+                if (x.paired || x.bonded) return 1
+                const nm = x.name || x.deviceName || ""
+                if (nm.length > 0 && nm !== x.address && nm.replace(/[:-]/g, "") !== x.address.replace(/[:-]/g, "")) return 2
+                return 3
+            }
+            return rank(a) - rank(b)
+        })
         return out
     }
 
@@ -1336,7 +1379,6 @@ Item {
                                 checked: root.btEnabled
                                 onToggled: function(val) {
                                     if (root.btAdapter) root.btAdapter.enabled = val
-                                    Quickshell.execDetached(["bluetoothctl", "power", val ? "on" : "off"])
                                 }
                             }
                         }
@@ -1347,23 +1389,24 @@ Item {
                             width: parent.width
                             height: 38
                             radius: root.rad(6)
-                            color: scanBtBtn.hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
+                            color: root.btScanning
+                                ? NexaUI.NexaColors.primaryContainer
+                                : (scanBtBtn.hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
                             border.width: 1
-                            border.color: NexaUI.NexaColors.borderSubtle
+                            border.color: root.btScanning ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                if (root.btAdapter) {
+                                if (root.btAdapter && root.btEnabled) {
                                     root.btAdapter.discovering = !root.btAdapter.discovering
                                 }
-                                Quickshell.execDetached(["bluetoothctl", "scan", root.btScanning ? "off" : "on"])
                             }
 
                             StyledText {
                                 anchors.centerIn: parent
-                                text: root.btScanning ? "Scanning for nearby devices…" : "Scan for devices"
+                                text: root.btScanning ? "Scanning for nearby devices… (Click to stop)" : "Scan for devices"
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
-                                color: NexaUI.NexaColors.text
+                                color: root.btScanning ? NexaUI.NexaColors.onPrimaryContainer : NexaUI.NexaColors.text
                             }
                         }
 
@@ -1431,7 +1474,12 @@ Item {
 
                                         StyledText {
                                             width: parent.width
-                                            text: btDevCard.modelData.connected ? "Connected" : (btDevCard.modelData.paired ? "Paired" : "Available")
+                                            readonly property int btPct: root.btDeviceBatteryPercent(btDevCard.modelData)
+                                            text: (root.btBusyAddr === btDevCard.modelData.address)
+                                                ? root.btBusyLabel
+                                                : (btDevCard.modelData.connected
+                                                    ? (btPct >= 0 ? ("Connected · " + btPct + "% battery") : "Connected")
+                                                    : ((btDevCard.modelData.paired || btDevCard.modelData.bonded) ? "Paired" : "Available"))
                                             font.pixelSize: 11
                                             color: btDevCard.modelData.connected ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
                                         }
@@ -1443,18 +1491,57 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         spacing: 8
 
-                                        ClickableRect {
-                                            visible: btDevCard.modelData.paired && !btDevCard.modelData.connected
-                                            width: 68
+                                        Rectangle {
+                                            readonly property int btPct: root.btDeviceBatteryPercent(btDevCard.modelData)
+                                            visible: btPct >= 0
+                                            width: btBattRow.implicitWidth + 16
                                             height: 28
                                             radius: root.rad(4)
                                             color: NexaUI.NexaColors.surfaceContainer
                                             border.width: 1
+                                            border.color: btPct <= 20 ? NexaUI.NexaColors.error : NexaUI.NexaColors.borderSubtle
+
+                                            Row {
+                                                id: btBattRow
+                                                anchors.centerIn: parent
+                                                spacing: 5
+
+                                                Text {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    text: root.btBatteryGlyph(Math.max(0, parent.parent.btPct))
+                                                    font.family: NexaUI.NexaTypography.familyIcon
+                                                    font.pixelSize: 12
+                                                    color: parent.parent.btPct <= 20 ? NexaUI.NexaColors.error : NexaUI.NexaColors.primary
+                                                }
+
+                                                StyledText {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    text: parent.parent.btPct + "%"
+                                                    font.pixelSize: 11
+                                                    font.weight: Font.DemiBold
+                                                    color: parent.parent.btPct <= 20 ? NexaUI.NexaColors.error : NexaUI.NexaColors.text
+                                                }
+                                            }
+                                        }
+
+                                        ClickableRect {
+                                            visible: (btDevCard.modelData.paired || btDevCard.modelData.bonded) && !btDevCard.modelData.connected && root.btBusyAddr !== btDevCard.modelData.address
+                                            width: 68
+                                            height: 28
+                                            radius: root.rad(4)
+                                            opacity: btActionProc.running ? 0.5 : 1.0
+                                            color: NexaUI.NexaColors.surfaceContainer
+                                            border.width: 1
                                             border.color: NexaUI.NexaColors.borderSubtle
-                                            cursorShape: Qt.PointingHandCursor
+                                            cursorShape: btActionProc.running ? Qt.ArrowCursor : Qt.PointingHandCursor
                                             onClicked: {
+                                                if (btActionProc.running) return;
                                                 const addr = btDevCard.modelData.address;
-                                                if (addr) Quickshell.execDetached(["bluetoothctl", "remove", addr]);
+                                                if (!addr) return;
+                                                root.btBusyAddr = addr;
+                                                root.btBusyLabel = "Removing…";
+                                                btActionProc.command = [NexaUI.NexaTokens.nexadBin, "network", "bluetooth", "forget", addr];
+                                                btActionProc.running = true;
                                             }
                                             StyledText {
                                                 anchors.centerIn: parent
@@ -1465,35 +1552,42 @@ Item {
                                         }
 
                                         ClickableRect {
-                                            width: 88
+                                            readonly property bool isBusy: root.btBusyAddr === btDevCard.modelData.address
+                                            width: isBusy ? 98 : 88
                                             height: 28
                                             radius: root.rad(4)
-                                            color: btDevCard.modelData.connected
+                                            opacity: btActionProc.running && !isBusy ? 0.5 : 1.0
+                                            color: (btDevCard.modelData.connected || isBusy)
                                                 ? NexaUI.NexaColors.surfaceContainerHighest
                                                 : NexaUI.NexaColors.primary
-                                            cursorShape: Qt.PointingHandCursor
+                                            cursorShape: btActionProc.running ? Qt.ArrowCursor : Qt.PointingHandCursor
                                             onClicked: {
+                                                if (btActionProc.running) return;
                                                 const dev = btDevCard.modelData;
-                                                const addr = dev.address;
+                                                const addr = dev ? dev.address : "";
+                                                if (!addr) return;
+                                                root.btBusyAddr = addr;
                                                 if (dev.connected) {
-                                                    if (dev.disconnect) dev.disconnect();
-                                                    if (addr) Quickshell.execDetached(["bluetoothctl", "disconnect", addr]);
+                                                    root.btBusyLabel = "Disconnecting…";
+                                                    btActionProc.command = [NexaUI.NexaTokens.nexadBin, "network", "bluetooth", "disconnect", addr];
+                                                } else if (!dev.paired && !dev.bonded) {
+                                                    root.btBusyLabel = "Pairing…";
+                                                    btActionProc.command = [NexaUI.NexaTokens.nexadBin, "network", "bluetooth", "pair", addr];
                                                 } else {
-                                                    if (!dev.paired && addr) {
-                                                        Quickshell.execDetached(["bash", "-c", "bluetoothctl pair '" + addr + "' && bluetoothctl trust '" + addr + "' && bluetoothctl connect '" + addr + "'"]);
-                                                    } else {
-                                                        if (dev.connect) dev.connect();
-                                                        if (addr) Quickshell.execDetached(["bluetoothctl", "connect", addr]);
-                                                    }
+                                                    root.btBusyLabel = "Connecting…";
+                                                    btActionProc.command = [NexaUI.NexaTokens.nexadBin, "network", "bluetooth", "connect", addr];
                                                 }
+                                                btActionProc.running = true;
                                             }
 
                                             StyledText {
                                                 anchors.centerIn: parent
-                                                text: btDevCard.modelData.connected ? "Disconnect" : "Connect"
+                                                text: parent.isBusy
+                                                    ? root.btBusyLabel
+                                                    : (btDevCard.modelData.connected ? "Disconnect" : "Connect")
                                                 font.pixelSize: 11
                                                 font.weight: Font.DemiBold
-                                                color: btDevCard.modelData.connected ? NexaUI.NexaColors.text : NexaUI.NexaColors.onPrimary
+                                                color: (btDevCard.modelData.connected || parent.isBusy) ? NexaUI.NexaColors.text : NexaUI.NexaColors.onPrimary
                                             }
                                         }
                                     }

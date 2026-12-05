@@ -148,23 +148,7 @@ pub struct WifiNetwork {
     pub connected: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct BluetoothInfo {
-    pub enabled: bool,
-    pub devices: Vec<BluetoothDevice>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct BluetoothDevice {
-    pub address: String,
-    pub name: String,
-    pub device_type: String,
-
-    pub paired: bool,
-    pub connected: bool,
-    pub trusted: bool,
-    pub battery_percentage: Option<u8>,
-}
+pub use super::bluetooth::{BluetoothDevice, BluetoothInfo};
 
 // ============================================================
 // INTERNAL TRAFFIC STATE
@@ -625,326 +609,35 @@ impl NetworkService {
     }
 
     // ========================================================
-    // BLUETOOTH STATUS
+    // BLUETOOTH (delegates to hardware::bluetooth)
     // ========================================================
 
     pub fn bluetooth_info(&self) -> Result<BluetoothInfo, String> {
-        if let Ok(info) = get_bluetooth_info_dbus() {
-            return Ok(info);
-        }
-        self.bluetooth_info_legacy()
+        super::bluetooth::info()
     }
-
-    fn bluetooth_info_legacy(&self) -> Result<BluetoothInfo, String> {
-        // --------------------------------------------------------
-        // ADAPTER POWER STATE
-        // --------------------------------------------------------
-
-        let show = run("bluetoothctl", ["show"])?;
-
-        let enabled = show.lines().any(|line| line.trim() == "Powered: yes");
-
-        // --------------------------------------------------------
-        // ALL DEVICES KNOWN TO BLUEZ
-        //
-        // IMPORTANT:
-        //
-        // Do NOT use:
-        //
-        //     bluetoothctl devices Connected
-        //
-        // because that only returns currently connected devices.
-        //
-        // `bluetoothctl devices` gives us:
-        //
-        // - connected devices
-        // - paired devices
-        // - discovered / available devices
-        //
-        // Then `bluetoothctl info` tells us the state of each.
-        // --------------------------------------------------------
-
-        let output = run("bluetoothctl", ["devices"]).unwrap_or_default();
-
-        let mut devices = Vec::new();
-
-        let mut seen_addresses = HashSet::new();
-
-        for line in output.lines() {
-            // Expected format:
-            //
-            // Device AA:BB:CC:DD:EE:FF Device Name
-
-            let mut parts = line.splitn(3, ' ');
-
-            if parts.next() != Some("Device") {
-                continue;
-            }
-
-            let Some(address) = parts.next() else {
-                continue;
-            };
-
-            if address.is_empty() {
-                continue;
-            }
-
-            /*
-             * Avoid duplicate entries in case BlueZ produces
-             * duplicate device lines.
-             */
-            if !seen_addresses.insert(address.to_string()) {
-                continue;
-            }
-
-            let fallback_name = parts.next().unwrap_or("Unknown").trim().to_string();
-
-            // ----------------------------------------------------
-            // DEVICE DETAILS
-            // ----------------------------------------------------
-
-            let info = run("bluetoothctl", ["info", address]).unwrap_or_default();
-
-            // ----------------------------------------------------
-            // NAME
-            //
-            // Prefer Name: from bluetoothctl info because the
-            // device listing can sometimes contain aliases.
-            // ----------------------------------------------------
-
-            let name = info
-                .lines()
-                .find_map(|line| line.trim().strip_prefix("Name: "))
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-                .unwrap_or(fallback_name);
-
-            // ----------------------------------------------------
-            // DEVICE ICON / TYPE
-            // ----------------------------------------------------
-
-            let device_type = info
-                .lines()
-                .find_map(|line| line.trim().strip_prefix("Icon: "))
-                .unwrap_or("device")
-                .trim()
-                .to_string();
-
-            // ----------------------------------------------------
-            // PAIRED
-            // ----------------------------------------------------
-
-            let paired = info.lines().any(|line| line.trim() == "Paired: yes");
-
-            // ----------------------------------------------------
-            // CONNECTED
-            // ----------------------------------------------------
-
-            let connected = info.lines().any(|line| line.trim() == "Connected: yes");
-
-            // ----------------------------------------------------
-            // TRUSTED
-            // ----------------------------------------------------
-
-            let trusted = info.lines().any(|line| line.trim() == "Trusted: yes");
-
-            let battery_percentage = info.lines().find_map(|line| {
-                let l = line.trim();
-                if l.starts_with("Battery Percentage:") {
-                    l.split('(').nth(1)?.strip_suffix(')')?.parse::<u8>().ok()
-                } else {
-                    None
-                }
-            });
-
-            devices.push(BluetoothDevice {
-                address: address.to_string(),
-
-                name,
-
-                device_type,
-
-                paired,
-
-                connected,
-
-                trusted,
-                battery_percentage,
-            });
-        }
-
-        // --------------------------------------------------------
-        // SORT
-        //
-        // Connected first
-        // Paired second
-        // Newly discovered / available last
-        // --------------------------------------------------------
-
-        devices.sort_by(|a, b| {
-            let rank_a = bluetooth_device_rank(a);
-
-            let rank_b = bluetooth_device_rank(b);
-
-            rank_a
-                .cmp(&rank_b)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
-
-        Ok(BluetoothInfo { enabled, devices })
-    }
-
-    // ========================================================
-    // BLUETOOTH ACTIONS
-    // ========================================================
 
     pub fn bluetooth_set_enabled(&self, enabled: bool) -> Result<(), String> {
-        if enabled {
-            let _ = Command::new("rfkill")
-                .args(["unblock", "bluetooth"])
-                .status();
-            let _ = run("bluetoothctl", ["power", "on"]);
-        } else {
-            let _ = Command::new("rfkill").args(["block", "bluetooth"]).status();
-            let _ = run("bluetoothctl", ["power", "off"]);
-        }
-
-        let _ = crate::state::update_state(|s| {
-            s.bluetooth_enabled = enabled;
-        });
-
-        Ok(())
+        super::bluetooth::set_enabled(enabled)
     }
 
     pub fn bluetooth_scan(&self, enabled: bool) -> Result<(), String> {
-        run("bluetoothctl", ["scan", if enabled { "on" } else { "off" }])?;
-
-        Ok(())
+        super::bluetooth::scan(enabled)
     }
 
     pub fn bluetooth_pair(&self, address: &str) -> Result<(), String> {
-        run("bluetoothctl", ["pair", address])?;
-
-        /*
-         * Make the saved device trusted so BlueZ can reconnect
-         * normally later.
-         */
-        run("bluetoothctl", ["trust", address])?;
-
-        /*
-         * Pairing may establish a generic connection, but explicitly
-         * request the A2DP playback profile as well.
-         */
-        match run("bluetoothctl", ["connect", address, "a2dp-sink"]) {
-            Ok(_) => {}
-
-            Err(error) => {
-                let lower = error.to_lowercase();
-
-                if !lower.contains("already") {
-                    return Err(format!("Paired, but A2DP audio failed: {error}"));
-                }
-            }
-        }
-
-        Ok(())
+        super::bluetooth::pair(address)
     }
 
     pub fn bluetooth_connect(&self, address: &str) -> Result<(), String> {
-        // --------------------------------------------------------
-        // 1. Establish the normal Bluetooth connection.
-        //
-        // BlueZ Connect() may report success when only one usable
-        // profile connects, so this alone is not enough for audio.
-        // --------------------------------------------------------
-
-        match run("bluetoothctl", ["connect", address]) {
-            Ok(_) => {}
-
-            Err(error) => {
-                /*
-                 * If the low-level device is already connected,
-                 * continue and explicitly request A2DP below.
-                 */
-                let lower = error.to_lowercase();
-
-                if !lower.contains("already") {
-                    return Err(error);
-                }
-            }
-        }
-
-        // --------------------------------------------------------
-        // 2. Explicitly connect the A2DP playback profile.
-        //
-        // THIS is the important fix.
-        // --------------------------------------------------------
-
-        match run("bluetoothctl", ["connect", address, "a2dp-sink"]) {
-            Ok(_) => {}
-
-            Err(error) => {
-                let lower = error.to_lowercase();
-
-                /*
-                 * Already connected is fine.
-                 *
-                 * Any real A2DP failure should be surfaced instead
-                 * of pretending Bluetooth is audio-ready.
-                 */
-                if !lower.contains("already") {
-                    return Err(format!(
-                        "Bluetooth connected, but A2DP audio failed: {error}"
-                    ));
-                }
-            }
-        }
-
-        // --------------------------------------------------------
-        // 3. Wait for WirePlumber/PipeWire to create bluez_output.
-        //
-        // Bluetooth profile negotiation is asynchronous, so the
-        // PipeWire sink may appear shortly after bluetoothctl exits.
-        // --------------------------------------------------------
-
-        let sink = wait_for_bluetooth_sink(address, Duration::from_secs(6)).ok_or_else(|| {
-            format!("Bluetooth connected but no PipeWire A2DP sink appeared for {address}")
-        })?;
-
-        // --------------------------------------------------------
-        // 4. Make the Bluetooth headset the default output.
-        // --------------------------------------------------------
-
-        run("wpctl", ["set-default", &sink.id]).map_err(|error| {
-            format!("Bluetooth audio connected, but failed to set default sink: {error}")
-        })?;
-
-        // --------------------------------------------------------
-        // 5. Move currently playing Pulse/PipeWire streams.
-        //
-        // wpctl set-default primarily determines the target for new
-        // automatically connected streams, so move existing streams
-        // too. Failure here is non-fatal.
-        // --------------------------------------------------------
-
-        move_existing_audio_streams(&sink.name);
-
-        // 6. Reconcile high-res audio codec preference
-        let _ = crate::hardware::bt_audio::apply_device_codec(address);
-
-        Ok(())
+        super::bluetooth::connect(address)
     }
 
     pub fn bluetooth_disconnect(&self, address: &str) -> Result<(), String> {
-        run("bluetoothctl", ["disconnect", address])?;
-
-        Ok(())
+        super::bluetooth::disconnect(address)
     }
 
     pub fn bluetooth_forget(&self, address: &str) -> Result<(), String> {
-        run("bluetoothctl", ["remove", address])?;
-
-        Ok(())
+        super::bluetooth::forget(address)
     }
 
     // ========================================================
@@ -1119,8 +812,44 @@ pub fn run_watch() -> Result<(), String> {
             for dev in &b.devices {
                 if dev.connected && !prev_bt_connected_addrs.contains(&dev.address) {
                     let _ = crate::desktop::island::trigger_bluetooth_osd(&dev.name, &dev.device_type);
-                    // Re-assert remembered high-res A2DP codec upon reconnection
-                    let _ = crate::hardware::bt_audio::apply_device_codec(&dev.address);
+                    let addr_clone = dev.address.clone();
+                    std::thread::spawn(move || {
+                        static ROLE_BOUNCE_COOLDOWN: std::sync::OnceLock<
+                            std::sync::Mutex<std::collections::HashMap<String, Instant>>,
+                        > = std::sync::OnceLock::new();
+
+                        // If an A2DP speaker auto-connected incoming and left `hci0` in SLAVE role,
+                        // bounce it once into an outgoing host-initiated MASTER connection.
+                        if crate::hardware::bluetooth::is_acl_slave(&addr_clone)
+                            && crate::hardware::bluetooth::device_supports_a2dp_sink(&addr_clone)
+                        {
+                            let allow_bounce = {
+                                let map = ROLE_BOUNCE_COOLDOWN
+                                    .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+                                if let Ok(mut guard) = map.lock() {
+                                    let norm = addr_clone.to_uppercase();
+                                    let ok = guard
+                                        .get(&norm)
+                                        .map(|t| t.elapsed() > Duration::from_secs(25))
+                                        .unwrap_or(true);
+                                    if ok {
+                                        guard.insert(norm, Instant::now());
+                                    }
+                                    ok
+                                } else {
+                                    false
+                                }
+                            };
+                            if allow_bounce {
+                                let _ = crate::hardware::bluetooth::connect(&addr_clone);
+                                return;
+                            }
+                        }
+
+                        // Otherwise wait for WirePlumber to finish opening A2DP before reconciling codec
+                        std::thread::sleep(Duration::from_millis(2500));
+                        let _ = crate::hardware::bt_audio::apply_device_codec(&addr_clone);
+                    });
                 }
             }
 
@@ -1369,204 +1098,6 @@ fn saved_wifi_ssids_dbus(conn: &Connection, managed: &ManagedObjects) -> HashSet
     }
 
     saved
-}
-
-fn get_bluetooth_info_dbus() -> Result<BluetoothInfo, String> {
-    let connection = Connection::system()
-        .map_err(|e| format!("Failed to connect to system bus: {e}"))?;
-
-    let reply = connection
-        .call_method(
-            Some("org.bluez"),
-            "/",
-            Some("org.freedesktop.DBus.ObjectManager"),
-            "GetManagedObjects",
-            &(),
-        )
-        .map_err(|e| format!("GetManagedObjects failed: {e}"))?;
-
-    type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
-    let managed: ManagedObjects = reply
-        .body()
-        .deserialize()
-        .map_err(|e| format!("Failed to parse BlueZ objects: {e}"))?;
-
-    let mut enabled = false;
-    let mut devices = Vec::new();
-
-    for (_path, interfaces) in managed {
-        if let Some(adapter) = interfaces.get("org.bluez.Adapter1") {
-            if let Some(powered_val) = adapter.get("Powered") {
-                if let Ok(powered) = <bool>::try_from(powered_val) {
-                    if powered {
-                        enabled = true;
-                    }
-                }
-            }
-        }
-
-        if let Some(device) = interfaces.get("org.bluez.Device1") {
-            let address = device
-                .get("Address")
-                .and_then(|v| <&str>::try_from(v).ok())
-                .unwrap_or_default()
-                .to_string();
-
-            if address.is_empty() {
-                continue;
-            }
-
-            let name = device
-                .get("Name")
-                .or_else(|| device.get("Alias"))
-                .and_then(|v| <&str>::try_from(v).ok())
-                .unwrap_or("Unknown")
-                .to_string();
-
-            let device_type = device
-                .get("Icon")
-                .and_then(|v| <&str>::try_from(v).ok())
-                .unwrap_or("device")
-                .to_string();
-
-            let paired = device
-                .get("Paired")
-                .and_then(|v| <bool>::try_from(v).ok())
-                .unwrap_or(false);
-
-            let connected = device
-                .get("Connected")
-                .and_then(|v| <bool>::try_from(v).ok())
-                .unwrap_or(false);
-
-            let trusted = device
-                .get("Trusted")
-                .and_then(|v| <bool>::try_from(v).ok())
-                .unwrap_or(false);
-
-            let battery_percentage = interfaces
-                .get("org.bluez.Battery1")
-                .and_then(|b| b.get("Percentage"))
-                .and_then(|v| <u8>::try_from(v).ok());
-
-            devices.push(BluetoothDevice {
-                address,
-                name,
-                device_type,
-                paired,
-                connected,
-                trusted,
-                battery_percentage,
-            });
-        }
-    }
-
-    devices.sort_by(|a, b| {
-        let rank_a = bluetooth_device_rank(a);
-        let rank_b = bluetooth_device_rank(b);
-        rank_a
-            .cmp(&rank_b)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-
-    Ok(BluetoothInfo { enabled, devices })
-}
-
-fn bluetooth_device_rank(device: &BluetoothDevice) -> u8 {
-    if device.connected {
-        return 0;
-    }
-
-    if device.paired {
-        return 1;
-    }
-
-    2
-}
-
-struct BluetoothAudioSink {
-    id: String,
-    name: String,
-}
-
-fn wait_for_bluetooth_sink(address: &str, timeout: Duration) -> Option<BluetoothAudioSink> {
-    let started = Instant::now();
-
-    while started.elapsed() < timeout {
-        if let Some(sink) = bluetooth_sink(address) {
-            return Some(sink);
-        }
-
-        thread::sleep(Duration::from_millis(250));
-    }
-
-    None
-}
-
-fn bluetooth_sink(address: &str) -> Option<BluetoothAudioSink> {
-    /*
-     * PipeWire Bluetooth node names use underscores instead
-     * of ':' in the MAC:
-     *
-     * 3C:B0:ED:39:99:C1
-     *
-     * becomes:
-     *
-     * bluez_output.3C_B0_ED_39_99_C1...
-     */
-
-    let mac = address.replace(':', "_");
-
-    let needle = format!("bluez_output.{mac}");
-
-    let output = run("wpctl", ["status", "-n"]).ok()?;
-
-    for line in output.lines() {
-        if !line.contains(&needle) {
-            continue;
-        }
-
-        let trimmed = line.trim();
-
-        /*
-         * Possible forms:
-         *
-         * 67. bluez_output....
-         *
-         * * 67. bluez_output....
-         */
-
-        let cleaned = trimmed.trim_start_matches('*').trim();
-
-        let mut parts = cleaned.split_whitespace();
-
-        let id = parts.next()?.trim_end_matches('.').to_string();
-
-        let name = parts.next()?.to_string();
-
-        if id.is_empty() || name.is_empty() {
-            continue;
-        }
-
-        return Some(BluetoothAudioSink { id, name });
-    }
-
-    None
-}
-
-fn move_existing_audio_streams(sink_name: &str) {
-    let output = match run("pactl", ["list", "short", "sink-inputs"]) {
-        Ok(output) => output,
-        Err(_) => return,
-    };
-
-    for line in output.lines() {
-        let Some(id) = line.split_whitespace().next() else {
-            continue;
-        };
-
-        let _ = run("pactl", ["move-sink-input", id, sink_name]);
-    }
 }
 
 // ============================================================

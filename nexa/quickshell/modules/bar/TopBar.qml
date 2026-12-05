@@ -253,8 +253,8 @@ PanelWindow {
         right: barPosition !== "left"
     }
 
-    readonly property int outerTopGap: isVertical ? Services.BarConfig.gapTop : (barPosition === "top" ? Services.BarConfig.gapTop : 0)
-    readonly property int outerBottomGap: isVertical ? Services.BarConfig.gapBottom : (barPosition === "bottom" ? Services.BarConfig.gapBottom : 0)
+    readonly property int outerTopGap: isVertical ? Services.BarConfig.gapTop : (barPosition === "top" ? (barForm === "dock" ? Math.max(Services.BarConfig.gapTop, 6) : Services.BarConfig.gapTop) : 0)
+    readonly property int outerBottomGap: isVertical ? Services.BarConfig.gapBottom : (barPosition === "bottom" ? (barForm === "dock" ? Math.max(Services.BarConfig.gapBottom, 6) : Services.BarConfig.gapBottom) : 0)
     readonly property int outerLeftGap: !isVertical ? Services.BarConfig.gapLeft : (barPosition === "left" ? Services.BarConfig.gapLeft : 0)
     readonly property int outerRightGap: !isVertical ? Services.BarConfig.gapRight : (barPosition === "right" ? Services.BarConfig.gapRight : 0)
 
@@ -310,8 +310,8 @@ PanelWindow {
 
             anchors {
                 fill: parent
-                topMargin: (root.barForm === "dock" || root.barForm === "notch") && root.barPosition === "top" ? 0 : root.outerTopGap
-                bottomMargin: (root.barForm === "dock" || root.barForm === "notch") && root.barPosition === "bottom" ? 0 : root.outerBottomGap
+                topMargin: root.barForm === "notch" && root.barPosition === "top" ? 0 : root.outerTopGap
+                bottomMargin: root.barForm === "notch" && root.barPosition === "bottom" ? 0 : root.outerBottomGap
                 leftMargin: isFitForm ? 0 : root.outerLeftGap
                 rightMargin: isFitForm ? 0 : root.outerRightGap
             }

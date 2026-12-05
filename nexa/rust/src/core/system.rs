@@ -538,18 +538,11 @@ fn wifi_set_enabled(enabled: bool) -> Result<(), String> {
 // ============================================================
 
 fn bluetooth_enabled() -> Result<bool, String> {
-    let output = run("bluetoothctl", ["show"])?;
-
-    Ok(output.lines().any(|line| line.trim() == "Powered: yes"))
+    Ok(crate::hardware::bluetooth::info()?.enabled)
 }
 
 fn bluetooth_set_enabled(enabled: bool) -> Result<(), String> {
-    run(
-        "bluetoothctl",
-        ["power", if enabled { "on" } else { "off" }],
-    )?;
-
-    Ok(())
+    crate::hardware::bluetooth::set_enabled(enabled)
 }
 
 // ============================================================

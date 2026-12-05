@@ -5,8 +5,9 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // ============================================================
 // BLUETOOTH AUDIO CODEC PERSISTENCE ENGINE
@@ -17,7 +18,7 @@ use std::time::Duration;
 // and automatically re-assert them upon reconnection.
 // ============================================================
 
-const CODEC_PRIORITY: &[&str] = &["ldac", "aptx_hd", "aptx", "sbc_xq", "aac", "sbc"];
+const CODEC_PRIORITY: &[&str] = &["ldac", "aptx_hd", "aptx", "aac", "sbc", "sbc_xq"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BtCodecInfo {
@@ -128,17 +129,73 @@ pub fn list_connected_cards() -> Vec<(String, String)> {
     cards
 }
 
-/// Retrieves the active A2DP codec for a given card name (reads api.bluez5.codec)
+pub fn canonicalize_codec(raw: &str) -> Option<String> {
+    let s = raw
+        .trim()
+        .trim_matches('"')
+        .to_lowercase()
+        .replace(['-', ' '], "_");
+    if s.is_empty() || s.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mapped = match s.as_str() {
+        "ldac" => "ldac",
+        "aptx_hd" | "aptxhd" => "aptx_hd",
+        "aptx_ll" | "aptxll" => "aptx_ll",
+        "aptx" => "aptx",
+        "aac" => "aac",
+        "sbc_xq" | "sbcxq" => "sbc_xq",
+        "sbc" => "sbc",
+        "lc3plus_hr" => "lc3plus_hr",
+        "lc3" => "lc3",
+        "faststream" => "faststream",
+        other if other.starts_with("opus") => other,
+        _ => return None,
+    };
+    Some(mapped.to_string())
+}
+
+/// Retrieves the active A2DP codec for a given card name (reads sink `api.bluez5.codec` or card `Active Profile`)
 pub fn get_active_codec(card: &str) -> Option<String> {
-    let output = match Command::new("pactl")
-        .args(["list", "cards"])
-        .output()
-    {
+    // 1. In PipeWire 1.6+, `api.bluez5.codec` lives on the active bluez_output sink
+    if let Ok(out) = Command::new("pactl").args(["list", "sinks"]).output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut current_codec: Option<String> = None;
+        let mut matches_card = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("Sink #") {
+                if matches_card && current_codec.is_some() {
+                    return current_codec;
+                }
+                current_codec = None;
+                matches_card = false;
+            } else if trimmed == format!("device.name = \"{card}\"") {
+                matches_card = true;
+            } else if trimmed.starts_with("api.bluez5.codec") {
+                if let Some(start) = trimmed.find('"') {
+                    if let Some(end) = trimmed[start + 1..].find('"') {
+                        let raw = &trimmed[start + 1..start + 1 + end];
+                        current_codec = canonicalize_codec(raw).or_else(|| Some(raw.to_lowercase()));
+                    }
+                }
+            }
+        }
+        if matches_card && current_codec.is_some() {
+            return current_codec;
+        }
+    }
+
+    // 2. Fallback: inspect `pactl list cards` Active Profile and profile description
+    let output = match Command::new("pactl").args(["list", "cards"]).output() {
         Ok(out) => String::from_utf8_lossy(&out.stdout).to_string(),
         Err(_) => return None,
     };
 
     let mut in_target_card = false;
+    let mut profile_codecs: HashMap<String, String> = HashMap::new();
+    let mut active_profile: Option<String> = None;
+
     for line in output.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("Name: ") {
@@ -151,113 +208,365 @@ pub fn get_active_codec(card: &str) -> Option<String> {
             if trimmed.contains("api.bluez5.codec") {
                 if let Some(start) = trimmed.find('"') {
                     if let Some(end) = trimmed[start + 1..].find('"') {
-                        return Some(trimmed[start + 1..start + 1 + end].to_string());
+                        let raw = &trimmed[start + 1..start + 1 + end];
+                        return canonicalize_codec(raw).or_else(|| Some(raw.to_lowercase()));
                     }
                 }
             }
+            if let Some((prof, rest)) = trimmed.split_once(':') {
+                let p = prof.trim();
+                if p.starts_with("a2dp-sink") {
+                    let slug = if let Some(suffix) = p.strip_prefix("a2dp-sink-") {
+                        canonicalize_codec(suffix)
+                    } else if let Some(idx) = rest.find("codec ") {
+                        let after = &rest[idx + 6..];
+                        let end = after.find(')').unwrap_or(after.len());
+                        canonicalize_codec(&after[..end])
+                    } else {
+                        None
+                    };
+                    if let Some(s) = slug {
+                        profile_codecs.insert(p.to_string(), s);
+                    }
+                }
+            }
+            if let Some(act) = trimmed.strip_prefix("Active Profile:") {
+                active_profile = Some(act.trim().to_string());
+            }
         }
     }
-    None
+
+    active_profile.and_then(|ap| profile_codecs.remove(&ap))
 }
 
-/// Queries codecs offered by the Bluetooth card via pactl bluez message
-pub fn get_offered_codecs(card: &str) -> Vec<String> {
+/// Returns `(codec_slug, optional_pipewire_message_id)` pairs offered by the card.
+fn list_codec_entries(card: &str) -> Vec<(String, Option<String>)> {
+    let mut entries: Vec<(String, Option<String>)> = Vec::new();
     let message_path = format!("/card/{card}/bluez");
-    let output = match Command::new("pactl")
+
+    if let Ok(out) = Command::new("pactl")
         .args(["send-message", &message_path, "list-codecs"])
         .output()
     {
-        Ok(out) => String::from_utf8_lossy(&out.stdout).to_string(),
-        Err(_) => return Vec::new(),
-    };
-
-    let trimmed = output.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
-
-    // Attempt JSON parsing (array of strings or array of objects with "name")
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
-        if let Some(arr) = val.as_array() {
-            let mut list = Vec::new();
-            for item in arr {
-                if let Some(s) = item.as_str() {
-                    list.push(s.to_string());
-                } else if let Some(obj) = item.as_object() {
-                    if let Some(name) = obj.get("name").and_then(|n| n.as_str()) {
-                        list.push(name.to_string());
+        let trimmed = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&trimmed) {
+            if let Some(arr) = val.as_array() {
+                for item in arr {
+                    if let Some(s) = item.as_str() {
+                        if let Some(slug) = canonicalize_codec(s) {
+                            if !entries.iter().any(|(c, _)| c == &slug) {
+                                entries.push((slug, Some(s.to_string())));
+                            }
+                        }
+                    } else if let Some(obj) = item.as_object() {
+                        let raw_name = obj.get("name").and_then(|n| n.as_str());
+                        let raw_desc = obj.get("description").and_then(|d| d.as_str());
+                        let slug = raw_name
+                            .and_then(canonicalize_codec)
+                            .or_else(|| raw_desc.and_then(canonicalize_codec));
+                        if let Some(slug) = slug {
+                            if !entries.iter().any(|(c, _)| c == &slug) {
+                                entries.push((slug, raw_name.map(|s| s.to_string())));
+                            }
+                        }
                     }
                 }
-            }
-            if !list.is_empty() {
-                return list;
             }
         }
     }
 
-    // Fallback parsing for bare tokens
-    let clean = trimmed.replace(['[', ']', '"'], "");
-    clean
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    // Fallback / supplement from `pactl list cards` A2DP sink profiles
+    if let Ok(out) = Command::new("pactl").args(["list", "cards"]).output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut in_target = false;
+        let mut in_profiles = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("Name: ") {
+                in_target = trimmed.trim_start_matches("Name: ").trim() == card;
+                in_profiles = false;
+            } else if in_target {
+                if trimmed.starts_with("Card #") {
+                    break;
+                }
+                if trimmed == "Profiles:" {
+                    in_profiles = true;
+                    continue;
+                }
+                if in_profiles {
+                    if trimmed.starts_with("Active Profile:") || trimmed.starts_with("Ports:") {
+                        in_profiles = false;
+                        continue;
+                    }
+                    if let Some((prof, rest)) = trimmed.split_once(':') {
+                        let p = prof.trim();
+                        if p.starts_with("a2dp-sink") && rest.contains("available: yes") {
+                            let slug = if let Some(suffix) = p.strip_prefix("a2dp-sink-") {
+                                canonicalize_codec(suffix)
+                            } else if let Some(idx) = rest.find("codec ") {
+                                let after = &rest[idx + 6..];
+                                let end = after.find(')').unwrap_or(after.len());
+                                canonicalize_codec(&after[..end])
+                            } else {
+                                None
+                            };
+                            if let Some(slug) = slug {
+                                if !entries.iter().any(|(c, _)| c == &slug) {
+                                    entries.push((slug, None));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if entries.is_empty() {
+        if let Some(active) = get_active_codec(card) {
+            entries.push((active, None));
+        }
+    }
+
+    entries
+}
+
+/// Queries human-readable codec slugs offered by the Bluetooth card
+pub fn get_offered_codecs(card: &str) -> Vec<String> {
+    list_codec_entries(card)
+        .into_iter()
+        .map(|(slug, _)| slug)
         .collect()
 }
 
-/// Switches the card's active codec via PipeWire message
+/// Switches the card's active codec via PipeWire message or card profile
 pub fn switch_codec(card: &str, codec: &str) -> Result<(), String> {
+    let target = canonicalize_codec(codec)
+        .ok_or_else(|| format!("Invalid Bluetooth codec '{codec}'"))?;
+
     // If the device is already using this codec, avoid renegotiating the link
     if let Some(ref current) = get_active_codec(card) {
-        if current.eq_ignore_ascii_case(codec) {
+        if current.eq_ignore_ascii_case(&target) {
             return Ok(());
         }
     }
 
-    let message_path = format!("/card/{card}/bluez");
-    let codec_arg = format!("\"{codec}\"");
-    let status = Command::new("pactl")
-        .args(["send-message", &message_path, "switch-codec", &codec_arg])
-        .status()
-        .map_err(|e| format!("Failed to run pactl switch-codec: {e}"))?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("pactl switch-codec exited with status {status}"))
+    // 1. Prefer exact PipeWire bluez message ID from list-codecs
+    let entries = list_codec_entries(card);
+    if let Some((_, Some(msg_id))) = entries.iter().find(|(slug, _)| slug == &target) {
+        let message_path = format!("/card/{card}/bluez");
+        let codec_arg = format!("\"{msg_id}\"");
+        if let Ok(status) = Command::new("pactl")
+            .args(["send-message", &message_path, "switch-codec", &codec_arg])
+            .status()
+        {
+            if status.success() {
+                return Ok(());
+            }
+        }
     }
+
+    // 2. Fallback to `pactl set-card-profile`
+    if let Some(profile) = best_a2dp_profile(card, Some(&target)) {
+        let status = Command::new("pactl")
+            .args(["set-card-profile", card, &profile])
+            .status()
+            .map_err(|e| format!("Failed to run pactl set-card-profile: {e}"))?;
+        if status.success() {
+            return Ok(());
+        }
+        return Err(format!("pactl set-card-profile exited with status {status}"));
+    }
+
+    Err(format!("No matching PipeWire codec/profile '{target}' on {card}"))
 }
 
 // ------------------------------------------------------------
 // HIGH-RES RECONNECT RECONCILIATION
 // ------------------------------------------------------------
 
-/// Applies remembered or optimal high-res codec for a single device address
-pub fn apply_device_codec(address: &str) -> Result<String, String> {
+/// Checks whether a connected BlueZ card has a stuck A2DP transport
+/// (e.g. `bluez5.profile = "off"` or `Active Profile: off` despite offered A2DP profiles).
+pub fn is_a2dp_transport_stuck(address: &str) -> bool {
+    let card = card_name_for(address);
+    let output = match Command::new("pactl").args(["list", "cards"]).output() {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).to_string(),
+        Err(_) => return false,
+    };
+
+    let mut in_target = false;
+    let mut card_found = false;
+    let mut has_a2dp_profile = false;
+    let mut active_profile_off = false;
+
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Name: ") {
+            in_target = trimmed.trim_start_matches("Name: ").trim() == card;
+            if in_target {
+                card_found = true;
+            }
+        } else if in_target {
+            if trimmed.starts_with("Card #") {
+                break;
+            }
+            if trimmed.starts_with("a2dp-sink") && trimmed.contains("available: yes") {
+                has_a2dp_profile = true;
+            }
+            if trimmed == "Active Profile: off" {
+                active_profile_off = true;
+            }
+        }
+    }
+
+    card_found && has_a2dp_profile && active_profile_off
+}
+
+fn best_a2dp_profile(card: &str, preferred_codec: Option<&str>) -> Option<String> {
+    let output = Command::new("pactl").args(["list", "cards"]).output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+
+    let mut in_target = false;
+    let mut in_profiles = false;
+    let mut profiles: Vec<String> = Vec::new();
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Name: ") {
+            in_target = trimmed.trim_start_matches("Name: ").trim() == card;
+            in_profiles = false;
+        } else if in_target {
+            if trimmed.starts_with("Card #") {
+                break;
+            }
+            if trimmed == "Profiles:" {
+                in_profiles = true;
+                continue;
+            }
+            if in_profiles {
+                if trimmed.starts_with("Active Profile:") || trimmed.starts_with("Ports:") {
+                    in_profiles = false;
+                    continue;
+                }
+                if let Some((name, rest)) = trimmed.split_once(':') {
+                    let p = name.trim();
+                    if p.starts_with("a2dp-sink") && rest.contains("available: yes") {
+                        profiles.push(p.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    if profiles.is_empty() {
+        return None;
+    }
+
+    if let Some(pref) = preferred_codec {
+        let exact = format!("a2dp-sink-{pref}");
+        if let Some(found) = profiles.iter().find(|p| p.eq_ignore_ascii_case(&exact)) {
+            return Some(found.clone());
+        }
+    }
+
+    for candidate in ["a2dp-sink-sbc", "a2dp-sink", "a2dp-sink-sbc_xq"] {
+        if let Some(found) = profiles.iter().find(|p| *p == candidate) {
+            return Some(found.clone());
+        }
+    }
+
+    profiles.into_iter().next()
+}
+
+/// Bounces a BlueZ card profile (`off` -> `a2dp-sink*`) to clear stale AVDTP
+/// `Stream End Point in Use (19)` / `Bad State (49)` states, with a 15s cooldown.
+pub fn recover_a2dp_profile(address: &str) -> Result<(), String> {
+    static COOLDOWN: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    let norm = normalize_address(address);
+    {
+        let map = COOLDOWN.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = map.lock() {
+            if let Some(last) = guard.get(&norm) {
+                if last.elapsed() < Duration::from_secs(15) {
+                    return Ok(());
+                }
+            }
+            guard.insert(norm.clone(), Instant::now());
+        }
+    }
+
     let card = card_name_for(address);
     let store = load_store();
+    let pref = store.get(&norm).map(|p| p.codec.as_str());
+    let target = best_a2dp_profile(&card, pref)
+        .ok_or_else(|| format!("No available A2DP sink profile on {card}"))?;
+
+    let off_status = Command::new("pactl")
+        .args(["set-card-profile", &card, "off"])
+        .status()
+        .map_err(|e| format!("Failed to reset card profile: {e}"))?;
+    if !off_status.success() {
+        return Err(format!("pactl set-card-profile off failed for {card}"));
+    }
+
+    thread::sleep(Duration::from_millis(450));
+
+    let on_status = Command::new("pactl")
+        .args(["set-card-profile", &card, &target])
+        .status()
+        .map_err(|e| format!("Failed to restore card profile {target}: {e}"))?;
+    if !on_status.success() {
+        return Err(format!("pactl set-card-profile {target} failed for {card}"));
+    }
+
+    println!("[NEXA BT-Audio] Recovered A2DP profile '{target}' for {address}");
+    Ok(())
+}
+
+/// Applies remembered or optimal high-res codec for a single device address
+pub fn apply_device_codec(address: &str) -> Result<String, String> {
+    static APPLY_DEBOUNCE: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
     let norm = normalize_address(address);
+    {
+        let map = APPLY_DEBOUNCE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = map.lock() {
+            if let Some(last) = guard.get(&norm) {
+                if last.elapsed() < Duration::from_secs(3) {
+                    let card = card_name_for(address);
+                    return Ok(get_active_codec(&card).unwrap_or_else(|| "sbc".to_string()));
+                }
+            }
+            guard.insert(norm.clone(), Instant::now());
+        }
+    }
+
+    let card = card_name_for(address);
+    let store = load_store();
 
     let offered = get_offered_codecs(&card);
     if offered.is_empty() {
         return Err(format!("Device {address} ({card}) offers no A2DP codecs"));
     }
 
-    // 1. Check if user hand-picked a codec for this device
+    // 1. Check if user hand-picked a valid codec for this device
     let target_codec = if let Some(pref) = store.get(&norm) {
-        if offered.iter().any(|c| c.eq_ignore_ascii_case(&pref.codec)) {
-            pref.codec.clone()
+        if let Some(valid_pref) = canonicalize_codec(&pref.codec) {
+            if offered.iter().any(|c| c.eq_ignore_ascii_case(&valid_pref)) {
+                valid_pref
+            } else {
+                select_best_codec(&offered)
+            }
         } else {
-            // Pick highest available fallback
             select_best_codec(&offered)
         }
     } else {
-        // Pick best available high-res codec automatically
+        // Pick best available hardware codec automatically (keeps SBC ahead of synthetic SBC-XQ)
         select_best_codec(&offered)
     };
 
-    // 2. Switch codec if needed
+    // 2. Switch codec if needed (no-op when already active)
     switch_codec(&card, &target_codec)?;
-    println!("[NEXA BT-Audio] Device {address} synced to high-res codec: {target_codec}");
+    println!("[NEXA BT-Audio] Device {address} synced to codec: {target_codec}");
     Ok(target_codec)
 }
 
@@ -440,15 +749,16 @@ pub fn handle(args: &[String]) -> Result<(), String> {
                 return Err("Usage: nexad bt-audio set <address> <codec>".to_string());
             }
             let addr = &args[1];
-            let codec = &args[2];
+            let codec = canonicalize_codec(&args[2])
+                .ok_or_else(|| format!("Invalid Bluetooth codec '{}'", args[2]))?;
             let card = card_name_for(addr);
 
             let offered = get_offered_codecs(&card);
-            if !offered.is_empty() && !offered.iter().any(|c| c.eq_ignore_ascii_case(codec)) {
+            if !offered.is_empty() && !offered.iter().any(|c| c.eq_ignore_ascii_case(&codec)) {
                 return Err(format!("Codec '{codec}' is not offered by device {addr}"));
             }
 
-            switch_codec(&card, codec)?;
+            switch_codec(&card, &codec)?;
 
             // Store preference
             let mut store = load_store();
@@ -456,7 +766,7 @@ pub fn handle(args: &[String]) -> Result<(), String> {
             store.insert(
                 norm,
                 BtDevicePref {
-                    codec: codec.to_string(),
+                    codec: codec.clone(),
                     name: None,
                     updated_at: current_timestamp(),
                 },

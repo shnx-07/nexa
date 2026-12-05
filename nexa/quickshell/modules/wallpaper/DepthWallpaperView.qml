@@ -14,8 +14,9 @@ Item {
     signal selectIndex(int idx)
     signal applyPath(string path)
 
-    readonly property real cardH: Math.max(280, Math.min(400, height * 0.62))
-    readonly property real cardW: Math.round(cardH * 0.62)
+    readonly property real baseCardH: Math.max(280, Math.min(400, height * 0.62))
+    readonly property real cardH: Math.round(baseCardH * 1.20)
+    readonly property real cardW: Math.round(baseCardH * 0.62 * 1.07)
     readonly property real stepX: cardW * 0.68
 
     property bool smoothJump: true

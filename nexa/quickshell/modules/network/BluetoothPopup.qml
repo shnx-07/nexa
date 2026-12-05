@@ -82,27 +82,41 @@ PanelWindow {
         return out
     }
 
+    property string btBusyAddr: ""
+    property string btBusyLabel: ""
+
+    Process {
+        id: btActionProc
+        onExited: function(code) {
+            root.btBusyAddr = ""
+            root.btBusyLabel = ""
+        }
+    }
+
     function togglePower() {
         if (!adapter) return
-        Quickshell.execDetached([root.nexad, "network", "bluetooth", adapter.enabled ? "off" : "on"])
         adapter.enabled = !adapter.enabled
     }
 
     function toggleScan() {
         if (!btOn || !adapter) return
-        Quickshell.execDetached([root.nexad, "network", "bluetooth", "scan", adapter.discovering ? "off" : "on"])
         adapter.discovering = !adapter.discovering
     }
 
     function activateDevice(device) {
-        if (!device) return
+        if (!device || !device.address || btActionProc.running) return
+        root.btBusyAddr = device.address
         if (device.connected) {
-            device.disconnect()
-            Quickshell.execDetached([root.nexad, "network", "bluetooth", "disconnect", device.address])
+            root.btBusyLabel = "Disconnecting…"
+            btActionProc.command = [root.nexad, "network", "bluetooth", "disconnect", device.address]
+        } else if (!device.paired && !device.bonded) {
+            root.btBusyLabel = "Pairing…"
+            btActionProc.command = [root.nexad, "network", "bluetooth", "pair", device.address]
         } else {
-            device.connect()
-            Quickshell.execDetached([root.nexad, "network", "bluetooth", "connect", device.address])
+            root.btBusyLabel = "Connecting…"
+            btActionProc.command = [root.nexad, "network", "bluetooth", "connect", device.address]
         }
+        btActionProc.running = true
     }
 
     function openBtSettings() {
@@ -113,15 +127,30 @@ PanelWindow {
         ])
     }
 
+    function deviceBatteryPercent(dev) {
+        if (!dev || !dev.connected) return -1
+        if (dev.batteryAvailable && dev.battery !== undefined && dev.battery !== null && dev.battery >= 0) {
+            return dev.battery <= 1.0 ? Math.round(dev.battery * 100) : Math.round(dev.battery)
+        }
+        if (dev.batteryPercentage !== undefined && dev.batteryPercentage !== null && dev.batteryPercentage >= 0) {
+            return Math.round(dev.batteryPercentage)
+        }
+        return -1
+    }
+
+    function batteryGlyph(pct) {
+        if (pct >= 90) return "󰁹"
+        if (pct >= 70) return "󰂀"
+        if (pct >= 50) return "󰁾"
+        if (pct >= 30) return "󰁼"
+        if (pct >= 15) return "󰁺"
+        return "󰂎"
+    }
+
     function statusText(dev) {
         if (!dev) return "Available"
-        if (dev.connected) {
-            let str = "Connected"
-            if (dev.batteryPercentage !== undefined && dev.batteryPercentage !== null && dev.batteryPercentage >= 0) {
-                str += " · " + dev.batteryPercentage + "%"
-            }
-            return str
-        }
+        if (root.btBusyAddr === dev.address && root.btBusyLabel.length > 0) return root.btBusyLabel
+        if (dev.connected) return "Connected"
         if (dev.paired || dev.bonded) return "Paired"
         return "Available"
     }
@@ -352,20 +381,56 @@ PanelWindow {
                                             elide: Text.ElideRight
                                         }
 
-                                        Text {
-                                            text: root.statusText(devItem.modelData)
-                                            color: devItem.modelData.connected ? root.seal : root.sumi
-                                            font.family: root.mono
-                                            font.pixelSize: 9
+                                        Row {
+                                            spacing: 4
+                                            readonly property int btPct: root.deviceBatteryPercent(devItem.modelData)
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: root.statusText(devItem.modelData)
+                                                color: devItem.modelData.connected ? root.seal : root.sumi
+                                                font.family: root.mono
+                                                font.pixelSize: 9
+                                            }
+
+                                            Text {
+                                                visible: parent.btPct >= 0
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "·"
+                                                color: root.sumi
+                                                font.family: root.mono
+                                                font.pixelSize: 9
+                                            }
+
+                                            Text {
+                                                visible: parent.btPct >= 0
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: root.batteryGlyph(Math.max(0, parent.btPct))
+                                                color: parent.btPct <= 20 ? NexaUI.NexaColors.error : root.seal
+                                                font.family: NexaUI.NexaTypography.familyIcon
+                                                font.pixelSize: 10
+                                            }
+
+                                            Text {
+                                                visible: parent.btPct >= 0
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: parent.btPct + "%"
+                                                color: parent.btPct <= 20 ? NexaUI.NexaColors.error : root.ink
+                                                font.family: root.mono
+                                                font.pixelSize: 9
+                                                font.weight: Font.Medium
+                                            }
                                         }
                                     }
 
                                     // Connect / Disconnect button
                                     Rectangle {
+                                        readonly property bool isBusy: root.btBusyAddr === devItem.modelData.address
                                         width: actText.implicitWidth + 16
                                         height: 24
                                         radius: 4
-                                        color: devItem.modelData.connected
+                                        opacity: btActionProc.running && !isBusy ? 0.5 : 1.0
+                                        color: (devItem.modelData.connected || isBusy)
                                             ? root.fillIdle
                                             : (actMouse.containsMouse ? root.fillHover : root.seal)
                                         border.color: root.seal
@@ -374,8 +439,10 @@ PanelWindow {
                                         Text {
                                             id: actText
                                             anchors.centerIn: parent
-                                            text: devItem.modelData.connected ? "Disconnect" : "Connect"
-                                            color: devItem.modelData.connected ? root.ink : NexaUI.NexaColors.onPrimary
+                                            text: parent.isBusy
+                                                ? root.btBusyLabel
+                                                : (devItem.modelData.connected ? "Disconnect" : "Connect")
+                                            color: (devItem.modelData.connected || parent.isBusy) ? root.ink : NexaUI.NexaColors.onPrimary
                                             font.family: root.mono
                                             font.pixelSize: 9
                                             font.weight: Font.Bold
@@ -384,8 +451,9 @@ PanelWindow {
                                         MouseArea {
                                             id: actMouse
                                             anchors.fill: parent
+                                            enabled: !btActionProc.running
                                             hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
+                                            cursorShape: btActionProc.running ? Qt.ArrowCursor : Qt.PointingHandCursor
                                             onClicked: root.activateDevice(devItem.modelData)
                                         }
                                     }
