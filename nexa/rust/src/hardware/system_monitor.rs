@@ -71,6 +71,10 @@ impl SystemSampler {
     }
 
     pub fn sample(&mut self) -> SystemSnapshot {
+        self.sample_with_options(true)
+    }
+
+    pub fn sample_with_options(&mut self, include_processes: bool) -> SystemSnapshot {
         let now = Instant::now();
         let elapsed_secs = now.duration_since(self.prev_sample_time).as_secs_f32().max(0.1);
         self.prev_sample_time = now;
@@ -122,8 +126,12 @@ impl SystemSampler {
         let net_rx_kbps = ((d_rx as f32 / 1024.0) / elapsed_secs).max(0.0);
         let net_tx_kbps = ((d_tx as f32 / 1024.0) / elapsed_secs).max(0.0);
 
-        // 6. Top Processes (Sampled quickly via ps)
-        let top_processes = read_top_processes();
+        // 6. Top Processes (Only spawn `ps` when actively viewed or explicitly requested)
+        let top_processes = if include_processes {
+            read_top_processes()
+        } else {
+            Vec::new()
+        };
 
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -449,7 +457,8 @@ pub fn run_watch() -> Result<(), String> {
     let mut sampler = SystemSampler::new();
 
     loop {
-        let snap = sampler.sample();
+        let watched = is_being_watched();
+        let snap = sampler.sample_with_options(watched);
         let history = sampler.get_history(snap);
         if let Err(e) = save_history_atomically(&history) {
             eprintln!("[NEXA System Monitor] Save error: {e}");
@@ -457,7 +466,7 @@ pub fn run_watch() -> Result<(), String> {
 
         // When actively being watched (Performance tab open): poll every 1 second.
         // When in the background: poll every 30 seconds.
-        let target_secs = if is_being_watched() { 1 } else { 30 };
+        let target_secs = if watched { 1 } else { 30 };
 
         for _ in 0..target_secs {
             thread::sleep(Duration::from_millis(1000));

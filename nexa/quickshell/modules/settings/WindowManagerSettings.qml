@@ -365,17 +365,44 @@ Item {
         }
     }
 
+    FileView {
+        id: wmConfigFileView
+        path: root.configPath
+        atomicWrites: true
+        printErrors: false
+    }
+
+    FileView {
+        id: wmShapesFileView
+        path: root.shapesPath
+        atomicWrites: true
+        printErrors: false
+    }
+
     function saveConfig() {
         var data = captureSnapshot();
-        var jsonStr = JSON.stringify(data, null, 2);
-        saveFileProc.command = ["bash", "-c", "echo '" + jsonStr.replace(/'/g, "'\\''") + "' > " + root.configPath];
-        saveFileProc.running = true;
+        wmConfigFileView.setText(JSON.stringify(data, null, 2));
 
-        // Also update shapes.json atomically (including nexa_rounding from shellTabView so there is no concurrent race)
-        var nexaRoundVal = (typeof shellTabView !== "undefined" && shellTabView) ? shellTabView.shellRadius : root.rounding;
-        var shapeUpdate = "mkdir -p ~/.config/nexa/config && if [ -s " + root.shapesPath + " ] && jq empty " + root.shapesPath + " 2>/dev/null; then jq '.rounding = " + root.rounding + " | .nexa_rounding = " + nexaRoundVal + " | .gaps_in = " + root.gapsIn + " | .gaps_out = " + root.gapsOut + " | .border_size = " + root.borderSize + "' " + root.shapesPath + " > " + root.shapesPath + ".tmp.$$ && mv " + root.shapesPath + ".tmp.$$ " + root.shapesPath + "; else printf '{\"rounding\":%d,\"nexa_rounding\":%d,\"gaps_in\":%d,\"gaps_out\":%d,\"border_size\":%d}\\n' " + root.rounding + " " + nexaRoundVal + " " + root.gapsIn + " " + root.gapsOut + " " + root.borderSize + " > " + root.shapesPath + "; fi";
-        saveShapesProc.command = ["bash", "-c", shapeUpdate];
-        saveShapesProc.running = true;
+        // Update shapes.json atomically and sync NexaTokens live
+        var nexaRoundVal = (typeof shellTabView !== "undefined" && shellTabView) ? shellTabView.shellRadius : NexaUI.NexaTokens.nexaRounding;
+        var shapesObj = {};
+        try {
+            wmShapesFileView.reload();
+            shapesObj = JSON.parse(wmShapesFileView.text() || "{}");
+        } catch (_) {}
+        shapesObj.rounding = root.rounding;
+        shapesObj.nexa_rounding = nexaRoundVal;
+        shapesObj.gaps_in = root.gapsIn;
+        shapesObj.gaps_out = root.gapsOut;
+        shapesObj.border_size = root.borderSize;
+        shapesObj.shadow_enabled = root.shadowEnabled;
+        shapesObj.dim_strength = root.dimInactive ? root.dimStrength : 0.0;
+        wmShapesFileView.setText(JSON.stringify(shapesObj, null, 2));
+
+        NexaUI.NexaTokens.windowRounding = root.rounding;
+        NexaUI.NexaTokens.windowBorderSize = root.borderSize;
+        NexaUI.NexaTokens.windowGlow = root.shadowEnabled;
+        NexaUI.NexaTokens.windowDim = root.dimInactive ? root.dimStrength : 0.0;
 
         root.originalSnapshot = data;
         root.isDirty = false;
@@ -383,30 +410,24 @@ Item {
         root.applyLiveToHyprland();
     }
 
-    Process { id: saveFileProc }
-    Process { id: saveShapesProc }
-
-    Process {
-        id: loadConfigProc
-        command: ["bash", "-c", "cat " + root.configPath + " 2>/dev/null || cat " + root.shapesPath + " 2>/dev/null || true"]
-        running: true
-        stdout: StdioCollector {
-            onStreamFinished: {
-                if (!this.text || this.text.trim() === "") {
-                    root.originalSnapshot = root.captureSnapshot();
-                    return;
-                }
-                try {
-                    var obj = JSON.parse(this.text);
-                    if (obj) {
-                        for (var k in obj) {
-                            if (root[k] !== undefined) root[k] = obj[k];
-                        }
-                    }
-                } catch (e) {}
-                root.originalSnapshot = root.captureSnapshot();
-            }
+    Component.onCompleted: {
+        wmConfigFileView.reload();
+        var raw = wmConfigFileView.text();
+        if (!raw || raw.trim() === "") {
+            wmShapesFileView.reload();
+            raw = wmShapesFileView.text();
         }
+        if (raw && raw.trim() !== "") {
+            try {
+                var obj = JSON.parse(raw);
+                if (obj) {
+                    for (var k in obj) {
+                        if (root[k] !== undefined) root[k] = obj[k];
+                    }
+                }
+            } catch (e) {}
+        }
+        root.originalSnapshot = root.captureSnapshot();
     }
 
     // ────────────────────────────────────────────────────────────

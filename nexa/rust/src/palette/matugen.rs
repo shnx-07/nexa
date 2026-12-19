@@ -373,13 +373,43 @@ pub fn extract_media_palette(input: &str) -> Result<MediaPalette, String> {
         on_surface: extract_role_color(colors, "on_surface", is_dark).unwrap_or(def.on_surface),
     };
 
-    // Save to palette cache file
+    // Save to palette cache file (private 0600 permissions) and bound cover cache size
     if let Ok(pal_json) = serde_json::to_string(&pal) {
-        let _ = std::fs::create_dir_all(&cache_dir);
-        let _ = std::fs::write(&pal_cache_file, pal_json);
+        let _ = crate::core::fs_utils::atomic_write_with_mode(&pal_cache_file, pal_json, 0o600);
+        prune_cover_cache(&cache_dir, 150);
     }
 
     Ok(pal)
+}
+
+fn prune_cover_cache(cache_dir: &Path, max_files: usize) {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, std::time::SystemTime)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.is_file() {
+                return None;
+            }
+            let mtime = e
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            Some((p, mtime))
+        })
+        .collect();
+
+    if files.len() <= max_files {
+        return;
+    }
+
+    files.sort_by(|a, b| b.1.cmp(&a.1));
+    for (old_path, _) in files.into_iter().skip(max_files) {
+        let _ = std::fs::remove_file(old_path);
+    }
 }
 
 pub fn run_media_matugen(input: &str) {

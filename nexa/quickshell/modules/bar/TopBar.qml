@@ -245,6 +245,22 @@ PanelWindow {
         function toggle() { powerPopup.toggle(-1, -1); }
         function open() { powerPopup.toggle(-1, -1); }
     }
+    property var _wifiWidgetRef: null
+    property var _bluetoothWidgetRef: null
+    IpcHandler {
+        enabled: root.isPrimaryBarInstance
+        target: "wifi"
+        function toggle() { if (root._wifiWidgetRef) root._wifiWidgetRef.togglePopup(); }
+        function open() { if (root._wifiWidgetRef) root._wifiWidgetRef.openPopup(); }
+        function close() { if (root._wifiWidgetRef) root._wifiWidgetRef.closePopup(); }
+    }
+    IpcHandler {
+        enabled: root.isPrimaryBarInstance
+        target: "bluetooth"
+        function toggle() { if (root._bluetoothWidgetRef) root._bluetoothWidgetRef.togglePopup(); }
+        function open() { if (root._bluetoothWidgetRef) root._bluetoothWidgetRef.openPopup(); }
+        function close() { if (root._bluetoothWidgetRef) root._bluetoothWidgetRef.closePopup(); }
+    }
 
     anchors {
         top: barPosition !== "bottom"
@@ -793,12 +809,24 @@ PanelWindow {
 
     Component {
         id: wifiComp
-        BarPill { interactive: true; extraWidth: 6; NetworkModule.Wifi {} }
+        BarPill {
+            interactive: true; extraWidth: 6
+            NetworkModule.Wifi {
+                enableIpc: false
+                Component.onCompleted: if (root.isPrimaryBarInstance) root._wifiWidgetRef = this
+            }
+        }
     }
 
     Component {
         id: bluetoothComp
-        BarPill { interactive: true; extraWidth: 6; NetworkModule.Bluetooth {} }
+        BarPill {
+            interactive: true; extraWidth: 6
+            NetworkModule.Bluetooth {
+                enableIpc: false
+                Component.onCompleted: if (root.isPrimaryBarInstance) root._bluetoothWidgetRef = this
+            }
+        }
     }
 
     Component {
@@ -1223,7 +1251,7 @@ PanelWindow {
                 VerticalBarPill {
                     id: vMusicPill
                     visible: !root.isIslandMode
-                    Text { anchors.centerIn: parent; text: "󰎈"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: Services.Media.playing ? root.barAccent : NexaUI.NexaColors.text }
+                    Text { anchors.centerIn: parent; text: "󰎈"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: Services.Media.isPlaying ? root.barAccent : NexaUI.NexaColors.text }
                     MouseArea {
                         anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                         onClicked: { const pt = vMusicPill.mapToItem(surfaceContainer, vMusicPill.width / 2, vMusicPill.height / 2); musicPopup.toggle(pt.x, pt.y); }
@@ -1235,7 +1263,7 @@ PanelWindow {
                     Text { anchors.centerIn: parent; text: "󰓅"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: root.barAccent }
                     MouseArea {
                         anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                        onClicked: { const pt = vPerfPill.mapToItem(surfaceContainer, vPerfPill.width / 2, vPerfPill.height / 2); perfPopup.toggle(pt.x, pt.y); }
+                        onClicked: { const pt = vPerfPill.mapToItem(surfaceContainer, vPerfPill.width / 2, vPerfPill.height / 2); performancePopup.toggle(pt.x, pt.y); }
                     }
                 }
 

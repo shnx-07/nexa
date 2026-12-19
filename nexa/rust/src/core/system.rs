@@ -110,26 +110,81 @@ fn read_led_state(keyword: &str) -> bool {
     false
 }
 
+fn discover_led_files(keyword: &str) -> Vec<fs::File> {
+    let Ok(entries) = fs::read_dir("/sys/class/leds") else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().contains(keyword) {
+            let brightness_path = entry.path().join("brightness");
+            if let Ok(file) = fs::File::open(brightness_path) {
+                files.push(file);
+            }
+        }
+    }
+    files
+}
+
+fn read_cached_leds(files: &mut Vec<fs::File>, keyword: &str) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    if files.is_empty() {
+        *files = discover_led_files(keyword);
+    }
+    let mut buf = [0u8; 8];
+    let mut any_on = false;
+    let mut had_err = false;
+
+    for f in files.iter_mut() {
+        if f.seek(SeekFrom::Start(0)).is_err() {
+            had_err = true;
+            break;
+        }
+        match f.read(&mut buf) {
+            Ok(n) if n > 0 => {
+                let first = buf[..n].iter().copied().find(|b| !b.is_ascii_whitespace());
+                if let Some(ch) = first {
+                    if ch != b'0' {
+                        any_on = true;
+                    }
+                }
+            }
+            _ => {
+                had_err = true;
+                break;
+            }
+        }
+    }
+
+    if had_err {
+        files.clear();
+        return read_led_state(keyword);
+    }
+    any_on
+}
+
 pub fn keylock_watch() {
     // Small startup sleep to let initial compositor state settle
     sleep(Duration::from_millis(600));
-    let mut last_caps = read_led_state("capslock");
-    let mut last_num = read_led_state("numlock");
+    let mut caps_files = discover_led_files("capslock");
+    let mut num_files = discover_led_files("numlock");
+    let mut last_caps = read_cached_leds(&mut caps_files, "capslock");
+    let mut last_num = read_cached_leds(&mut num_files, "numlock");
 
     let stdout = std::io::stdout();
     let mut handle = stdout.lock();
 
     loop {
-        sleep(Duration::from_millis(50));
+        sleep(Duration::from_millis(150));
 
-        let caps = read_led_state("capslock");
+        let caps = read_cached_leds(&mut caps_files, "capslock");
         if caps != last_caps {
             let _ = writeln!(handle, "CAPS:{}", caps);
             let _ = handle.flush();
             last_caps = caps;
         }
 
-        let num = read_led_state("numlock");
+        let num = read_cached_leds(&mut num_files, "numlock");
         if num != last_num {
             let _ = writeln!(handle, "NUM:{}", num);
             let _ = handle.flush();

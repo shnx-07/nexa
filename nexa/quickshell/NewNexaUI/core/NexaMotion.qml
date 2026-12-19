@@ -47,25 +47,84 @@ QtObject {
         return root.springEnabled;
     }
 
-    property FileView _motionWatcher: FileView {
+    function _applyPresetDefaults(presetId) {
+        switch (presetId) {
+        case "snappy":
+            root.physicsEngine = "fluid";
+            root.springStiffness = 6.2;
+            root.springDamping = 0.42;
+            break;
+        case "bouncy":
+        case "arcade":
+            root.physicsEngine = "fluid";
+            root.springStiffness = 4.6;
+            root.springDamping = 0.20;
+            break;
+        case "cinematic":
+        case "air":
+            root.physicsEngine = "fluid";
+            root.springStiffness = 2.4;
+            root.springDamping = 0.36;
+            break;
+        case "mechanical":
+        case "minimal":
+            root.physicsEngine = "standard";
+            root.springStiffness = 7.5;
+            root.springDamping = 0.95;
+            break;
+        case "off":
+            root.enabled = false;
+            break;
+        case "fluid":
+        case "slidefade":
+        default:
+            root.physicsEngine = "fluid";
+            root.springStiffness = 3.8;
+            root.springDamping = 0.28;
+            break;
+        }
+    }
+
+    property FileView _motionWatchFile: FileView {
+        id: motionWatchFile
         path: Quickshell.env("HOME") + "/.config/nexa/config/motion.json"
         watchChanges: true
+        atomicWrites: true
+        printErrors: false
         onFileChanged: reload()
         onLoaded: {
             try {
                 const data = JSON.parse(text())
                 if (data) {
-                    if (data.enabled !== undefined) root.enabled = data.enabled
+                    const reduced = data.reduceMotion === true
+                    const masterOn = data.enabled !== undefined ? !!data.enabled : true
+                    root.enabled = masterOn && !reduced
+
+                    if (data.preset !== undefined) {
+                        root.preset = data.preset
+                        root._applyPresetDefaults(data.preset)
+                        if (data.preset === "off") root.enabled = false
+                    }
+                    if (data.hyprAnimationProfile !== undefined) root.hyprAnimationProfile = data.hyprAnimationProfile
                     if (data.physicsEngine !== undefined) root.physicsEngine = data.physicsEngine
                     if (data.physicsResponse !== undefined) root.physicsResponse = data.physicsResponse
                     if (data.physicsDamping !== undefined) root.physicsDamping = data.physicsDamping
-                    if (data.animationSpeed !== undefined) root.animationSpeed = data.animationSpeed
+
+                    if (data.animationSpeed !== undefined) {
+                        root.animationSpeed = Number(data.animationSpeed) || 1.0
+                    } else if (data.motionScale !== undefined) {
+                        const baseScale = Math.max(0.2, Number(data.motionScale) || 1.0)
+                        root.animationSpeed = data.slowMotion === true ? Math.max(0.2, baseScale * 0.45) : baseScale
+                    } else if (data.slowMotion === true) {
+                        root.animationSpeed = 0.45
+                    }
+
                     if (data.stiffness !== undefined) root.springStiffness = data.stiffness
                     if (data.damping !== undefined) root.springDamping = data.damping
                     if (data.mass !== undefined) root.springMass = data.mass
-                    if (data.preset !== undefined) root.preset = data.preset
-                    if (data.hyprAnimationProfile !== undefined) root.hyprAnimationProfile = data.hyprAnimationProfile
                     if (data.sections !== undefined) root.sections = data.sections
+
+                    root.springEnabled = (root.physicsEngine === "fluid" && root.enabled && !reduced)
                 }
             } catch (e) {}
         }
@@ -159,15 +218,6 @@ QtObject {
             }
         } catch (_) {}
         motionWatchFile.setText(JSON.stringify(merged, null, 2));
-    }
-
-    property FileView _motionWatchFile: FileView {
-        id: motionWatchFile
-        path: Quickshell.env("HOME") + "/.config/nexa/config/motion.json"
-        watchChanges: true
-        atomicWrites: true
-        printErrors: false
-        onFileChanged: reload()
     }
 
     function savePhysicsEngine(engine, response, damping, presetName) {

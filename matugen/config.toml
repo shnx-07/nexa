@@ -9,7 +9,7 @@ output_path = "~/.cache/nexa/theme/palette"
 
 [templates.nexa]
 input_path = "~/.config/matugen/templates/nexa-preset.qml"
-output_path = "~/.config/nexa/quickshell/NewNexaUI/core/MatugenColors.qml"
+output_path = "~/.cache/nexa/theme/MatugenColors.generated.qml"
 
 [templates.kitty]
 input_path = "~/.config/matugen/templates/kitty-preset.conf"
@@ -73,4 +73,4 @@ output_path = "~/.config/wezterm/colors/custom.lua"
 
 [templates.vscode]
 input_path = "~/.config/matugen/templates/vscode-settings.json"
-output_path = "~/.config/Code/User/settings.json"
+output_path = "~/.cache/nexa/theme/vscode-colors.json"

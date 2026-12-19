@@ -52,7 +52,7 @@
     "gain": 1,
     "gradient": false,
     "grow": "up",
-    "h": 0.1951591435185185,
+    "h": 0.42,
     "idleWave": false,
     "instanceId": "viz-1",
     "mirror": false,
@@ -63,11 +63,11 @@
     "shape": "rounded",
     "smoothing": 0.5,
     "spin": 0,
-    "style": "orb",
+    "style": "dots",
     "thickness": 0.58,
     "tiltX": 0,
     "tiltY": 0,
-    "w": 0.544281005859375,
-    "x": 0.5244995117187501,
-    "y": 0.1988512731481482
+    "w": 1,
+    "x": 0,
+    "y": 0.58
 }

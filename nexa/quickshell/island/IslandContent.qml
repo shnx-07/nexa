@@ -909,11 +909,13 @@ Item {
 
     Timer {
         id: controlCenterPreloadTimer
-        interval: 1500
-        running: Services.BarConfig.isIslandMode
+        interval: 90000
+        running: root.controlCenterLoaded && (root.specialMode !== "controlCenter" || !root.full)
         repeat: false
         onTriggered: {
-            root.controlCenterLoaded = true
+            if (root.specialMode !== "controlCenter" || !root.full) {
+                root.controlCenterLoaded = false
+            }
         }
     }
 

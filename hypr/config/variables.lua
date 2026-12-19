@@ -4,8 +4,8 @@
 
 -- Default Applications
 TERMINAL = "kitty"
-FILE_MANAGER = "dolphin"
---FILE_MANAGER = "nemo"
+FILE_MANAGER = "nemo"
+--FILE_MANAGER = "dolphin"
 BROWSER = "firefox"
 EDITOR = "code"
 CALCULATOR = "gnome-calculator"

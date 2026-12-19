@@ -88,9 +88,18 @@ case $target_prov in
     ;;
   custom)
     raw_dns="${2:-}"
-    # Replace commas with spaces
-    dns=$(echo "$raw_dns" | tr ',' ' ' | xargs)
-    [[ -n ${dns// /} ]] || { echo '{"error":"Missing custom DNS servers"}' >&2; exit 1; }
+    # Replace commas with spaces and validate strictly as IPv4/IPv6 tokens
+    raw_tokens=$(printf '%s' "$raw_dns" | tr ',' ' ')
+    dns_arr=()
+    for tok in $raw_tokens; do
+      if [[ ! "$tok" =~ ^[0-9a-fA-F:.]+$ ]] || [[ "$tok" != *.* && "$tok" != *:* ]]; then
+        echo '{"error":"Invalid DNS IP address"}' >&2
+        exit 1
+      fi
+      dns_arr+=("$tok")
+    done
+    ((${#dns_arr[@]} > 0)) || { echo '{"error":"Missing custom DNS servers"}' >&2; exit 1; }
+    dns="${dns_arr[*]}"
     ignore="yes"
     display_prov="Custom"
     ;;
@@ -110,8 +119,16 @@ if command -v resolvectl >/dev/null 2>&1 && [[ -n $iface ]]; then
   if [[ $target_prov == "dhcp" ]]; then
     resolvectl revert "$iface" 2>/dev/null || true
   else
-    resolvectl dns "$iface" $dns 2>/dev/null || true
+    read -r -a resolved_ips <<< "$dns"
+    resolvectl dns "$iface" "${resolved_ips[@]}" 2>/dev/null || true
   fi
 fi
 
-printf '{"success":true,"provider":"%s","dns":"%s"}\n' "$display_prov" "$dns"
+json_escape() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  printf '%s' "$s"
+}
+
+printf '{"success":true,"provider":"%s","dns":"%s"}\n' "$(json_escape "$display_prov")" "$(json_escape "$dns")"

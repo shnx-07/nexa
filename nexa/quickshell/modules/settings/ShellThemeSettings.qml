@@ -127,13 +127,40 @@ Item {
         root.isDirty = false;
     }
 
+    FileView {
+        id: uiFileView
+        path: root.uiConfigPath
+        atomicWrites: true
+        printErrors: false
+    }
+
+    FileView {
+        id: shapesFileView
+        path: root.shapesPath
+        atomicWrites: true
+        printErrors: false
+    }
+
+    FileView {
+        id: islandFileView
+        path: root.islandPath
+        atomicWrites: true
+        printErrors: false
+    }
+
+    function _cleanFont(name, fallback) {
+        if (!name || typeof name !== "string") return fallback;
+        var primary = name.split(",")[0].trim().replace(/^["']|["']$/g, "");
+        return primary.length > 0 ? primary : fallback;
+    }
+
     function saveAll(skipShapes) {
-        // 1. Build ui.json payload
+        // 1. Build ui.json payload (normalized single Qt font family names)
         var uiData = {
             font_scale: root.fontScaleVal,
-            family_body: root.fontBody,
-            family_display: root.fontDisplay,
-            family_mono: root.fontMono,
+            family_body: root._cleanFont(root.fontBody, "Space Grotesk"),
+            family_display: root._cleanFont(root.fontDisplay, "Fraunces"),
+            family_mono: root._cleanFont(root.fontMono, "JetBrains Mono"),
             button_radius: root.btnRadius,
             slider_style: root.sliderStyle,
             button_border_width: root.btnBorder,
@@ -147,28 +174,31 @@ Item {
             shell_shadow_range: root.shellShadowRangeVal,
             shell_shadow_opacity: root.shellShadowOpacityVal
         };
-        var uiStr = JSON.stringify(uiData, null, 2);
+        uiFileView.setText(JSON.stringify(uiData, null, 2));
 
-        // 2. Build shapes.json patch (skipped when WindowManagerSettings.saveConfig() writes it)
-        var shapeUpdate = "mkdir -p ~/.config/nexa/config && jq '.nexa_rounding = " + root.shellRadius + " | .border_size = " + root.shellBorder + "' " + root.shapesPath + " > " + root.shapesPath + ".tmp.$$ && mv " + root.shapesPath + ".tmp.$$ " + root.shapesPath + " 2>/dev/null || true";
-
-        // 3. Build island.json patch
-        var islandUpdate = "mkdir -p ~/.config/nexa/config && jq '.rounding = " + root.islandRadius + "' " + root.islandPath + " > " + root.islandPath + ".tmp.$$ && mv " + root.islandPath + ".tmp.$$ " + root.islandPath + " 2>/dev/null || true";
-
-        // Write files asynchronously
-        var cmdStr = "mkdir -p ~/.config/nexa/config && echo '" + uiStr.replace(/'/g, "'\\''") + "' > " + root.uiConfigPath;
+        // 2. Atomically update shapes.json (.nexa_rounding only — never overwrite app window .border_size!)
         if (!skipShapes) {
-            cmdStr += " && " + shapeUpdate;
+            var shapesObj = {};
+            try {
+                shapesFileView.reload();
+                shapesObj = JSON.parse(shapesFileView.text() || "{}");
+            } catch (_) {}
+            shapesObj.nexa_rounding = root.shellRadius;
+            shapesFileView.setText(JSON.stringify(shapesObj, null, 2));
         }
-        cmdStr += " && " + islandUpdate;
-        persistProc.command = ["bash", "-c", cmdStr];
-        persistProc.running = true;
+
+        // 3. Atomically update island.json
+        var islandObj = {};
+        try {
+            islandFileView.reload();
+            islandObj = JSON.parse(islandFileView.text() || "{}");
+        } catch (_) {}
+        islandObj.rounding = root.islandRadius;
+        islandFileView.setText(JSON.stringify(islandObj, null, 2));
 
         root.originalSnapshot = root.captureSnapshot();
         root.isDirty = false;
     }
-
-    Process { id: persistProc }
 
     Component.onCompleted: {
         root.originalSnapshot = root.captureSnapshot();

@@ -40,10 +40,30 @@ Item {
     property bool powerSaverActive: false
     property string powerProfile: "balanced"
     property bool dynamicOpticsReduction: true
+    property real cpuUsage: 0.0
+    property real ramUsage: 0.0
     property real timestamp: 0
 
     readonly property string statePath: Quickshell.env("HOME") + "/.config/nexa/config/settings-state.json"
+    readonly property string historyPath: Quickshell.env("HOME") + "/.cache/nexa/system-history.json"
     readonly property string nexadPath: Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+
+    FileView {
+        id: telemetryFile
+        path: root.historyPath
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const d = JSON.parse(text());
+                if (d && d.current) {
+                    if (d.current.cpu_pct !== undefined) root.cpuUsage = Number(d.current.cpu_pct) || 0;
+                    if (d.current.ram_pct !== undefined) root.ramUsage = Number(d.current.ram_pct) || 0;
+                }
+            } catch (_) {}
+        }
+    }
 
     // Watcher for atomic file updates
     FileView {

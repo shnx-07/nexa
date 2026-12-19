@@ -220,9 +220,7 @@ PanelWindow {
         }
     }
 
-    property real reveal: open ? 1 : 0
-    Behavior on reveal { NumberAnimation { duration: root.open ? NexaUI.NexaMotion.durationFast : NexaUI.NexaMotion.durationInstant; easing.type: root.open ? NexaUI.NexaMotion.decelerateEasing : NexaUI.NexaMotion.accelerationEasing } }
-    visible: reveal > 0.001
+    visible: root.open || card.opacity > 0.001
 
     readonly property int barOffset: (Services.BarConfig.height || 44) + Services.BarConfig.gapTop + 8
 
@@ -243,7 +241,7 @@ PanelWindow {
         color: NexaUI.NexaColors.surface
         border.width: NexaUI.NexaTokens.borderThin
         border.color: NexaUI.NexaColors.activeBorder
-        opacity: root.reveal
+        opacity: root.open ? 1.0 : 0.0
         focus: root.open
 
         x: Services.BarConfig.position === "left"
@@ -258,8 +256,17 @@ PanelWindow {
                 ? Math.max(12, Math.min(parent.height - height - 12, Math.round(root.anchorY - height / 2)))
                 : Math.round((parent.height - height) / 2))
             : (Services.BarConfig.position === "bottom"
-                ? parent.height - root.barOffset - height
-                : root.barOffset)
+                ? (parent.height - root.barOffset - height) + (root.open ? 0 : 8)
+                : root.barOffset - (root.open ? 0 : 8))
+
+        Behavior on y {
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationFast; easing.type: NexaUI.NexaMotion.decelerateEasing }
+        }
+        Behavior on opacity {
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationInstant }
+        }
 
         NexaUI.NexaShadow { targetItem: card; elevation: 3; spread: 0.12 }
         Keys.onEscapePressed: root.close()

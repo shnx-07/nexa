@@ -16,6 +16,6 @@ Row {
 
     spacing: 0
 
-    Wifi {}
-    Bluetooth {}
+    Wifi { enableIpc: false }
+    Bluetooth { enableIpc: false }
 }

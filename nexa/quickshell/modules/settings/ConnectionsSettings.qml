@@ -190,27 +190,29 @@ Item {
 
     Process {
         id: wifiInfoProc
-        command: [
-            "sh", "-c",
-            "iface=$(ip route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"dev\"){print $(i+1);exit}}' || echo wlan0); " +
-            "ip4=$(ip -4 addr show \"$iface\" 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | head -n1); " +
-            "ssid=$(nmcli -t -f active,ssid dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
-            "rate=$(nmcli -t -f active,rate dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
-            "freq=$(nmcli -t -f active,freq dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
-            "sig=$(nmcli -t -f active,signal dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
-            "printf '{\"ssid\":\"%s\",\"ip\":\"%s\",\"rate\":\"%s\",\"freq\":\"%s\",\"signal\":%s}' \"$ssid\" \"$ip4\" \"$rate\" \"$freq\" \"${sig:-0}\""
-        ]
+        command: [NexaUI.NexaTokens.nexadBin, "network", "wifi", "info"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
                     const d = JSON.parse(this.text.trim())
                     root.wifiSsid = d.ssid || (root.wifiDevice && root.wifiDevice.connectedAccessPoint ? root.wifiDevice.connectedAccessPoint.ssid : "")
-                    root.wifiIp = d.ip || "192.168.1.54"
-                    root.wifiRate = d.rate || "130.0 MBit/s"
-                    root.wifiFreq = d.freq ? (d.freq.indexOf("MHz") >= 0 ? d.freq : d.freq + " MHz") : "5785.0 MHz"
-                    root.wifiSignal = parseInt(d.signal) || 80
+                    root.wifiIp = d.ipv4 || d.ip || "—"
+                    root.wifiRate = d.band || d.rate || "—"
+                    root.wifiFreq = d.frequency_mhz ? (d.frequency_mhz + " MHz") : (d.freq || "—")
+                    root.wifiSignal = parseInt(d.signal) || 0
                 } catch(e) {}
             }
+        }
+    }
+
+    Process {
+        id: wifiConnectStdinProc
+        stdinEnabled: true
+        property string pendingSecret: ""
+        onStarted: {
+            write(pendingSecret + "\n");
+            pendingSecret = "";
+            stdinEnabled = false;
         }
     }
 
@@ -1055,10 +1057,26 @@ Item {
                                             color: NexaUI.NexaColors.primary
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
-                                                if (pwInput.text.length > 0) {
-                                                    Quickshell.execDetached(["nmcli", "device", "wifi", "connect", apCard.modelData.ssid, "password", pwInput.text]);
-                                                } else {
-                                                    Quickshell.execDetached(["nmcli", "device", "wifi", "connect", apCard.modelData.ssid]);
+                                                const ssidTarget = apCard.modelData.ssid;
+                                                const secret = pwInput.text;
+                                                const sent = Services.NexaDaemon.call(
+                                                    "network.wifiConnect",
+                                                    secret.length > 0 ? { ssid: ssidTarget, password: secret } : { ssid: ssidTarget },
+                                                    function() {
+                                                        wifiInfoProc.running = false;
+                                                        wifiInfoProc.running = true;
+                                                    },
+                                                    null
+                                                );
+                                                if (!sent) {
+                                                    if (secret.length > 0) {
+                                                        wifiConnectStdinProc.pendingSecret = secret;
+                                                        wifiConnectStdinProc.stdinEnabled = true;
+                                                        wifiConnectStdinProc.command = [NexaUI.NexaTokens.nexadBin, "network", "wifi", "connect-stdin", ssidTarget];
+                                                        wifiConnectStdinProc.running = true;
+                                                    } else {
+                                                        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "network", "wifi", "connect", ssidTarget]);
+                                                    }
                                                 }
                                                 apCard.showPw = false;
                                                 pwInput.text = "";
@@ -2026,16 +2044,24 @@ Item {
                             hotspotActive = enable
                             if (enable) {
                                 hotspotStatusMsg = "Starting hotspot…"
-                                Quickshell.execDetached([
-                                    "/bin/sh", "-c",
-                                    'nmcli connection delete id NexaHotspot 2>/dev/null; exec nmcli dev wifi hotspot con-name NexaHotspot ssid "' + hotspotSsid + '" band "' + hotspotBand + '" password "' + hotspotPass + '"'
-                                ])
+                                const ok = Services.NexaDaemon.call(
+                                    "network.hotspotStart",
+                                    { ssid: hotspotSsid, band: hotspotBand, password: hotspotPass },
+                                    function() { hotspotSubTab.hotspotStatusMsg = "Hotspot active"; },
+                                    function(err) {
+                                        hotspotSubTab.hotspotActive = false;
+                                        hotspotSubTab.hotspotStatusMsg = (err && err.message) ? err.message : "Failed to start hotspot";
+                                    }
+                                );
+                                if (!ok) {
+                                    hotspotActive = false
+                                    hotspotStatusMsg = "Nexa daemon unavailable"
+                                }
                             } else {
                                 hotspotStatusMsg = "Hotspot stopped"
-                                Quickshell.execDetached([
-                                    "/bin/sh", "-c",
-                                    "nmcli connection down NexaHotspot 2>/dev/null; nmcli connection delete id NexaHotspot 2>/dev/null"
-                                ])
+                                if (!Services.NexaDaemon.call("network.hotspotStop", null, null, null)) {
+                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "network", "wifi", "hotspot-stop"])
+                                }
                             }
                         }
 

@@ -174,19 +174,14 @@ PanelWindow {
 
     Process {
         id: wifiQueryProc
-        command: [
-            "sh", "-c",
-            "ssid=$(nmcli -t -f active,ssid dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
-            "freq=$(nmcli -t -f active,freq dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
-            "sig=$(nmcli -t -f active,signal dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2;exit}'); " +
-            "printf '{\"ssid\":\"%s\",\"freq\":\"%s\",\"signal\":%s}' \"$ssid\" \"$freq\" \"${sig:-0}\""
-        ]
+        command: [NexaUI.NexaTokens.nexadBin, "network", "wifi", "info"]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
                     const d = JSON.parse(this.text.trim())
                     if (d.ssid) root.wifiSsid = d.ssid
-                    if (d.freq) root.wifiFreq = parseInt(d.freq) > 3000 ? "5 GHz" : "2.4 GHz"
+                    if (d.band) root.wifiFreq = d.band
+                    else if (d.frequency_mhz) root.wifiFreq = Number(d.frequency_mhz) > 3000 ? "5 GHz" : "2.4 GHz"
                     if (d.signal && parseInt(d.signal) > 0) root.wifiStrength = parseInt(d.signal)
                 } catch(e) {}
             }

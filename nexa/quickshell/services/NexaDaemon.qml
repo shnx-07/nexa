@@ -39,10 +39,34 @@ Singleton {
         const payload = { id: id, method: method };
         if (params !== undefined && params !== null)
             payload.params = params;
-        root._pending[id] = { onOk: onOk, onErr: onErr };
+        root._pending[id] = { onOk: onOk, onErr: onErr, ts: Date.now() };
+        if (!pendingCleanupTimer.running) pendingCleanupTimer.start();
         sock.write(JSON.stringify(payload) + "\n");
         sock.flush();
         return true;
+    }
+
+    Timer {
+        id: pendingCleanupTimer
+        interval: 5000
+        repeat: true
+        running: false
+        onTriggered: {
+            const now = Date.now();
+            let remaining = 0;
+            for (const k in root._pending) {
+                const entry = root._pending[k];
+                if (!entry || (now - (entry.ts || 0)) > 15000) {
+                    delete root._pending[k];
+                    if (entry && entry.onErr) {
+                        try { entry.onErr({ code: "timeout", message: "RPC request timed out" }); } catch (_) {}
+                    }
+                } else {
+                    remaining++;
+                }
+            }
+            if (remaining === 0) pendingCleanupTimer.stop();
+        }
     }
 
     function callAsync(method, params) {

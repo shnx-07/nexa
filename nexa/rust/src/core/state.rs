@@ -232,15 +232,83 @@ pub fn save_state(state: &SettingsState) -> Result<(), String> {
     crate::core::fs_utils::atomic_write(&path, json)
 }
 
+fn states_equivalent(a: &SettingsState, b: &SettingsState) -> bool {
+    a.volume == b.volume
+        && a.muted == b.muted
+        && a.input_volume == b.input_volume
+        && a.input_muted == b.input_muted
+        && a.brightness == b.brightness
+        && a.bluetooth_enabled == b.bluetooth_enabled
+        && a.wifi_enabled == b.wifi_enabled
+        && a.airplane_enabled == b.airplane_enabled
+        && a.nightlight_enabled == b.nightlight_enabled
+        && a.nightlight_mode == b.nightlight_mode
+        && a.nightlight_temperature == b.nightlight_temperature
+        && a.screen_filter == b.screen_filter
+        && a.dnd == b.dnd
+        && a.battery_percentage == b.battery_percentage
+        && a.battery_charging == b.battery_charging
+        && a.on_battery == b.on_battery
+        && (a.battery_power_watts - b.battery_power_watts).abs() < 0.05
+        && a.battery_health_percentage == b.battery_health_percentage
+        && a.battery_time_to_full == b.battery_time_to_full
+        && a.battery_time_to_empty == b.battery_time_to_empty
+        && a.wifi_connected == b.wifi_connected
+        && a.wifi_ssid == b.wifi_ssid
+        && a.wifi_signal == b.wifi_signal
+        && a.wifi_has_internet == b.wifi_has_internet
+        && a.bluetooth_connected == b.bluetooth_connected
+        && a.bluetooth_device_name == b.bluetooth_device_name
+        && a.bluetooth_device_type == b.bluetooth_device_type
+        && a.bluetooth_device_battery == b.bluetooth_device_battery
+        && a.power_saver_mode == b.power_saver_mode
+        && a.power_saver_active == b.power_saver_active
+        && a.power_profile == b.power_profile
+        && a.dynamic_optics_reduction == b.dynamic_optics_reduction
+}
+
 pub fn update_state<F>(update: F) -> Result<SettingsState, String>
 where
     F: FnOnce(&mut SettingsState),
 {
-    let mut state = load_state();
+    use std::os::unix::io::AsRawFd;
+
+    let path = state_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let lock_path = path.with_extension("lock");
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .ok();
+
+    if let Some(ref lf) = lock_file {
+        unsafe {
+            libc::flock(lf.as_raw_fd(), libc::LOCK_EX);
+        }
+    }
+
+    let before = load_state();
+    let mut state = before.clone();
     update(&mut state);
-    state.timestamp = current_timestamp();
-    save_state(&state)?;
-    Ok(state)
+
+    let res = if !states_equivalent(&before, &state) || !path.exists() {
+        state.timestamp = current_timestamp().max(before.timestamp.saturating_add(1));
+        save_state(&state).map(|_| state)
+    } else {
+        Ok(state)
+    };
+
+    if let Some(ref lf) = lock_file {
+        unsafe {
+            libc::flock(lf.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
+
+    res
 }
 
 // ============================================================

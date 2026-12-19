@@ -294,11 +294,7 @@ fn write_transient_event(notification: &Notification) {
     };
 
     if let Ok(json) = serde_json::to_string_pretty(&event) {
-        let temporary = path.with_extension("tmp");
-
-        if fs::write(&temporary, json).is_ok() {
-            let _ = fs::rename(temporary, path);
-        }
+        let _ = crate::core::fs_utils::atomic_write_with_mode(&path, json, 0o600);
     }
 }
 

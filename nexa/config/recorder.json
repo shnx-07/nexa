@@ -1,9 +1,9 @@
 {
   "framerate": 60,
   "framerateMode": "cfr",
-  "quality": "very_high",
+  "quality": "ultra",
   "rateControl": "quality",
-  "maxResolution": "native",
+  "maxResolution": "4k",
   "codec": "h264",
   "encoder": "gpu",
   "showCursor": true,
@@ -13,5 +13,5 @@
   "saveDir": "",
   "audioCodec": "opus",
   "audioBitrate": 0,
-  "snippingTool": "nexashot"
+  "snippingTool": "simple"
 }

@@ -32,7 +32,7 @@ PanelWindow {
     }
     Timer {
         id: stopDelayTimer
-        interval: 60000
+        interval: 2500
         repeat: false
         onTriggered: root.waveformActive = false
     }
@@ -86,7 +86,7 @@ PanelWindow {
         z: -1
         visible: root.reveal > 0.01
         opacity: root.reveal * 0.34
-        blurEnabled: visible
+        blurEnabled: true
         blur: 0.45
         blurMax: 16
         autoPaddingEnabled: false

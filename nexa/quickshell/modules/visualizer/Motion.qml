@@ -29,6 +29,7 @@ Item {
 
     // --- outputs -----------------------------------------------------------
     property var levels: []
+    property var velocities: []
     property var peaks: []
     readonly property real energy: motion.maxLevel
     // Master fade. With the idle wave off, the picture releases with the
@@ -142,21 +143,43 @@ Item {
 
         var n = motion.bands;
         var prev = motion.levels;
+        var velPrev = motion.velocities;
         var idleAmt = motion.wantIdleWave ? (1 - motion.activity) : 0;
-        // smoothing stretches the decay, and a touch of the attack.
-        var decay = 0.06 + 0.20 * motion.cfg.smoothing;
-        var attack = 0.035 + 0.02 * motion.cfg.smoothing;
+        var sdt = Math.min(dt, 0.033);
+        var sm = Math.max(0, Math.min(1, motion.cfg.smoothing));
+        var attackStiff = 440 - 160 * sm;
+        var decayStiff = 260 - 110 * sm;
+        var damping = 15.5 + 10.5 * sm;
         var out = new Array(n);
+        var vOut = new Array(n);
         var mx = 0;
         var maxDelta = 0;
         for (var i = 0; i < n; i++) {
             var target = motion.activity * motion.rawLevel(i) + idleAmt * motion.idleLevel(i);
             var cur = (prev && i < prev.length) ? prev[i] : 0;
-            out[i] = SpectrumMath.ease(cur, target, dt, attack, decay);
-            maxDelta = Math.max(maxDelta, Math.abs(out[i] - target));
-            if (out[i] > mx)
-                mx = out[i];
+            var v = (velPrev && i < velPrev.length) ? velPrev[i] : 0;
+            var stiff = target > cur ? attackStiff : decayStiff;
+            v += (target - cur) * stiff * sdt;
+            v *= Math.exp(-damping * sdt);
+            var next = cur + v * sdt;
+            if (next < 0) {
+                next = 0;
+                if (v < 0) v = -v * 0.28;
+            } else if (next > 1.15) {
+                next = 1.15;
+                if (v > 0) v = 0;
+            }
+            if (next <= 0.0005 && target <= 0.0005) {
+                next = 0;
+                v = 0;
+            }
+            out[i] = next;
+            vOut[i] = v;
+            maxDelta = Math.max(maxDelta, Math.abs(next - target));
+            if (next > mx)
+                mx = next;
         }
+        motion.velocities = vOut;
         motion.levels = out;
         motion.maxLevel = mx;
 

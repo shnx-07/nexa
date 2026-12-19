@@ -133,17 +133,38 @@ fn image_extension(data: &[u8]) -> &'static str {
 }
 
 fn cache_image(id: &str, data: &[u8]) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
     let directory = image_cache_dir();
 
     fs::create_dir_all(&directory).map_err(|e| format!("Failed to create clipboard cache: {e}"))?;
+    let _ = fs::set_permissions(&directory, fs::Permissions::from_mode(0o700));
 
     let extension = image_extension(data);
 
     let path = directory.join(format!("{id}.{extension}"));
 
-    fs::write(&path, data).map_err(|e| format!("Failed to cache clipboard image: {e}"))?;
+    crate::core::fs_utils::atomic_write_with_mode(&path, data, 0o600)
+        .map_err(|e| format!("Failed to cache clipboard image: {e}"))?;
 
     Ok(path)
+}
+
+fn prune_stale_cached_images(valid_ids: &HashSet<String>) {
+    let dir = image_cache_dir();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+            if !stem.starts_with('.') && !valid_ids.contains(stem) {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
 }
 
 // ============================================================
@@ -202,6 +223,9 @@ fn load_entries() -> Result<Vec<ClipboardEntry>, String> {
 
         b_id.cmp(&a_id)
     });
+
+    let valid_ids: HashSet<String> = entries.iter().map(|e| e.id.clone()).collect();
+    prune_stale_cached_images(&valid_ids);
 
     Ok(entries)
 }
@@ -643,6 +667,22 @@ fn ensure_secure_permissions() {
     {
         use std::os::unix::fs::PermissionsExt;
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        let nexa_cache = PathBuf::from(&home).join(".cache").join("nexa");
+        if nexa_cache.exists() {
+            let _ = fs::set_permissions(&nexa_cache, fs::Permissions::from_mode(0o700));
+        }
+        let img_cache = image_cache_dir();
+        if img_cache.exists() {
+            let _ = fs::set_permissions(&img_cache, fs::Permissions::from_mode(0o700));
+            if let Ok(entries) = fs::read_dir(&img_cache) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o600));
+                    }
+                }
+            }
+        }
         let db_path = PathBuf::from(&home).join(".cache").join("cliphist").join("db");
         if db_path.exists() {
             let _ = fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600));

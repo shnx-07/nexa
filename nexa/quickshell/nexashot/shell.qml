@@ -951,17 +951,14 @@ ShellRoot {
         property string notice: ""
         property string savedPath: ""
         property string successValue: ""
-        property string tempFile: ""
         stderr: StdioCollector { id: textClipPrepErr; waitForEnd: true }
 
         function start(text, notice_, savedPath_, value_) {
             notice = notice_;
             savedPath = savedPath_;
             successValue = value_;
-            tempFile = "/tmp/ryoshot-clip-" + Date.now() + "-"
-                + Math.floor(Math.random() * 1000000000) + ".txt";
-            command = ["sh", "-c", "umask 077; printf %s \"$2\" > \"$1\"",
-                "sh", tempFile, text];
+            command = ["sh", "-c", "printf %s \"$1\" | wl-copy --type text/plain",
+                "sh", text];
             running = true;
         }
 
@@ -969,20 +966,12 @@ ShellRoot {
             var finishedNotice = notice;
             var finishedSavedPath = savedPath;
             var finishedValue = successValue;
-            var finishedTemp = tempFile;
             var detail = textClipPrepErr.text.trim();
             notice = "";
             savedPath = "";
             successValue = "";
-            tempFile = "";
-            if (code === 0) {
-                clipCopyProc.start("text/plain", finishedTemp, finishedNotice,
-                    finishedSavedPath, finishedValue, finishedTemp);
-            } else {
-                Quickshell.execDetached(["rm", "-f", "--", finishedTemp]);
-                root.clipboardCopyFinished(false, finishedNotice,
-                    finishedSavedPath, finishedValue, detail);
-            }
+            root.clipboardCopyFinished(code === 0, finishedNotice,
+                finishedSavedPath, finishedValue, detail);
         }
     }
 

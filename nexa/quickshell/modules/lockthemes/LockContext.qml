@@ -55,6 +55,8 @@ Scope {
 
     // Called once the session lock has been requested.
     function begin() {
+        if (!ctx.preview && !pam.active)
+            pam.start();
         watchdog.stop();
         rewardTimer.stop();
         exitTimer.stop();
@@ -339,7 +341,7 @@ Scope {
         configDirectory: ctx.pamConfigDirectory
 
         Component.onCompleted: {
-            if (!ctx.preview)
+            if (!ctx.preview && ctx.active)
                 pam.start();
         }
 

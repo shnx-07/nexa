@@ -574,17 +574,239 @@ impl NetworkService {
     }
 
     pub fn wifi_connect(&self, ssid: &str, password: Option<&str>) -> Result<(), String> {
-        let mut args = vec!["device", "wifi", "connect", ssid];
+        let pw = password.map(str::trim).filter(|p| !p.is_empty());
+        let Some(secret) = pw else {
+            // Open network or already-saved connection profile: no secret in argv
+            if let Some(uuid) = wifi_profile_uuid(ssid) {
+                if run("nmcli", ["connection", "up", "uuid", &uuid]).is_ok() {
+                    return Ok(());
+                }
+            }
+            run("nmcli", ["device", "wifi", "connect", ssid])?;
+            return Ok(());
+        };
 
-        if let Some(password) = password {
-            if !password.is_empty() {
-                args.push("password");
-                args.push(password);
+        // Primary path: NetworkManager D-Bus AddAndActivateConnection (secret stays in memory/D-Bus socket, never in argv)
+        if self.wifi_connect_dbus(ssid, secret).is_ok() {
+            return Ok(());
+        }
+
+        // Fallback: create/update profile without secret in argv, then activate via 0600 ephemeral passwd-file
+        self.wifi_connect_passwd_file(ssid, secret)
+    }
+
+    fn wifi_connect_dbus(&self, ssid: &str, password: &str) -> Result<(), String> {
+        let conn = Connection::system()
+            .map_err(|e| format!("Failed to connect to system bus: {e}"))?;
+        let managed = get_nm_managed_objects(&conn)?;
+
+        let mut wifi_dev_path: Option<OwnedObjectPath> = None;
+        let mut best_ap: Option<(OwnedObjectPath, u8, u32, u32)> = None;
+
+        for (path, ifaces) in &managed {
+            if wifi_dev_path.is_none() {
+                if let Some(dev) = ifaces.get("org.freedesktop.NetworkManager.Device") {
+                    if dev.get("DeviceType").and_then(val_to_u32) == Some(2) {
+                        wifi_dev_path = Some(path.clone());
+                    }
+                }
+            }
+            if let Some(ap) = ifaces.get("org.freedesktop.NetworkManager.AccessPoint") {
+                let ap_ssid = ap.get("Ssid").and_then(val_to_ssid).unwrap_or_default();
+                if ap_ssid == ssid {
+                    let strength = ap.get("Strength").and_then(val_to_u8).unwrap_or(0);
+                    let rsn = ap.get("RsnFlags").and_then(val_to_u32).unwrap_or(0);
+                    let wpa = ap.get("WpaFlags").and_then(val_to_u32).unwrap_or(0);
+                    if best_ap.as_ref().map(|b| strength > b.1).unwrap_or(true) {
+                        best_ap = Some((path.clone(), strength, rsn, wpa));
+                    }
+                }
             }
         }
 
-        run("nmcli", args)?;
+        let dev_path = wifi_dev_path.ok_or_else(|| "No Wi-Fi device found on D-Bus".to_string())?;
+        let (ap_path, _sig, rsn, _wpa) = match best_ap {
+            Some(ap) => ap,
+            None => (OwnedObjectPath::try_from("/").unwrap(), 0, 0, 0),
+        };
 
+        // Remove stale saved profile for the same SSID before creating fresh credentials
+        if let Some(existing_uuid) = wifi_profile_uuid(ssid) {
+            let _ = run("nmcli", ["connection", "delete", "uuid", &existing_uuid]);
+        }
+
+        // NM_802_11_AP_SEC_KEY_MGMT_SAE = 0x400, NM_802_11_AP_SEC_KEY_MGMT_PSK = 0x100
+        let key_mgmt = if (rsn & 0x400) != 0 && (rsn & 0x100) == 0 {
+            "sae"
+        } else {
+            "wpa-psk"
+        };
+
+        let mut s_con: HashMap<&str, Value<'_>> = HashMap::new();
+        s_con.insert("id", Value::from(ssid));
+        s_con.insert("type", Value::from("802-11-wireless"));
+
+        let mut s_wifi: HashMap<&str, Value<'_>> = HashMap::new();
+        s_wifi.insert("ssid", Value::from(ssid.as_bytes().to_vec()));
+        s_wifi.insert("mode", Value::from("infrastructure"));
+        s_wifi.insert("security", Value::from("802-11-wireless-security"));
+
+        let mut s_sec: HashMap<&str, Value<'_>> = HashMap::new();
+        s_sec.insert("key-mgmt", Value::from(key_mgmt));
+        s_sec.insert("psk", Value::from(password));
+
+        let mut s_ip4: HashMap<&str, Value<'_>> = HashMap::new();
+        s_ip4.insert("method", Value::from("auto"));
+
+        let mut s_ip6: HashMap<&str, Value<'_>> = HashMap::new();
+        s_ip6.insert("method", Value::from("auto"));
+
+        let mut settings: HashMap<&str, HashMap<&str, Value<'_>>> = HashMap::new();
+        settings.insert("connection", s_con);
+        settings.insert("802-11-wireless", s_wifi);
+        settings.insert("802-11-wireless-security", s_sec);
+        settings.insert("ipv4", s_ip4);
+        settings.insert("ipv6", s_ip6);
+
+        conn.call_method(
+            Some("org.freedesktop.NetworkManager"),
+            "/org/freedesktop/NetworkManager",
+            Some("org.freedesktop.NetworkManager"),
+            "AddAndActivateConnection",
+            &(settings, dev_path.as_ref(), ap_path.as_ref()),
+        )
+        .map_err(|e| format!("AddAndActivateConnection failed: {e}"))?;
+
+        Ok(())
+    }
+
+    fn wifi_connect_passwd_file(&self, ssid: &str, password: &str) -> Result<(), String> {
+        let iface = wifi_interface().ok_or_else(|| "No Wi-Fi interface found".to_string())?;
+        if let Some(existing_uuid) = wifi_profile_uuid(ssid) {
+            let _ = run("nmcli", ["connection", "delete", "uuid", &existing_uuid]);
+        }
+
+        run(
+            "nmcli",
+            [
+                "connection",
+                "add",
+                "type",
+                "wifi",
+                "ifname",
+                &iface,
+                "con-name",
+                ssid,
+                "ssid",
+                ssid,
+                "wifi-sec.key-mgmt",
+                "wpa-psk",
+            ],
+        )?;
+
+        let rt_dir = crate::desktop::lock::runtime_dir();
+        let pw_file = rt_dir.join(format!(".nm-psk-{}", std::process::id()));
+        let mut payload = format!("802-11-wireless-security.psk:{password}\n").into_bytes();
+        let write_res = crate::core::fs_utils::atomic_write_with_mode(&pw_file, &payload, 0o600);
+        for b in payload.iter_mut() {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        write_res?;
+
+        let up_res = run(
+            "nmcli",
+            [
+                "connection",
+                "up",
+                "id",
+                ssid,
+                "passwd-file",
+                &pw_file.to_string_lossy(),
+            ],
+        );
+
+        let _ = crate::core::fs_utils::atomic_write_with_mode(&pw_file, &[0u8; 64], 0o600);
+        let _ = fs::remove_file(&pw_file);
+
+        up_res.map(|_| ())
+    }
+
+    pub fn hotspot_start(&self, ssid: &str, band: &str, password: &str) -> Result<(), String> {
+        let clean_ssid = ssid.trim();
+        if clean_ssid.is_empty() || clean_ssid.len() > 32 {
+            return Err("Hotspot SSID must be 1..32 bytes".to_string());
+        }
+        if password.len() < 8 || password.len() > 63 {
+            return Err("Hotspot WPA-PSK password must be 8..63 characters".to_string());
+        }
+        let norm_band = match band.trim() {
+            "a" => "a",
+            _ => "bg",
+        };
+
+        let _ = run("nmcli", ["connection", "delete", "id", "NexaHotspot"]);
+
+        let conn = Connection::system()
+            .map_err(|e| format!("Failed to connect to system bus: {e}"))?;
+        let managed = get_nm_managed_objects(&conn)?;
+        let mut wifi_dev_path: Option<OwnedObjectPath> = None;
+        for (path, ifaces) in &managed {
+            if let Some(dev) = ifaces.get("org.freedesktop.NetworkManager.Device") {
+                if dev.get("DeviceType").and_then(val_to_u32) == Some(2) {
+                    wifi_dev_path = Some(path.clone());
+                    break;
+                }
+            }
+        }
+        let dev_path = wifi_dev_path.ok_or_else(|| "No Wi-Fi device found".to_string())?;
+        let root_ap = OwnedObjectPath::try_from("/").unwrap();
+
+        let mut s_con: HashMap<&str, Value<'_>> = HashMap::new();
+        s_con.insert("id", Value::from("NexaHotspot"));
+        s_con.insert("type", Value::from("802-11-wireless"));
+        s_con.insert("autoconnect", Value::from(false));
+
+        let mut s_wifi: HashMap<&str, Value<'_>> = HashMap::new();
+        s_wifi.insert("ssid", Value::from(clean_ssid.as_bytes().to_vec()));
+        s_wifi.insert("mode", Value::from("ap"));
+        s_wifi.insert("band", Value::from(norm_band));
+        s_wifi.insert("security", Value::from("802-11-wireless-security"));
+
+        let mut s_sec: HashMap<&str, Value<'_>> = HashMap::new();
+        s_sec.insert("key-mgmt", Value::from("wpa-psk"));
+        s_sec.insert("proto", Value::from(vec!["rsn"]));
+        s_sec.insert("group", Value::from(vec!["ccmp"]));
+        s_sec.insert("pairwise", Value::from(vec!["ccmp"]));
+        s_sec.insert("psk", Value::from(password));
+
+        let mut s_ip4: HashMap<&str, Value<'_>> = HashMap::new();
+        s_ip4.insert("method", Value::from("shared"));
+
+        let mut s_ip6: HashMap<&str, Value<'_>> = HashMap::new();
+        s_ip6.insert("method", Value::from("ignore"));
+
+        let mut settings: HashMap<&str, HashMap<&str, Value<'_>>> = HashMap::new();
+        settings.insert("connection", s_con);
+        settings.insert("802-11-wireless", s_wifi);
+        settings.insert("802-11-wireless-security", s_sec);
+        settings.insert("ipv4", s_ip4);
+        settings.insert("ipv6", s_ip6);
+
+        conn.call_method(
+            Some("org.freedesktop.NetworkManager"),
+            "/org/freedesktop/NetworkManager",
+            Some("org.freedesktop.NetworkManager"),
+            "AddAndActivateConnection",
+            &(settings, dev_path.as_ref(), root_ap.as_ref()),
+        )
+        .map_err(|e| format!("Hotspot activation failed: {e}"))?;
+
+        Ok(())
+    }
+
+    pub fn hotspot_stop(&self) -> Result<(), String> {
+        let _ = run("nmcli", ["connection", "down", "id", "NexaHotspot"]);
+        let _ = run("nmcli", ["connection", "delete", "id", "NexaHotspot"]);
         Ok(())
     }
 

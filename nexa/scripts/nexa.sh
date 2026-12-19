@@ -67,6 +67,10 @@ do_start() {
     fi
     export QS_ICON_THEME="breeze-dark"
     export QS_NO_RELOAD_POPUP=1
+    export QT_IMAGEIO_MAXALLOC=1024
+    export QML_DISABLE_DISK_CACHE=0
+    export QSG_RENDER_LOOP="threaded"
+    mkdir -p -m 700 "$RUNTIME_NEXA"
     if [ -x "$CONFIG_DIR/rust/target/release/nexad" ]; then
         if ! pgrep -f "nexad daemon" >/dev/null 2>&1; then
             setsid "$CONFIG_DIR/rust/target/release/nexad" daemon >/dev/null 2>&1 < /dev/null &
@@ -75,7 +79,7 @@ do_start() {
         "$CONFIG_DIR/rust/target/release/nexad" hypr decorations sync >/dev/null 2>&1 || true
     fi
     export QML_IMPORT_PATH="${QML_IMPORT_PATH:+$QML_IMPORT_PATH:}$SHELL_PATH"
-    setsid quickshell -p "$SHELL_PATH" >/tmp/nexa-quickshell.log 2>&1 &
+    setsid quickshell -p "$SHELL_PATH" >"$RUNTIME_NEXA/quickshell.log" 2>&1 &
     disown
 
     echo -e "${GREEN}[✔] NEXA started successfully.${RESET}"
@@ -156,11 +160,14 @@ do_theme_sync() {
     KDE_COLORS="$HOME/.local/share/color-schemes/Nexa.colors"
     KDE_GLOBALS="$HOME/.config/kdeglobals"
     if [ -f "$KDE_COLORS" ]; then
-        python3 -c "
-with open('$KDE_COLORS') as f:
+        python3 - "$KDE_COLORS" "$KDE_GLOBALS" <<'PYEOF' 2>/dev/null || true
+import os, sys, tempfile
+
+src_path, dst_path = sys.argv[1], sys.argv[2]
+with open(src_path, encoding="utf-8") as f:
     nexa = f.read()
 
-content = '''[General]
+content = """[General]
 Name=Nexa
 ColorScheme=Nexa
 TerminalApplication=kitty
@@ -169,46 +176,58 @@ TerminalApplication=kitty
 contrast=4
 widgetStyle=kvantum
 
-''' + '\n'.join([l for l in nexa.splitlines() if not l.startswith('Name=') and not l.startswith('ColorScheme=') and not l.startswith('[General]')])
+""" + "\n".join(
+    [l for l in nexa.splitlines() if not l.startswith(("Name=", "ColorScheme=", "[General]"))]
+)
 
-with open('$KDE_GLOBALS', 'w') as f:
+dst_dir = os.path.dirname(dst_path) or "."
+os.makedirs(dst_dir, exist_ok=True)
+fd, tmp_path = tempfile.mkstemp(prefix=".kdeglobals.", dir=dst_dir)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
     f.write(content)
-" 2>/dev/null || true
+os.replace(tmp_path, dst_path)
+PYEOF
         echo -e "  ${GREEN}✔${RESET} Synchronized kdeglobals (KDE & Qt color scheme)"
     fi
 
-    # 5. Sync Chrome and Chromium browser theme preferences
-    python3 -c "
-import json, glob, os
+    # 5. Sync Chrome and Chromium browser theme preferences (only when browser lock is inactive)
+    python3 - <<'PYEOF' 2>/dev/null || true
+import json, glob, os, tempfile
 
-palette_path = os.path.expanduser('~/.cache/nexa/theme/palette')
-primary_hex = '4e34ff'
+palette_path = os.path.expanduser("~/.cache/nexa/theme/palette")
+primary_hex = "4e34ff"
 if os.path.exists(palette_path):
-    with open(palette_path) as f:
+    with open(palette_path, encoding="utf-8") as f:
         for line in f:
-            if line.startswith('PRIMARY='):
-                primary_hex = line.split('=')[1].strip().strip('\"\'#')
+            if line.startswith("PRIMARY="):
+                primary_hex = line.split("=", 1)[1].strip().strip("\"'#")
 
-val = int('FF' + primary_hex, 16)
+val = int("FF" + primary_hex, 16)
 if val > 0x7FFFFFFF:
     val -= 0x100000000
 
-for pat in ['~/.config/google-chrome/*/Preferences', '~/.config/chromium/*/Preferences']:
-    for p in glob.glob(os.path.expanduser(pat)):
+for base in ["~/.config/google-chrome", "~/.config/chromium"]:
+    base_exp = os.path.expanduser(base)
+    if os.path.lexists(os.path.join(base_exp, "SingletonLock")):
+        continue
+    for p in glob.glob(os.path.join(base_exp, "*", "Preferences")):
         try:
-            with open(p, 'r') as f:
+            with open(p, "r", encoding="utf-8") as f:
                 d = json.load(f)
-            if 'browser' not in d: d['browser'] = {}
-            if 'theme' not in d['browser']: d['browser']['theme'] = {}
-            d['browser']['theme']['user_color2'] = val
-            d['browser']['theme']['color_scheme2'] = 1
-            d['browser']['theme']['color_variant2'] = 1
-            d['browser']['theme']['saved_local_theme'] = 'CAAQAEgB'
-            with open(p, 'w') as f:
+            d.setdefault("browser", {}).setdefault("theme", {}).update({
+                "user_color2": val,
+                "color_scheme2": 1,
+                "color_variant2": 1,
+                "saved_local_theme": "CAAQAEgB",
+            })
+            p_dir = os.path.dirname(p)
+            fd, tmp = tempfile.mkstemp(prefix=".Preferences.", dir=p_dir)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(d, f)
+            os.replace(tmp, p)
         except Exception:
             pass
-" 2>/dev/null || true
+PYEOF
     echo -e "  ${GREEN}✔${RESET} Injected NEXA palette into Chrome & Chromium preferences"
 
     # 6. Apply theme via nexad if compiled

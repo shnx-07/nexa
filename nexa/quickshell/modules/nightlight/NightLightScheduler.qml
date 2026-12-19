@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../../services" as Services
 
 Item {
     id: root
@@ -21,8 +22,10 @@ Item {
         running: true
         triggeredOnStart: true
         onTriggered: {
-            if (!evalProcess.running) {
-                evalProcess.running = true
+            if (!Services.NexaDaemon.call("screenTemp.evaluateSchedule", { force: false }, null, null)) {
+                if (!evalProcess.running) {
+                    evalProcess.running = true
+                }
             }
         }
     }

@@ -559,7 +559,7 @@ PanelWindow {
             "system",
             "keylock-watch"
         ]
-        running: true
+        running: NexaUI.NexaTokens.islandSourceOsd
         stdout: SplitParser {
             splitMarker: "\n"
             onRead: data => {

@@ -58,8 +58,9 @@ Item {
         opacity: root.elevation === 2 ? 0.45 : (root.elevation === 1 ? 0.30 : 0.15)
         color: Qt.rgba(0, 0, 0, 0.85)
 
-        layer.enabled: !Core.NexaOptics.powerSavingSuppressed
+        layer.enabled: root.visible && !Core.NexaOptics.powerSavingSuppressed && Core.NexaOptics.shadowBlurFactor > 0.01
         layer.effect: MultiEffect {
+            blurEnabled: true
             blur: (root.elevation === 2 ? 0.8 : (root.elevation === 1 ? 0.5 : 0.3)) * Core.NexaOptics.shadowBlurFactor
             blurMax: 32
         }

@@ -1,6 +1,6 @@
-/* Ryoku palette -> hyprland-preview-share-picker (GTK4). Rendered by matugen;
+/* Nexa palette -> hyprland-preview-share-picker (GTK4). Rendered by matugen;
    do not edit. Class names are upstream's defaults; values are the shell's own
-   tokens (ryoku/ui/Singletons/Tokens.qml). */
+   tokens (nexa/ui/Singletons/Tokens.qml). */
 
 .window {
   background-color: {{colors.surface.default.hex}};

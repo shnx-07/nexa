@@ -48,14 +48,7 @@ PanelWindow {
         root.close();
     }
 
-    property real reveal: open ? 1 : 0
-    Behavior on reveal {
-        NumberAnimation {
-            duration: root.open ? NexaUI.NexaMotion.durationFast : NexaUI.NexaMotion.durationInstant
-            easing.type: root.open ? NexaUI.NexaMotion.decelerateEasing : NexaUI.NexaMotion.accelerationEasing
-        }
-    }
-    visible: reveal > 0.001
+    visible: root.open || card.opacity > 0.001
 
     MouseArea { anchors.fill: parent; onClicked: root.close() }
 
@@ -74,7 +67,7 @@ PanelWindow {
         color: NexaUI.NexaColors.surface
         border.width: NexaUI.NexaTokens.borderThin
         border.color: NexaUI.NexaColors.activeBorder
-        opacity: root.reveal
+        opacity: root.open ? 1.0 : 0.0
         focus: root.open
 
         Keys.onEscapePressed: root.close()
@@ -87,15 +80,21 @@ PanelWindow {
                     ? Math.max(12, Math.min(parent.width - width - 12, Math.round(root.anchorX - width / 2)))
                     : parent.width - width - 16))
         y: Services.BarConfig.position === "bottom"
-            ? parent.height - height - root.barOffset
+            ? (parent.height - height - root.barOffset) + (root.open ? 0 : 8)
             : ((Services.BarConfig.position === "left" || Services.BarConfig.position === "right")
                 ? (root.anchorY >= 0
                     ? Math.max(12, Math.min(parent.height - height - 12, Math.round(root.anchorY - height / 2)))
                     : 16)
-                : root.barOffset)
+                : root.barOffset - (root.open ? 0 : 8))
 
-        transformOrigin: Item.Top
-        scale: 0.96 + 0.04 * root.reveal
+        Behavior on y {
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationFast; easing.type: NexaUI.NexaMotion.decelerateEasing }
+        }
+        Behavior on opacity {
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationInstant }
+        }
 
         MouseArea { anchors.fill: parent }
 

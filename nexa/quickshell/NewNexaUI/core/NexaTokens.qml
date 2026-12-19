@@ -70,12 +70,7 @@ QtObject {
                 "timers": root.islandSourceTimers
             }
         }
-        const json = JSON.stringify(cfg, null, 2)
-        Quickshell.execDetached([
-            "sh", "-c",
-            'mkdir -p "$HOME/.config/nexa/config" && printf "%s" "$1" > "$HOME/.config/nexa/config/island.json"',
-            "_", json
-        ])
+        root._islandWatcher.setText(JSON.stringify(cfg, null, 2))
     }
 
     function saveDecorations(winRound, nexaRound, border, glow, dim) {
@@ -96,21 +91,21 @@ QtObject {
         existing.shadow_enabled = root.windowGlow
         existing.dim_strength = root.windowDim
 
-        const json = JSON.stringify(existing, null, 2)
+        root._shapesWatcher.setText(JSON.stringify(existing, null, 2))
         Quickshell.execDetached([
-            "sh", "-c",
-            'mkdir -p "$HOME/.config/nexa/config" && printf "%s" "$1" > "$HOME/.config/nexa/config/shapes.json" && "$2" hypr decorations set --rounding "$3" --border "$4" --nexa-rounding "$5"',
-            "sh", json,
-            Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad",
-            root.windowRounding.toString(),
-            root.windowBorderSize.toString(),
-            root.nexaRounding.toString()
+            root.nexadBin,
+            "hypr", "decorations", "set",
+            "--rounding", root.windowRounding.toString(),
+            "--border", root.windowBorderSize.toString(),
+            "--nexa-rounding", root.nexaRounding.toString()
         ])
     }
 
     property FileView _shapesWatcher: FileView {
         path: Quickshell.env("HOME") + "/.config/nexa/config/shapes.json"
         watchChanges: true
+        atomicWrites: true
+        printErrors: false
         onFileChanged: reload()
         onLoaded: {
             try {
@@ -121,7 +116,6 @@ QtObject {
                     else if (data.rounding !== undefined) root.nexaRounding = data.rounding
                     if (data.border_size !== undefined) {
                         root.windowBorderSize = data.border_size
-                        root.borderThin = Math.max(1, data.border_size)
                     }
                     if (data.shadow_enabled !== undefined) root.windowGlow = data.shadow_enabled
                     if (data.dim_strength !== undefined) root.windowDim = data.dim_strength
@@ -133,6 +127,8 @@ QtObject {
     property FileView _islandWatcher: FileView {
         path: Quickshell.env("HOME") + "/.config/nexa/config/island.json"
         watchChanges: true
+        atomicWrites: true
+        printErrors: false
         onFileChanged: reload()
         onLoaded: {
             try {

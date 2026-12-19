@@ -56,13 +56,21 @@ pub fn run_autostart() -> Result<(), String> {
     // ── STAGE 2: Primary Visual Shell & Wallpaper ─────────────────────────────
     println!("[NEXA Autostart] Stage 2: Spawning QuickShell desktop & restoring wallpaper...");
 
-    let shell_path = format!("{home}/.config/nexa/quickshell/shell.qml");
+    let nexad_bin = format!("{home}/.config/nexa/rust/target/release/nexad");
+    if !is_running_pattern("nexad daemon") {
+        let _ = spawn_detached(&nexad_bin, &["daemon"], &[]);
+    }
+
+    let qs_dir = format!("{home}/.config/nexa/quickshell");
+    let shell_path = format!("{qs_dir}/shell.qml");
     if !is_running_exact("quickshell") {
         let envs = [
+            ("QS_ICON_THEME", "breeze-dark"),
             ("QS_NO_RELOAD_POPUP", "1"),
             ("QT_IMAGEIO_MAXALLOC", "1024"),
             ("QML_DISABLE_DISK_CACHE", "0"),
             ("QSG_RENDER_LOOP", "threaded"),
+            ("QML_IMPORT_PATH", qs_dir.as_str()),
         ];
         if let Err(e) = spawn_detached("quickshell", &["-p", &shell_path], &envs) {
             eprintln!("[NEXA Autostart] Error spawning QuickShell: {e}");
@@ -72,7 +80,6 @@ pub fn run_autostart() -> Result<(), String> {
     }
 
     // Wallpaper restore
-    let nexad_bin = format!("{home}/.config/nexa/rust/target/release/nexad");
     let _ = Command::new(&nexad_bin)
         .args(["wallpaper", "restore"])
         .status();

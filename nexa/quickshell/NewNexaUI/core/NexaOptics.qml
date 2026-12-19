@@ -29,6 +29,15 @@ QtObject {
     property real shaderContrastVeil: 0.30
     property var shaderPresets: ({})
     property real globalShaderTime: 0.0
+    property int activeSubstrateCount: 0
+
+    function registerSubstrate() {
+        root.activeSubstrateCount = root.activeSubstrateCount + 1;
+    }
+
+    function unregisterSubstrate() {
+        root.activeSubstrateCount = Math.max(0, root.activeSubstrateCount - 1);
+    }
 
     readonly property string activeShaderFile: {
         if (root.powerSavingSuppressed) return "";
@@ -45,9 +54,12 @@ QtObject {
     }
 
     property var _shaderClock: FrameAnimation {
-        running: !root.powerSavingSuppressed && root.activeShader !== "off" && root.activeShader !== "none"
+        running: !root.powerSavingSuppressed
+            && root.activeShader !== "off"
+            && root.activeShader !== "none"
+            && (!root.shaderPauseWhenHidden || root.activeSubstrateCount > 0)
         onTriggered: {
-            root.globalShaderTime += frameTime * 1000.0;
+            root.globalShaderTime = (root.globalShaderTime + frameTime * 1000.0) % 3600000.0;
         }
     }
 
@@ -66,6 +78,8 @@ QtObject {
     property FileView _opticsWatcher: FileView {
         path: Quickshell.env("HOME") + "/.config/nexa/config/shapes.json"
         watchChanges: true
+        atomicWrites: true
+        printErrors: false
         onFileChanged: reload()
         onLoaded: {
             try {
@@ -85,6 +99,8 @@ QtObject {
     property FileView _shadersWatcher: FileView {
         path: Quickshell.env("HOME") + "/.config/nexa/config/shaders.json"
         watchChanges: true
+        atomicWrites: true
+        printErrors: false
         onFileChanged: reload()
         onLoaded: {
             try {
@@ -197,13 +213,7 @@ QtObject {
             "pause_when_hidden": root.shaderPauseWhenHidden,
             "presets": root.shaderPresets
         };
-        const json = JSON.stringify(cfg, null, 2);
-        Quickshell.execDetached([
-            "sh", "-c",
-            'mkdir -p "$HOME/.config/nexa/config" && printf "%s" "$1" > "$HOME/.config/nexa/config/shaders.json"',
-            "sh",
-            json
-        ]);
+        root._shadersWatcher.setText(JSON.stringify(cfg, null, 2));
     }
 
     // Direct configuration save helper
@@ -227,12 +237,6 @@ QtObject {
         existing.contact_shadow = shadowOn;
         existing.shadow_blur = shadowBlur;
 
-        const json = JSON.stringify(existing, null, 2);
-        Quickshell.execDetached([
-            "sh", "-c",
-            'mkdir -p "$HOME/.config/nexa/config" && printf "%s" "$1" > "$HOME/.config/nexa/config/shapes.json"',
-            "sh",
-            json
-        ]);
+        root._opticsWatcher.setText(JSON.stringify(existing, null, 2));
     }
 }

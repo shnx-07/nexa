@@ -1,8 +1,8 @@
 {
   "font_scale": 1,
-  "family_body": "Inter, sans-serif",
-  "family_display": "Outfit, Inter, sans-serif",
-  "family_mono": "JetBrains Mono, monospace",
+  "family_body": "Inter",
+  "family_display": "Outfit",
+  "family_mono": "JetBrains Mono",
   "button_radius": -1,
   "slider_style": "slim",
   "button_border_width": 1,

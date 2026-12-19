@@ -185,7 +185,7 @@ PanelWindow {
 
         readonly property real screenW: (root.screen && root.screen.width > 0) ? root.screen.width : (root.width > 100 ? root.width : 1920)
         readonly property real screenH: (root.screen && root.screen.height > 0) ? root.screen.height : (root.height > 100 ? root.height : 1080)
-        readonly property int barThickness: Math.round((Services.BarConfig.height || 44) * (Services.BarConfig.sizeScale || 1.0))
+        readonly property int barThickness: Math.round((Services.BarConfig.height || 44) * (Services.BarConfig.barScale || 1.0))
 
         Connections {
             target: Services.BarConfig
@@ -216,10 +216,12 @@ PanelWindow {
         opacity: root.visible ? 1.0 : 0.0
 
         Behavior on y {
-            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationFast; easing.type: NexaUI.NexaMotion.decelerateEasing }
         }
         Behavior on opacity {
-            NumberAnimation { duration: 140 }
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationInstant }
         }
 
         // Card Body

@@ -1,28 +1,62 @@
 use pam::Client;
 use serde_json::json;
 use std::env;
+use std::ffi::CStr;
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{Ordering, compiler_fence};
 
 pub fn runtime_dir() -> PathBuf {
-    let base = match env::var("XDG_RUNTIME_DIR") {
-        Ok(dir) if !dir.trim().is_empty() => {
-            let path = PathBuf::from(dir).join("nexa");
-            let _ = fs::create_dir_all(&path);
-            path
+    let uid = unsafe { libc::geteuid() };
+    let candidate = match env::var("XDG_RUNTIME_DIR") {
+        Ok(dir) if !dir.trim().is_empty() && PathBuf::from(&dir).is_absolute() => {
+            PathBuf::from(dir).join("nexa")
         }
-        _ => {
-            let user = env::var("USER").unwrap_or_else(|_| "user".to_string());
-            let path = PathBuf::from(format!("/tmp/nexa-{}", user));
-            let _ = fs::create_dir_all(&path);
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o700));
-            path
-        }
+        _ => std::env::temp_dir().join(format!("nexa-{uid}")),
     };
-    base
+    let _ = fs::create_dir_all(&candidate);
+    if let Ok(meta) = fs::symlink_metadata(&candidate) {
+        if !meta.file_type().is_symlink() && meta.uid() == uid {
+            let _ = fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700));
+        }
+    }
+    candidate
+}
+
+fn current_effective_username() -> Result<String, String> {
+    let uid = unsafe { libc::geteuid() };
+    let mut pwd = unsafe { std::mem::zeroed::<libc::passwd>() };
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0u8; 4096];
+
+    let rc = unsafe {
+        libc::getpwuid_r(
+            uid,
+            &mut pwd,
+            buf.as_mut_ptr() as *mut libc::c_char,
+            buf.len(),
+            &mut result,
+        )
+    };
+    if rc == 0 && !result.is_null() && !pwd.pw_name.is_null() {
+        let cname = unsafe { CStr::from_ptr(pwd.pw_name) };
+        if let Ok(s) = cname.to_str() {
+            if !s.is_empty() {
+                return Ok(s.to_string());
+            }
+        }
+    }
+    env::var("USER").map_err(|_| "Unable to determine current user".to_string())
+}
+
+fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    compiler_fence(Ordering::SeqCst);
 }
 
 pub fn lock_flag_path() -> PathBuf {
@@ -71,7 +105,7 @@ pub fn handle(args: &[String]) -> Result<(), String> {
 }
 
 fn authenticate_from_stdin() -> Result<(), String> {
-    let username = env::var("USER").map_err(|_| "Unable to determine current user".to_string())?;
+    let username = current_effective_username()?;
 
     // Password comes from stdin instead of argv
     let mut password = String::new();
@@ -90,9 +124,12 @@ fn authenticate_from_stdin() -> Result<(), String> {
 
     let auth_result = client.authenticate();
 
-    // Securely wipe password buffer from memory immediately after authentication
+    // Overwrite PAM conversation copy and wipe input password buffer with volatile writes
+    client.conversation_mut().set_credentials("", "");
     unsafe {
-        std::ptr::write_bytes(password.as_mut_ptr(), 0, password.capacity());
+        let cap = password.capacity();
+        let slice = std::slice::from_raw_parts_mut(password.as_mut_ptr(), cap);
+        zeroize_bytes(slice);
     }
 
     match auth_result {

@@ -44,8 +44,27 @@ QtObject {
     readonly property int weightSemiBold: Font.DemiBold
     readonly property int weightBold: Font.Bold
 
+    function _cleanFamily(raw, fallback) {
+        if (!raw || typeof raw !== "string") return fallback;
+        const primary = raw.split(",")[0].trim().replace(/^["']|["']$/g, "");
+        if (!primary || primary === "sans-serif" || primary === "serif" || primary === "monospace") {
+            return fallback;
+        }
+        return primary;
+    }
+
     function setFontScale(newScale) {
         root.fontScale = Math.max(0.7, Math.min(1.6, newScale));
+        let data = {};
+        try {
+            const raw = _uiWatcher.text();
+            if (raw && raw.trim().length > 0) data = JSON.parse(raw);
+        } catch (_) {}
+        data.font_scale = root.fontScale;
+        if (!data.family_body) data.family_body = root.familyBody;
+        if (!data.family_display) data.family_display = root.familyDisplay;
+        if (!data.family_mono) data.family_mono = root.familyMono;
+        _uiWatcher.setText(JSON.stringify(data, null, 2));
     }
 
     // ============================================================
@@ -54,15 +73,20 @@ QtObject {
     property FileView _uiWatcher: FileView {
         path: Quickshell.env("HOME") + "/.config/nexa/config/ui.json"
         watchChanges: true
+        atomicWrites: true
+        printErrors: false
         onFileChanged: reload()
         onLoaded: {
             try {
                 const data = JSON.parse(text())
                 if (data) {
                     if (data.font_scale !== undefined) root.fontScale = data.font_scale
-                    if (data.family_body) root.familyBody = data.family_body
-                    if (data.family_display) root.familyDisplay = data.family_display
-                    if (data.family_mono) root.familyMono = data.family_mono
+                    if (data.family_body) {
+                        root.familyBody = root._cleanFamily(data.family_body, "Space Grotesk")
+                        root.familyRounded = root.familyBody
+                    }
+                    if (data.family_display) root.familyDisplay = root._cleanFamily(data.family_display, "Fraunces")
+                    if (data.family_mono) root.familyMono = root._cleanFamily(data.family_mono, "JetBrains Mono")
                 }
             } catch (e) {}
         }

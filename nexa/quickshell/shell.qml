@@ -34,8 +34,17 @@ ShellRoot {
     }
 
     NightLightModule.NightLightScheduler {}
-    WallpaperModule.WallpaperSlideshowScheduler {
-        isLocked: lockScreen.locked
+    IpcHandler {
+        target: "wallpaperSlideshow"
+        function next() {
+            if (!lockScreen.locked) {
+                Quickshell.execDetached([
+                    Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad",
+                    "wallpaper", "slideshow", "next"
+                ])
+            }
+        }
+        function reload() {}
     }
     WaveformModule.DesktopWaveform {}
     Variants {
@@ -45,7 +54,10 @@ ShellRoot {
             screen: modelData
         }
     }
-    DockModule.Dock {}
+    Loader {
+        active: Services.DockConfig.enabled
+        sourceComponent: DockModule.Dock {}
+    }
     DesktopWidgetsModule.DesktopWidgets {}
     RecorderModule.RecordPill {}
     SearchModule.SearchCenter {}
@@ -315,6 +327,20 @@ ShellRoot {
         function onVisibleChanged() {
             if (wallpaperLoader.item && !wallpaperLoader.item.visible) {
                 wallpaperView.visible = false
+                wallpaperUnloadTimer.restart()
+            } else {
+                wallpaperUnloadTimer.stop()
+            }
+        }
+    }
+
+    Timer {
+        id: wallpaperUnloadTimer
+        interval: 90000
+        repeat: false
+        onTriggered: {
+            if (wallpaperLoader.item && !wallpaperLoader.item.visible) {
+                wallpaperLoader.active = false
             }
         }
     }
@@ -356,20 +382,56 @@ ShellRoot {
         }
     }
 
-    // Preload Settings & Controls asynchronously after desktop settles so first open is 0ms
+    // Demand-load Settings & Controls on first open and reclaim RAM after 90s idle closed
     Timer {
         id: settingsPreloadTimer
         interval: 2200
-        running: true
+        running: false
+        repeat: false
+    }
+
+    Timer {
+        id: settingsUnloadTimer
+        interval: 90000
         repeat: false
         onTriggered: {
-            if (!settingsLoader.active) {
-                settingsLoader.asynchronous = true
-                settingsLoader.active = true
+            if (settingsLoader.item && !settingsLoader.item.visible) {
+                settingsLoader.active = false
             }
-            if (!controlsLoader.active) {
-                controlsLoader.asynchronous = true
-                controlsLoader.active = true
+        }
+    }
+
+    Connections {
+        target: settingsLoader.item
+        ignoreUnknownSignals: true
+        function onVisibleChanged() {
+            if (settingsLoader.item && !settingsLoader.item.visible) {
+                settingsUnloadTimer.restart()
+            } else {
+                settingsUnloadTimer.stop()
+            }
+        }
+    }
+
+    Timer {
+        id: controlsUnloadTimer
+        interval: 90000
+        repeat: false
+        onTriggered: {
+            if (controlsLoader.item && !controlsLoader.item.visible) {
+                controlsLoader.active = false
+            }
+        }
+    }
+
+    Connections {
+        target: controlsLoader.item
+        ignoreUnknownSignals: true
+        function onVisibleChanged() {
+            if (controlsLoader.item && !controlsLoader.item.visible) {
+                controlsUnloadTimer.restart()
+            } else {
+                controlsUnloadTimer.stop()
             }
         }
     }

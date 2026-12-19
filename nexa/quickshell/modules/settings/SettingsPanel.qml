@@ -24,7 +24,7 @@ Item {
 
     property string tab: "profile"
     property string requestedSubTab: ""
-    readonly property var tabs: ["profile", "connections", "performance", "sound", "display", "power", "bars", "decorations", "motion", "lock", "system"]
+    readonly property var tabs: ["profile", "connections", "performance", "sound", "display", "power", "recording", "bars", "dock", "widgets", "decorations", "motion", "lock", "windows", "system"]
     function rad(n) {
         if (NexaUI.NexaTokens.nexaRounding === 0) return 0;
         return Math.max(0, Math.round(n * (NexaUI.NexaTokens.nexaRounding / 10.0)));

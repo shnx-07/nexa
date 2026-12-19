@@ -575,81 +575,89 @@ Item {
             }
         }
 
-        // ── TAB CONTENT VIEWS ────────────────────────────────────────────────
+        // ── TAB CONTENT VIEWS (Demand-loaded per active sub-tab to save RAM) ──
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
             // 1. Presets View
-            ThemeViews.PresetsTab {
+            Loader {
                 anchors.fill: parent
-                visible: root.activeSubTab === "presets"
+                active: root.activeSubTab === "presets"
+                visible: active
+                sourceComponent: ThemeViews.PresetsTab {
+                    presets: root.presets
+                    categories: root.categories
+                    selectedCategory: root.selectedCategory
+                    searchQuery: root.searchQuery
 
-                presets: root.presets
-                categories: root.categories
-                selectedCategory: root.selectedCategory
-                searchQuery: root.searchQuery
+                    stagedPreset: root.stagedPreset
+                    stagedStyle: root.stagedStyle
+                    stagedMode: root.stagedMode
+                    selectedPreset: root.selectedPreset
+                    selectedStyle: root.selectedStyle
+                    selectedMode: root.selectedMode
 
-                stagedPreset: root.stagedPreset
-                stagedStyle: root.stagedStyle
-                stagedMode: root.stagedMode
-                selectedPreset: root.selectedPreset
-                selectedStyle: root.selectedStyle
-                selectedMode: root.selectedMode
+                    applying: root.applying
+                    isCurrentThemeActive: root.isCurrentThemeActive
 
-                applying: root.applying
-                isCurrentThemeActive: root.isCurrentThemeActive
+                    stagedPrimary: root.stagedPrimary
+                    stagedSecondary: root.stagedSecondary
+                    stagedTertiary: root.stagedTertiary
+                    stagedPresetName: root.stagedPresetName
+                    stagedPresetCategory: root.stagedPresetCategory
 
-                stagedPrimary: root.stagedPrimary
-                stagedSecondary: root.stagedSecondary
-                stagedTertiary: root.stagedTertiary
-                stagedPresetName: root.stagedPresetName
-                stagedPresetCategory: root.stagedPresetCategory
-
-                onStagePresetRequested: (id, mode) => root.stagePreset(id, mode)
-                onStageModeRequested: m => root.stageMode(m)
-                onApplyRequested: () => root.applyCurrentConfiguration()
+                    onStagePresetRequested: (id, mode) => root.stagePreset(id, mode)
+                    onStageModeRequested: m => root.stageMode(m)
+                    onApplyRequested: () => root.applyCurrentConfiguration()
+                }
             }
 
             // 2. Wallpaper View
-            ThemeViews.WallpaperTab {
+            Loader {
                 anchors.fill: parent
-                visible: root.activeSubTab === "wallpaper"
+                active: root.activeSubTab === "wallpaper"
+                visible: active
+                sourceComponent: ThemeViews.WallpaperTab {
+                    stagedStyle: root.stagedStyle
+                    stagedMode: root.stagedMode
+                    selectedStyle: root.selectedStyle
+                    selectedMode: root.selectedMode
+                    wallpaperSource: root.wallpaperSource
 
-                stagedStyle: root.stagedStyle
-                stagedMode: root.stagedMode
-                selectedStyle: root.selectedStyle
-                selectedMode: root.selectedMode
-                wallpaperSource: root.wallpaperSource
+                    applying: root.applying
+                    isCurrentThemeActive: root.isCurrentThemeActive
+                    warmthEnabled: root.warmthEnabled
+                    isGlassMode: NexaUI.NexaOptics.glassMode
 
-                applying: root.applying
-                isCurrentThemeActive: root.isCurrentThemeActive
-                warmthEnabled: root.warmthEnabled
-                isGlassMode: NexaUI.NexaOptics.glassMode
+                    activePrimary: root.stagedPrimary
+                    activeSecondary: root.stagedSecondary
+                    activeTertiary: root.stagedTertiary
 
-                activePrimary: root.stagedPrimary
-                activeSecondary: root.stagedSecondary
-                activeTertiary: root.stagedTertiary
-
-                onStageStyleRequested: s => root.stageStyle(s)
-                onStageModeRequested: m => root.stageMode(m)
-                onSetWarmthRequested: w => root.setWarmth(w)
-                onSetGlassModeRequested: g => root.setGlassMode(g)
-                onShuffleWallpaperRequested: () => root.nextWallpaper()
-                onOpenGalleryRequested: () => root.openWallpaperGallery()
-                onApplyRequested: () => root.applyCurrentConfiguration()
+                    onStageStyleRequested: s => root.stageStyle(s)
+                    onStageModeRequested: m => root.stageMode(m)
+                    onSetWarmthRequested: w => root.setWarmth(w)
+                    onSetGlassModeRequested: g => root.setGlassMode(g)
+                    onShuffleWallpaperRequested: () => root.nextWallpaper()
+                    onOpenGalleryRequested: () => root.openWallpaperGallery()
+                    onApplyRequested: () => root.applyCurrentConfiguration()
+                }
             }
 
             // 3. Screen Filters View
-            ThemeViews.FiltersTab {
+            Loader {
                 anchors.fill: parent
-                visible: root.activeSubTab === "filters"
+                active: root.activeSubTab === "filters"
+                visible: active
+                sourceComponent: ThemeViews.FiltersTab {}
             }
 
-            // 5. Shaders & Surface Materials View
-            ThemeViews.ShadersTab {
+            // 4. Shaders & Surface Materials View
+            Loader {
                 anchors.fill: parent
-                visible: root.activeSubTab === "shaders"
+                active: root.activeSubTab === "shaders"
+                visible: active
+                sourceComponent: ThemeViews.ShadersTab {}
             }
         }
     }

@@ -2,8 +2,11 @@
   "version": 1,
   "default_hotplug_mode": "ExternalOnly",
   "default_extend_direction": "Right",
+  "edge_alignment": "Top",
   "clamshell_on_ac": true,
   "clamshell_on_battery": true,
+  "prefer_highest_refresh": true,
+  "xwayland_force_zero_scaling": true,
   "monitor_preferences": {
     "a492149b24412ee7": {
       "edid_hash": "a492149b24412ee7",
@@ -11,7 +14,9 @@
       "model": "0x9051",
       "preferred_mode_spec": "1920x1080@60.00",
       "scale": 1.0,
-      "transform": "Normal"
+      "transform": "Normal",
+      "vrr": 0,
+      "bitdepth": 8
     }
   },
   "topology_profiles": {
@@ -19,8 +24,17 @@
       "topology_key": "a492149b24412ee7",
       "mode": "InternalOnly",
       "extend_direction": "Right",
-      "preferred_external_edid": null
+      "preferred_external_edid": null,
+      "primary_edid": null,
+      "positions": {},
+      "transforms": {},
+      "mirrors": {},
+      "disabled_edids": []
     }
   },
-  "wallpapers": {}
+  "wallpapers": {
+    "default": "/home/shnx/Pictures/Wallpapers/ryoku-paper-dark.webp",
+    "a492149b24412ee7": "/home/shnx/Pictures/Wallpapers/ryoku-paper-dark.webp"
+  },
+  "workspace_affinity": {}
 }

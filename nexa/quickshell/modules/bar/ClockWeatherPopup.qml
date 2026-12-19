@@ -33,14 +33,7 @@ PanelWindow {
         open = false;
     }
 
-    property real reveal: open ? 1 : 0
-    Behavior on reveal {
-        NumberAnimation {
-            duration: dash.open ? NexaUI.NexaMotion.durationFast : NexaUI.NexaMotion.durationInstant
-            easing.type: dash.open ? NexaUI.NexaMotion.decelerateEasing : NexaUI.NexaMotion.accelerationEasing
-        }
-    }
-    visible: reveal > 0.001
+    visible: dash.open || card.opacity > 0.001
 
     readonly property int barOffset: (Services.BarConfig.height || 44) + Services.BarConfig.gapTop + 8
     readonly property color accent: {
@@ -127,22 +120,24 @@ PanelWindow {
         y: (Services.BarConfig.position === "left" || Services.BarConfig.position === "right")
             ? Math.round((parent.height - height) / 2)
             : (Services.BarConfig.position === "bottom"
-                ? (parent.height - dash.barOffset - height) + 6 * (1 - dash.reveal)
-                : dash.barOffset - 6 * (1 - dash.reveal))
-        opacity: dash.reveal
+                ? (parent.height - dash.barOffset - height) + (dash.open ? 0 : 8)
+                : dash.barOffset - (dash.open ? 0 : 8))
+        opacity: dash.open ? 1.0 : 0.0
         focus: dash.open
+
+        Behavior on y {
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationFast; easing.type: NexaUI.NexaMotion.decelerateEasing }
+        }
+        Behavior on opacity {
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationInstant }
+        }
 
         NexaUI.NexaShadow {
             targetItem: card
             elevation: 3
             spread: 0.14
-        }
-
-        transform: Scale {
-            origin.x: card.width / 2
-            origin.y: Services.BarConfig.position === "bottom" ? card.height : 0
-            xScale: 0.975 + 0.025 * dash.reveal
-            yScale: 0.975 + 0.025 * dash.reveal
         }
 
         Keys.onPressed: function(event) {
@@ -440,7 +435,7 @@ PanelWindow {
                         id: curve
                         anchors.fill: parent
                         visible: dash.wxReady && graphTile.n >= 2
-                        Connections { target: dash; function onRevealChanged() { curve.requestPaint(); } }
+                        Connections { target: dash; function onOpenChanged() { if (dash.open) curve.requestPaint(); } }
                         Connections { target: Services.Weather; function onHourlyChanged() { curve.requestPaint(); } }
                         onWidthChanged: requestPaint()
                         onPaint: {

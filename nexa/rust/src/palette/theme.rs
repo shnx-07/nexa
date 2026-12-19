@@ -399,6 +399,10 @@ pub fn sync_chrome_theme(palette_file: &Path, mode: &str) {
         if !path.exists() {
             continue;
         }
+        // Skip modifying Chromium/Brave Preferences while browser lockfile is active to avoid JSON corruption
+        if fs::symlink_metadata(path.join("SingletonLock")).is_ok() {
+            continue;
+        }
         for entry in walkdir::WalkDir::new(path).max_depth(3).into_iter().flatten() {
             if entry.file_name() == "Preferences" {
                 let pref_path = entry.path();
@@ -412,7 +416,7 @@ pub fn sync_chrome_theme(palette_file: &Path, mode: &str) {
                         json["browser"]["theme"]["color_variant2"] = serde_json::json!(1);
                         json["browser"]["theme"]["saved_local_theme"] = serde_json::json!("CAAQAEgB");
                         if let Ok(out) = serde_json::to_string(&json) {
-                            let _ = fs::write(pref_path, out);
+                            let _ = crate::core::fs_utils::atomic_write_with_mode(pref_path, out, 0o600);
                         }
                     }
                 }
@@ -436,6 +440,7 @@ pub fn render_canonical(canonical_path: &Path, mode: &str) -> Result<(), String>
 
     let palette_file = cache_dir().join("theme/palette");
     sync_chrome_theme(&palette_file, mode);
+    sync_vscode_colors();
     set_gtk_color_preference(mode);
 
     // Sync folder icons to active accent
@@ -582,6 +587,38 @@ pub fn apply() -> Result<(), String> {
             render_canonical(&canonical, &cfg.mode)
         }
         _ => Err(format!("Unknown style: {}", cfg.style)),
+    }
+}
+
+pub fn sync_vscode_colors() {
+    let generated = cache_dir().join("theme/vscode-colors.json");
+    let Ok(gen_text) = fs::read_to_string(&generated) else {
+        return;
+    };
+    let Ok(gen_json) = serde_json::from_str::<serde_json::Value>(&gen_text) else {
+        return;
+    };
+    let Some(colors_obj) = gen_json.get("workbench.colorCustomizations") else {
+        return;
+    };
+
+    let home = env::var("HOME").unwrap_or_else(|_| String::from("."));
+    let vscode_settings = PathBuf::from(home).join(".config/Code/User/settings.json");
+    let mut existing = if vscode_settings.exists() {
+        fs::read_to_string(&vscode_settings)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .unwrap_or_else(|| serde_json::json!({}))
+    } else {
+        serde_json::json!({})
+    };
+
+    if !existing.is_object() {
+        return;
+    }
+    existing["workbench.colorCustomizations"] = colors_obj.clone();
+    if let Ok(pretty) = serde_json::to_string_pretty(&existing) {
+        let _ = crate::core::fs_utils::atomic_write_with_mode(&vscode_settings, pretty, 0o600);
     }
 }
 

@@ -658,7 +658,7 @@ Singleton {
     }
 
     // ── Compositor ───────────────────────────────────────────────────────────
-    readonly property string shaderPath: Quickshell.env("HOME") + "/.cache/quickshell/desktop-theme.frag"
+    readonly property string shaderPath: Quickshell.env("HOME") + "/.cache/nexa/desktop-theme.frag"
     property bool _reverting: false
     // Theme whose screen shader template is loaded; "" while loading, "-" if
     // it has none.
@@ -851,16 +851,38 @@ Singleton {
     }
 
     FileView {
-        id: settingsFile
+        id: legacySettingsFile
         path: Quickshell.env("HOME") + "/.config/quickshell/desktoptheme.json"
+        printErrors: false
+        onLoaded: {
+            try {
+                const d = JSON.parse(text());
+                if (d) {
+                    if (d.theme !== undefined) adapter.theme = d.theme;
+                    if (d.lastTheme !== undefined) adapter.lastTheme = d.lastTheme;
+                    if (d.screenEffect !== undefined) adapter.screenEffect = d.screenEffect;
+                    if (d.matchLock !== undefined) adapter.matchLock = d.matchLock;
+                    if (d.appliedTheme !== undefined) adapter.appliedTheme = d.appliedTheme;
+                    settingsFile.writeAdapter();
+                }
+            } catch (_) {}
+            root.ready = true;
+        }
+        onLoadFailed: root.ready = true
+    }
+
+    FileView {
+        id: settingsFile
+        path: Quickshell.env("HOME") + "/.config/nexa/config/desktoptheme.json"
         watchChanges: true
+        atomicWrites: true
         printErrors: false
         onFileChanged: reloadTimer.restart()
         onAdapterUpdated: writeTimer.restart()
         onLoaded: root.ready = true
         onLoadFailed: error => {
             if (error == FileViewError.FileNotFound)
-                root.ready = true;
+                legacySettingsFile.reload();
         }
 
         adapter: JsonAdapter {

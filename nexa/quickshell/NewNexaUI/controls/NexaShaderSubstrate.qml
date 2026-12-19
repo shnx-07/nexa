@@ -14,6 +14,20 @@ Item {
 
     visible: !Core.NexaOptics.powerSavingSuppressed && Core.NexaOptics.activeShader !== "off" && Core.NexaOptics.activeShader !== "none" && Core.NexaOptics.activeShaderFile !== "" && root.parentVisible && root.parentOpaque
 
+    property bool _registeredWithClock: false
+    function _syncClockRegistration(wantActive) {
+        if (wantActive && !_registeredWithClock) {
+            _registeredWithClock = true;
+            Core.NexaOptics.registerSubstrate();
+        } else if (!wantActive && _registeredWithClock) {
+            _registeredWithClock = false;
+            Core.NexaOptics.unregisterSubstrate();
+        }
+    }
+    onVisibleChanged: _syncClockRegistration(visible)
+    Component.onCompleted: _syncClockRegistration(visible)
+    Component.onDestruction: _syncClockRegistration(false)
+
     property int radius: parent.radius !== undefined ? parent.radius : 0
     property bool showSpecularLine: root.radius === 0
 

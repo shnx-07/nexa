@@ -230,6 +230,19 @@ fn dispatch_rpc(
                 .map(|_| json!({ "ok": true }))
                 .map_err(map_err)
         }
+        "network.hotspotStart" => {
+            let ssid = param_str(params, "ssid").map_err(map_err)?;
+            let band = params.get("band").and_then(|v| v.as_str()).unwrap_or("bg");
+            let password = param_str(params, "password").map_err(map_err)?;
+            network::NetworkService::new()
+                .hotspot_start(ssid, band, password)
+                .map(|_| json!({ "ok": true }))
+                .map_err(map_err)
+        }
+        "network.hotspotStop" => network::NetworkService::new()
+            .hotspot_stop()
+            .map(|_| json!({ "ok": true }))
+            .map_err(map_err),
         "network.wifiDisconnect" => network::NetworkService::new()
             .wifi_disconnect()
             .map(|_| json!({ "ok": true }))

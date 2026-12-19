@@ -84,6 +84,29 @@ QtObject {
     // Keep current NEXA compatibility (map to proper surface container, not text)
     readonly property color surfaceVariant: surfaceContainerHigh
 
+    // Backup snapshot for dynamic media colors
+    property var _savedThemeColors: null
+
+    function updateMediaColors(data) {
+        if (!data || !data.primary) return;
+        if (!_savedThemeColors) {
+            _savedThemeColors = {
+                primary: root.primary,
+                on_primary: root.on_primary,
+                secondary: root.secondary,
+                tertiary: root.tertiary
+            };
+        }
+    }
+
+    function resetMediaColors() {
+        _savedThemeColors = null;
+    }
+
+    Component.onCompleted: {
+        _paletteWatcher.reload();
+    }
+
     property FileView _paletteWatcher: FileView {
         path: Quickshell.env("HOME") + "/.cache/nexa/theme/palette"
         watchChanges: true

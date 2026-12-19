@@ -21,6 +21,17 @@ Item {
 
     property bool smoothJump: true
     property real scrollPos: currentIndex
+    property int modelRev: 0
+
+    onWallModelChanged: modelRev++
+    onFileUrlFnChanged: modelRev++
+
+    Connections {
+        target: root.wallModel
+        function onCountChanged() { root.modelRev++ }
+        function onDataChanged() { root.modelRev++ }
+        function onModelReset() { root.modelRev++ }
+    }
 
     onCurrentIndexChanged: {
         if (Math.abs(currentIndex - scrollPos) > 16) {
@@ -36,6 +47,7 @@ Item {
         smoothJump = false
         scrollPos = currentIndex
         smoothJump = true
+        modelRev++
     }
 
     Behavior on scrollPos {
@@ -73,7 +85,7 @@ Item {
                 readonly property int rem: (((index - (root.winStart % root.poolSize)) % root.poolSize) + root.poolSize) % root.poolSize
                 readonly property int itemIndex: root.winStart + rem
                 readonly property bool validItem: root.wallModel !== null && itemIndex >= 0 && itemIndex < root.wallModel.count
-                readonly property var itemData: validItem ? root.wallModel.get(itemIndex) : null
+                readonly property var itemData: (validItem && root.modelRev >= 0) ? root.wallModel.get(itemIndex) : null
 
                 readonly property real d: itemIndex - root.scrollPos
                 readonly property real absD: Math.abs(d)

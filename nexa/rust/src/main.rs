@@ -597,6 +597,36 @@ fn main() {
                             eprintln!("{e}");
                         }
                     }
+                    "connect-stdin" => {
+                        if args.len() < 5 {
+                            eprintln!("Missing SSID");
+                            return;
+                        }
+                        let mut pw_buf = String::new();
+                        if std::io::stdin().read_line(&mut pw_buf).is_err() {
+                            eprintln!("Failed to read password from stdin");
+                            return;
+                        }
+                        let trimmed = pw_buf.trim_end_matches(['\r', '\n']);
+                        let opt_pw = if trimmed.is_empty() { None } else { Some(trimmed) };
+                        let res = service.wifi_connect(&args[4], opt_pw);
+                        unsafe {
+                            let cap = pw_buf.capacity();
+                            let slice = std::slice::from_raw_parts_mut(pw_buf.as_mut_ptr(), cap);
+                            for b in slice.iter_mut() {
+                                std::ptr::write_volatile(b, 0);
+                            }
+                            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+                        }
+                        if let Err(e) = res {
+                            eprintln!("{e}");
+                        }
+                    }
+                    "hotspot-stop" => {
+                        if let Err(e) = service.hotspot_stop() {
+                            eprintln!("{e}");
+                        }
+                    }
                     "disconnect" => {
                         if let Err(e) = service.wifi_disconnect() {
                             eprintln!("{e}");

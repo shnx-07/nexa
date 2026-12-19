@@ -203,13 +203,36 @@ PanelWindow {
         wifiInfoProc.running = true
     }
 
+    Process {
+        id: wifiConnectStdinProc
+        stdinEnabled: true
+        property string pendingSecret: ""
+        onStarted: {
+            write(pendingSecret + "\n");
+            pendingSecret = "";
+            stdinEnabled = false;
+        }
+    }
+
     function connectNetwork(net, psk) {
         if (!net) return
         root.passwordError = false
-        if (psk && psk.length > 0) {
-            Quickshell.execDetached([root.nexad, "network", "wifi", "connect", net.name, psk])
-        } else {
-            Quickshell.execDetached([root.nexad, "network", "wifi", "connect", net.name])
+        const secret = (psk && psk.length > 0) ? psk : ""
+        const sent = Services.NexaDaemon.call(
+            "network.wifiConnect",
+            secret.length > 0 ? { ssid: net.name, password: secret } : { ssid: net.name },
+            null,
+            function() { root.passwordError = true }
+        )
+        if (!sent) {
+            if (secret.length > 0) {
+                wifiConnectStdinProc.pendingSecret = secret
+                wifiConnectStdinProc.stdinEnabled = true
+                wifiConnectStdinProc.command = [root.nexad, "network", "wifi", "connect-stdin", net.name]
+                wifiConnectStdinProc.running = true
+            } else {
+                Quickshell.execDetached([root.nexad, "network", "wifi", "connect", net.name])
+            }
         }
         root.selectedNetwork = null
         root.passwordText = ""
@@ -247,7 +270,7 @@ PanelWindow {
 
         readonly property real screenW: (root.screen && root.screen.width > 0) ? root.screen.width : (root.width > 100 ? root.width : 1920)
         readonly property real screenH: (root.screen && root.screen.height > 0) ? root.screen.height : (root.height > 100 ? root.height : 1080)
-        readonly property int barThickness: Math.round((Services.BarConfig.height || 44) * (Services.BarConfig.sizeScale || 1.0))
+        readonly property int barThickness: Math.round((Services.BarConfig.height || 44) * (Services.BarConfig.barScale || 1.0))
 
         Connections {
             target: Services.BarConfig
@@ -278,10 +301,12 @@ PanelWindow {
         opacity: root.visible ? 1.0 : 0.0
 
         Behavior on y {
-            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationFast; easing.type: NexaUI.NexaMotion.decelerateEasing }
         }
         Behavior on opacity {
-            NumberAnimation { duration: 140 }
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationInstant }
         }
 
         // Card Body

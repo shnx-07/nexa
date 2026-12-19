@@ -16,9 +16,20 @@ PanelWindow {
 
     WlrLayershell.layer: WlrLayer.Bottom
     WlrLayershell.namespace: "nexa-desktop-widgets"
-    WlrLayershell.keyboardFocus: notesWidget.editing ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: (notesLoader.item && notesLoader.item.editing) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
+
+    mask: Region {
+        Region { item: clockWidget.visible ? clockWidget : null }
+        Region { item: calWidget.visible ? calWidget : null }
+        Region { item: musicLoader.active ? musicLoader : null }
+        Region { item: aioLoader.active ? aioLoader : null }
+        Region { item: statsLoader.active ? statsLoader : null }
+        Region { item: weatherLoader.active ? weatherLoader : null }
+        Region { item: notesLoader.active ? notesLoader : null }
+        Region { item: dayProgressLoader.active ? dayProgressLoader : null }
+    }
 
     anchors { top: true; bottom: true; left: true; right: true }
     visible: Services.WidgetsConfig.clockEnabled
@@ -250,80 +261,111 @@ PanelWindow {
     }
 
     component DragArea: MouseArea {
+        property Item dragTarget: parent
         property var onCommit: null
         z: -1
         anchors.fill: parent
         enabled: !Services.WidgetsConfig.locked
         cursorShape: enabled ? Qt.OpenHandCursor : Qt.ArrowCursor
-        drag.target: parent
+        drag.target: dragTarget
         drag.minimumX: 0
         drag.minimumY: 0
-        drag.maximumX: Math.max(0, root.width - parent.width)
-        drag.maximumY: Math.max(0, root.height - parent.height)
-        onReleased: if (onCommit) onCommit(parent.x, parent.y)
+        drag.maximumX: Math.max(0, root.width - (dragTarget ? dragTarget.width : parent.width))
+        drag.maximumY: Math.max(0, root.height - (dragTarget ? dragTarget.height : parent.height))
+        onReleased: if (onCommit && dragTarget) onCommit(dragTarget.x, dragTarget.y)
     }
 
-    // 3. MUSIC WIDGET
-    MusicMod.MusicWidget {
-        id: musicWidget
-        visible: Services.WidgetsConfig.musicEnabled
-        active: visible
-        s: Services.WidgetsConfig.musicScale
+    // 3. MUSIC WIDGET (Demand-loaded only when enabled)
+    Loader {
+        id: musicLoader
+        active: Services.WidgetsConfig.musicEnabled
+        visible: active
         x: Services.WidgetsConfig.musicX
         y: Services.WidgetsConfig.musicY
-        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setMusicPos(wx, wy) }
+        width: item ? item.width : 0
+        height: item ? item.height : 0
+        sourceComponent: MusicMod.MusicWidget {
+            active: true
+            s: Services.WidgetsConfig.musicScale
+            DragArea { dragTarget: musicLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setMusicPos(wx, wy) }
+        }
     }
 
-    // 4. ALL-IN-ONE WIDGET
-    AioMod.AioWidget {
-        id: aioWidget
-        visible: Services.WidgetsConfig.aioEnabled
-        active: visible
-        s: Services.WidgetsConfig.aioScale
+    // 4. ALL-IN-ONE WIDGET (Demand-loaded only when enabled)
+    Loader {
+        id: aioLoader
+        active: Services.WidgetsConfig.aioEnabled
+        visible: active
         x: Services.WidgetsConfig.aioX
         y: Services.WidgetsConfig.aioY
-        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setAioPos(wx, wy) }
+        width: item ? item.width : 0
+        height: item ? item.height : 0
+        sourceComponent: AioMod.AioWidget {
+            active: true
+            s: Services.WidgetsConfig.aioScale
+            DragArea { dragTarget: aioLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setAioPos(wx, wy) }
+        }
     }
 
-    // 5. SYSTEM STATS WIDGET
-    StatsMod.StatsWidget {
-        id: statsWidget
-        visible: Services.WidgetsConfig.statsEnabled
-        active: visible
-        s: Services.WidgetsConfig.statsScale
+    // 5. SYSTEM STATS WIDGET (Demand-loaded only when enabled)
+    Loader {
+        id: statsLoader
+        active: Services.WidgetsConfig.statsEnabled
+        visible: active
         x: Services.WidgetsConfig.statsX
         y: Services.WidgetsConfig.statsY
-        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setStatsPos(wx, wy) }
+        width: item ? item.width : 0
+        height: item ? item.height : 0
+        sourceComponent: StatsMod.StatsWidget {
+            active: true
+            s: Services.WidgetsConfig.statsScale
+            DragArea { dragTarget: statsLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setStatsPos(wx, wy) }
+        }
     }
 
-    // 6. WEATHER WIDGET
-    WeatherMod.WeatherWidget {
-        id: weatherWidget
-        visible: Services.WidgetsConfig.weatherEnabled
-        active: visible
-        s: Services.WidgetsConfig.weatherScale
+    // 6. WEATHER WIDGET (Demand-loaded only when enabled)
+    Loader {
+        id: weatherLoader
+        active: Services.WidgetsConfig.weatherEnabled
+        visible: active
         x: Services.WidgetsConfig.weatherX
         y: Services.WidgetsConfig.weatherY
-        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setWeatherPos(wx, wy) }
+        width: item ? item.width : 0
+        height: item ? item.height : 0
+        sourceComponent: WeatherMod.WeatherWidget {
+            active: true
+            s: Services.WidgetsConfig.weatherScale
+            DragArea { dragTarget: weatherLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setWeatherPos(wx, wy) }
+        }
     }
 
-    // 7. NOTES WIDGET
-    NotesMod.NotesWidget {
-        id: notesWidget
-        visible: Services.WidgetsConfig.notesEnabled
-        s: Services.WidgetsConfig.notesScale
+    // 7. NOTES WIDGET (Demand-loaded only when enabled)
+    Loader {
+        id: notesLoader
+        active: Services.WidgetsConfig.notesEnabled
+        visible: active
         x: Services.WidgetsConfig.notesX
         y: Services.WidgetsConfig.notesY
-        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setNotesPos(wx, wy) }
+        width: item ? item.width : 0
+        height: item ? item.height : 0
+        sourceComponent: NotesMod.NotesWidget {
+            s: Services.WidgetsConfig.notesScale
+            DragArea { dragTarget: notesLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setNotesPos(wx, wy) }
+        }
     }
 
-    // 8. DAY PROGRESS WIDGET
-    DayMod.DayProgressWidget {
-        id: dayProgressWidget
-        visible: Services.WidgetsConfig.dayProgressEnabled
-        s: Services.WidgetsConfig.dayProgressScale
+    // 8. DAY PROGRESS WIDGET (Demand-loaded only when enabled)
+    Loader {
+        id: dayProgressLoader
+        active: Services.WidgetsConfig.dayProgressEnabled
+        visible: active
         x: Services.WidgetsConfig.dayProgressX
         y: Services.WidgetsConfig.dayProgressY
-        DragArea { onCommit: (wx, wy) => Services.WidgetsConfig.setDayProgressPos(wx, wy) }
+        width: item ? item.width : 0
+        height: item ? item.height : 0
+        sourceComponent: DayMod.DayProgressWidget {
+            s: Services.WidgetsConfig.dayProgressScale
+            DragArea { dragTarget: dayProgressLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setDayProgressPos(wx, wy) }
+        }
     }
 }
