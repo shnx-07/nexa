@@ -128,9 +128,6 @@ Item {
     // Kept for backward compatibility with Island.qml bindings.
     readonly property bool themePopupOpen: false
 
-    readonly property bool shelfDragInProgress:
-        islandShelfLoader.item ? islandShelfLoader.item.dragInProgress : false
-
 
     // ============================================================
     // FULL ISLAND SECTION
@@ -220,9 +217,6 @@ Item {
         }
         if (root.specialMode === "appLauncher" && appLauncherIslandLoader.item) {
             Qt.callLater(appLauncherIslandLoader.item.activate)
-        }
-        if (root.specialMode === "shelf" && islandShelfLoader.item) {
-            Qt.callLater(islandShelfLoader.item.refresh)
         }
         if (root.specialMode === "controlCenter") {
             root.controlCenterLoaded = true
@@ -948,21 +942,6 @@ Item {
             NumberAnimation {
                 duration: 150
                 easing.type: Easing.OutQuad
-            }
-        }
-    }
-
-    Loader {
-        id: islandShelfLoader
-        anchors.fill: parent
-        active: root.specialMode === "shelf"
-        visible: active && root.full
-        z: 100
-        source: active ? "IslandShelf.qml" : ""
-        onLoaded: {
-            if (item) {
-                item.requestClose.connect(root.requestCloseSpecialMode)
-                Qt.callLater(item.refresh)
             }
         }
     }

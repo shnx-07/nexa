@@ -746,6 +746,54 @@ pub fn switch_workspace(id: i32) -> Result<(), String> {
 // FOCUS EXACT WINDOW
 // ============================================================
 
+#[derive(Debug, Clone, Serialize)]
+pub struct OpenWindowSummary {
+    pub address: String,
+    pub class: String,
+    pub title: String,
+    pub workspace_label: String,
+    pub pid: i32,
+}
+
+pub fn list_open_windows() -> Result<Vec<OpenWindowSummary>, String> {
+    let clients: Vec<HyprClient> = hypr_json("clients")?;
+    let mut out = Vec::with_capacity(clients.len());
+    for c in clients {
+        if !c.mapped || (c.class.trim().is_empty() && c.title.trim().is_empty()) {
+            continue;
+        }
+        let ws_label = if let Some(sp) = c.workspace.name.strip_prefix("special:") {
+            format!("Scratchpad ({sp})")
+        } else if !c.workspace.name.is_empty() {
+            format!("Workspace {}", c.workspace.name)
+        } else if let Some(id) = c.workspace.id {
+            format!("Workspace {id}")
+        } else {
+            "Workspace".to_string()
+        };
+        let class = if !c.class.trim().is_empty() {
+            c.class
+        } else {
+            c.initial_class
+        };
+        let title = if !c.title.trim().is_empty() {
+            c.title
+        } else if !c.initial_title.trim().is_empty() {
+            c.initial_title
+        } else {
+            class.clone()
+        };
+        out.push(OpenWindowSummary {
+            address: c.address,
+            class,
+            title,
+            workspace_label: ws_label,
+            pid: c.pid,
+        });
+    }
+    Ok(out)
+}
+
 pub fn focus_window(address: &str) -> Result<(), String> {
     let selector = lua_escape(&window_selector(address)?);
     let expression = format!("hl.dsp.focus({{ window = \"{}\" }})", selector);

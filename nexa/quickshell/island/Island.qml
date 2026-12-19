@@ -1,5 +1,4 @@
 import QtQuick
-import Qt5Compat.GraphicalEffects
 import Quickshell.Io
 import Quickshell
 import Quickshell.Widgets
@@ -177,13 +176,6 @@ PanelWindow {
     readonly property int controlCenterHeight: 460
 
     // ============================================================
-    // FILE SHELF / TRAY DIMENSIONS
-    // ============================================================
-
-    readonly property int shelfWidth: 580
-    readonly property int shelfHeight: 155
-
-    // ============================================================
     // OSD DIMENSIONS (UNIFIED CONSISTENT DIMENSIONS FOR ALL OSD TYPES)
     // ============================================================
 
@@ -298,12 +290,23 @@ PanelWindow {
     
 
 
+    function _rpcOrCli(method, params, cliArgs) {
+        if (Services.NexaDaemon.connected) {
+            const ok = Services.NexaDaemon.call(method, params, null, () => {
+                Quickshell.execDetached(cliArgs)
+            })
+            if (ok) return
+        }
+        Quickshell.execDetached(cliArgs)
+    }
+
     function triggerVolumeUp() {
-        Quickshell.execDetached([Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad", "audio", "up", "5"])
+        const nexad = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+        root._rpcOrCli("audio.up", { step: 5 }, [nexad, "audio", "up", "5"])
         const prevValue = root.osdValue
         root.osdValue = Math.min(1.0, root.osdValue + 0.05)
         if (prevValue < 0.999) {
-            Quickshell.execDetached([Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad", "sound", "play", "volume"])
+            Quickshell.execDetached([nexad, "sound", "play", "volume"])
         }
         if (!NexaUI.NexaTokens.islandSourceOsd || root.full || root.specialModeActive) return
         root.osdType = "volume"
@@ -313,11 +316,12 @@ PanelWindow {
     }
 
     function triggerVolumeDown() {
-        Quickshell.execDetached([Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad", "audio", "down", "5"])
+        const nexad = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+        root._rpcOrCli("audio.down", { step: 5 }, [nexad, "audio", "down", "5"])
         const prevValue = root.osdValue
         root.osdValue = Math.max(0.0, root.osdValue - 0.05)
         if (prevValue > 0.001) {
-            Quickshell.execDetached([Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad", "sound", "play", "volume"])
+            Quickshell.execDetached([nexad, "sound", "play", "volume"])
         }
         if (!NexaUI.NexaTokens.islandSourceOsd || root.full || root.specialModeActive) return
         root.osdType = "volume"
@@ -326,7 +330,8 @@ PanelWindow {
     }
 
     function triggerToggleMute() {
-        Quickshell.execDetached([Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad", "audio", "toggle-mute"])
+        const nexad = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+        root._rpcOrCli("audio.toggleMute", null, [nexad, "audio", "toggle-mute"])
         root.osdMuted = !root.osdMuted
         if (!NexaUI.NexaTokens.islandSourceOsd || root.full || root.specialModeActive) return
         root.osdType = "mute"
@@ -335,12 +340,8 @@ PanelWindow {
     }
 
     function triggerBrightnessUp() {
-        Quickshell.execDetached([
-            Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad",
-            "brightness",
-            "up",
-            "5"
-        ])
+        const nexad = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+        root._rpcOrCli("brightness.up", { amount: 5 }, [nexad, "brightness", "up", "5"])
         root.osdValue = Math.min(1.0, root.osdValue + 0.05)
         if (!NexaUI.NexaTokens.islandSourceOsd || root.full || root.specialModeActive) return
         root.osdType = "brightness"
@@ -349,12 +350,8 @@ PanelWindow {
     }
 
     function triggerBrightnessDown() {
-        Quickshell.execDetached([
-            Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad",
-            "brightness",
-            "down",
-            "5"
-        ])
+        const nexad = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+        root._rpcOrCli("brightness.down", { amount: 5 }, [nexad, "brightness", "down", "5"])
         root.osdValue = Math.max(0.01, root.osdValue - 0.05)
         if (!NexaUI.NexaTokens.islandSourceOsd || root.full || root.specialModeActive) return
         root.osdType = "brightness"
@@ -363,7 +360,8 @@ PanelWindow {
     }
 
     function triggerToggleMicMute() {
-        Quickshell.execDetached([Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad", "audio", "input-toggle-mute"])
+        const nexad = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+        root._rpcOrCli("audio.inputToggleMute", null, [nexad, "audio", "input-toggle-mute"])
         root.osdMicMuted = !root.osdMicMuted
         root.osdMuted = root.osdMicMuted
         if (!NexaUI.NexaTokens.islandSourceOsd || root.full || root.specialModeActive) return
@@ -373,7 +371,8 @@ PanelWindow {
     }
 
     function triggerToggleAirplane() {
-        Quickshell.execDetached([Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad", "system", "airplane", "toggle"])
+        const nexad = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
+        root._rpcOrCli("system.airplaneToggle", null, [nexad, "system", "airplane", "toggle"])
         root.osdAirplaneEnabled = !root.osdAirplaneEnabled
         if (!NexaUI.NexaTokens.islandSourceOsd || root.full || root.specialModeActive) return
         root.osdType = "airplane"
@@ -612,21 +611,6 @@ PanelWindow {
             root.closeIsland()
         } else {
             root.enterSpecialMode("controlCenter")
-        }
-    }
-
-    // ============================================================
-    
-
-    function openShelf() {
-        root.enterSpecialMode("shelf")
-    }
-
-    function toggleShelf() {
-        if (root.specialMode === "shelf") {
-            root.closeIsland()
-        } else {
-            root.enterSpecialMode("shelf")
         }
     }
 
@@ -921,28 +905,6 @@ PanelWindow {
     }
 
     // ============================================================
-    
-
-    IpcHandler {
-        target: "fileShelf"
-
-        function open() {
-            root.openShelf()
-        }
-
-        function close() {
-            if (root.specialMode === "shelf")
-                root.closeIsland()
-        }
-
-        function toggle() {
-            root.toggleShelf()
-        }
-    }
-
-    // ============================================================
-    
-
 
     // ============================================================
     // CONTENT-DERIVED STATE
@@ -973,9 +935,6 @@ PanelWindow {
 
         if (root.specialMode === "controlCenter")
             return root.controlCenterWidth
-
-        if (root.specialMode === "shelf")
-            return root.shelfWidth
 
         if (root.full || root.specialModeActive) {
             return root.fullWidth
@@ -1011,9 +970,6 @@ PanelWindow {
 
         if (root.specialMode === "controlCenter")
             return root.controlCenterHeight
-
-        if (root.specialMode === "shelf")
-            return root.shelfHeight
 
         if (root.specialMode === "search")
             return islandContent.searchPreferredHeight
@@ -1127,7 +1083,7 @@ PanelWindow {
 
         windows: [root]
 
-        active: (root.full || root.specialModeActive) && !islandContent.shelfDragInProgress
+        active: root.full || root.specialModeActive
         onCleared: {
             // Keep the Island alive while a Theme popup is open.
             // The popup lives in a separate Wayland surface, so
@@ -1375,11 +1331,6 @@ PanelWindow {
             onHoveredChanged: {
                 root.hovered =
                     islandHover.hovered
-
-                console.log(
-                    "[Island] hover:",
-                    islandHover.hovered
-                )
             }
         }
 
@@ -1422,52 +1373,6 @@ PanelWindow {
 
             onClicked: {
                 root.openFull()
-            }
-        }
-
-        // ========================================================
-        // DROP AREA FOR FILE SHELF (TRAY)
-        // ========================================================
-
-        DropArea {
-            id: islandDropArea
-
-            anchors.fill: parent
-
-            z: 0
-
-            onEntered: drag => {
-                if (drag.hasUrls) {
-                    root.openShelf()
-                    drag.acceptProposedAction()
-                }
-            }
-
-            onDropped: drop => {
-                if (drop.hasUrls) {
-                    root.openShelf()
-
-                    // Pass ALL dropped URLs in a single nexad call to avoid the
-                    // concurrent-write race condition that loses files when each
-                    // URL spawned its own process that overwrote shelf.json.
-                    const nexad = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
-                    const cmd = [nexad, "shelf", "add"].concat(Array.from(drop.urls))
-                    Quickshell.execDetached(cmd)
-
-                    drop.acceptProposedAction()
-                    // Give nexad time to run gio info for each file before we close
-                    shelfAutoCloseTimer.restart()
-                }
-            }
-        }
-
-        Timer {
-            id: shelfAutoCloseTimer
-            interval: 1200
-            repeat: false
-            onTriggered: {
-                if (root.specialMode === "shelf")
-                    root.closeIsland()
             }
         }
 
@@ -1588,16 +1493,7 @@ PanelWindow {
               }
 
               onNotificationPreviewActivated: {
-                  Quickshell.execDetached([
-                      "qs",
-                      "-p",
-                      Quickshell.env("HOME")
-                          + "/.config/nexa/quickshell",
-                      "ipc",
-                      "call",
-                      "sidePanel",
-                      "openNotifications"
-                  ])
+                  root.openNotifications()
               }
           }
 

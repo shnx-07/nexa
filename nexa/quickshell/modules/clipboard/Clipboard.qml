@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Io
 
 import "../../NewNexaUI" as NexaUI
+import "../../services" as Services
 
 
 PanelWindow {
@@ -190,8 +191,54 @@ PanelWindow {
     }
 
     // ============================================================
-    // SELECTION & ACTIONS
+    // SELECTION & ACTIONS (Zero-fork NexaDaemon RPC with CLI fallback)
     // ============================================================
+
+    property int _searchSeq: 0
+    property int _selectSeq: 0
+
+    function _applyEntriesList(payload) {
+        const targetId = root.selectedEntry ? root.selectedEntry.id : null
+        root.entries = Array.isArray(payload) ? payload : []
+        root.loading = false
+
+        let reselected = null
+        if (targetId) {
+            for (let i = 0; i < root.currentList.length; i++) {
+                if (root.currentList[i].id === targetId) {
+                    reselected = root.currentList[i]
+                    break
+                }
+            }
+        }
+
+        if (reselected) {
+            root.selectEntry(reselected)
+        } else if (root.currentList.length > 0) {
+            historyList.positionViewAtBeginning()
+            root.selectEntry(root.currentList[0])
+        } else {
+            root.selectedEntry = null
+            root.selectedContent = ""
+            root.selectedImageSource = ""
+            root.selectedType = ""
+            root.selectedSize = 0
+        }
+    }
+
+    function _applyGetPayload(payload) {
+        if (!payload) return
+        root.selectedType = payload.type || "text"
+        root.selectedSize = payload.size_bytes || 0
+
+        if (root.selectedType === "image") {
+            root.selectedContent = ""
+            root.selectedImageSource = payload.source || ""
+        } else {
+            root.selectedImageSource = ""
+            root.selectedContent = payload.content || ""
+        }
+    }
 
     function selectEntry(entry) {
         if (!entry || !entry.id) return
@@ -201,12 +248,30 @@ PanelWindow {
         selectedImageSource = ""
         selectedType = entry.type || "text"
         selectedSize = entry.size_bytes || 0
+        const seq = ++root._selectSeq
+        const entryId = String(entry.id)
+
+        if (Services.NexaDaemon.connected) {
+            const sent = Services.NexaDaemon.call(
+                "clipboard.get",
+                { id: entryId },
+                res => {
+                    if (seq !== root._selectSeq) return
+                    root._applyGetPayload(res)
+                },
+                _err => {
+                    if (seq !== root._selectSeq) return
+                    getProcess.exec([nexadPath, "clipboard", "get", entryId])
+                }
+            )
+            if (sent) return
+        }
 
         getProcess.exec([
             nexadPath,
             "clipboard",
             "get",
-            entry.id
+            entryId
         ])
     }
 
@@ -217,6 +282,26 @@ PanelWindow {
     function requestSearch(query) {
         const trimmed = query.trim()
         loading = true
+        const seq = ++root._searchSeq
+
+        if (Services.NexaDaemon.connected) {
+            const method = trimmed.length === 0 ? "clipboard.list" : "clipboard.search"
+            const params = trimmed.length === 0 ? null : { query: trimmed }
+            const sent = Services.NexaDaemon.call(
+                method,
+                params,
+                res => {
+                    if (seq !== root._searchSeq) return
+                    root._applyEntriesList(res)
+                },
+                _err => {
+                    if (seq !== root._searchSeq) return
+                    if (trimmed.length === 0) listProcess.exec([nexadPath, "clipboard", "list"])
+                    else searchProcess.exec([nexadPath, "clipboard", "search", trimmed])
+                }
+            )
+            if (sent) return
+        }
 
         if (trimmed.length === 0) {
             listProcess.exec([
@@ -237,13 +322,21 @@ PanelWindow {
 
     function copySelected(autoClose = false) {
         if (!selectedEntry) return
+        const entryId = String(selectedEntry.id)
 
-        copyProcess.exec([
-            nexadPath,
-            "clipboard",
-            "copy",
-            selectedEntry.id
-        ])
+        if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call(
+            "clipboard.copy",
+            { id: entryId },
+            null,
+            () => copyProcess.exec([nexadPath, "clipboard", "copy", entryId])
+        )) {
+            copyProcess.exec([
+                nexadPath,
+                "clipboard",
+                "copy",
+                entryId
+            ])
+        }
 
         triggerToast("Copied to clipboard!")
 
@@ -297,27 +390,75 @@ PanelWindow {
         }
 
         triggerToast(willPin ? "Pinned clip" : "Unpinned clip")
+        const entryId = String(item.id)
+        const rpcMethod = willPin ? "clipboard.pin" : "clipboard.unpin"
 
-        pinProcess.exec([
-            nexadPath,
-            "clipboard",
-            command,
-            String(item.id)
-        ])
+        if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call(
+            rpcMethod,
+            { id: entryId },
+            () => root.refresh(),
+            () => pinProcess.exec([nexadPath, "clipboard", command, entryId])
+        )) {
+            pinProcess.exec([
+                nexadPath,
+                "clipboard",
+                command,
+                entryId
+            ])
+        }
     }
 
     function deleteSelected() {
         if (!selectedEntry) return
+        const entryId = String(selectedEntry.id)
+
+        if (Services.NexaDaemon.connected) {
+            const sent = Services.NexaDaemon.call(
+                "clipboard.delete",
+                { id: entryId },
+                () => {
+                    root.confirmDelete = false
+                    root.selectedEntry = null
+                    root.selectedContent = ""
+                    root.selectedImageSource = ""
+                    root.selectedType = ""
+                    root.selectedSize = 0
+                    root.refresh()
+                },
+                () => deleteProcess.exec([nexadPath, "clipboard", "delete", entryId])
+            )
+            if (sent) return
+        }
 
         deleteProcess.exec([
             nexadPath,
             "clipboard",
             "delete",
-            selectedEntry.id
+            entryId
         ])
     }
 
     function clearHistory() {
+        if (Services.NexaDaemon.connected) {
+            const sent = Services.NexaDaemon.call(
+                "clipboard.clear",
+                null,
+                () => {
+                    root.confirmClear = false
+                    root.entries = []
+                    root.selectedEntry = null
+                    root.selectedContent = ""
+                    root.selectedImageSource = ""
+                    root.selectedType = ""
+                    root.selectedSize = 0
+                    searchInput.text = ""
+                    triggerToast("Clipboard cleared")
+                },
+                () => clearProcess.exec([nexadPath, "clipboard", "clear"])
+            )
+            if (sent) return
+        }
+
         clearProcess.exec([
             nexadPath,
             "clipboard",
@@ -587,7 +728,7 @@ PanelWindow {
 
     Timer {
         id: searchDebounce
-        interval: 100
+        interval: Services.NexaDaemon.connected ? 16 : 100
         repeat: false
         onTriggered: root.requestSearch(searchInput.text)
     }

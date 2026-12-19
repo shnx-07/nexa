@@ -58,6 +58,27 @@ ShellRoot {
         active: Services.DockConfig.enabled
         sourceComponent: DockModule.Dock {}
     }
+
+    GlobalShortcut {
+        appid: "shnx-shell"
+        name: "utility-dock"
+        description: "Toggle NEXA desktop dock"
+        onPressed: Services.DockConfig.setEnabled(!Services.DockConfig.enabled)
+    }
+
+    GlobalShortcut {
+        appid: "nexa"
+        name: "dock"
+        description: "Toggle NEXA desktop dock"
+        onPressed: Services.DockConfig.setEnabled(!Services.DockConfig.enabled)
+    }
+
+    IpcHandler {
+        target: "dock"
+        function toggle() { Services.DockConfig.setEnabled(!Services.DockConfig.enabled) }
+        function open() { Services.DockConfig.setEnabled(true) }
+        function close() { Services.DockConfig.setEnabled(false) }
+    }
     DesktopWidgetsModule.DesktopWidgets {}
     RecorderModule.RecordPill {}
     SearchModule.SearchCenter {}
@@ -499,6 +520,10 @@ ShellRoot {
                 settingsLoader.active = true
             }
         }
+
+        function toggleWindow() {
+            toggle()
+        }
     }
 
     IpcHandler {
@@ -621,6 +646,54 @@ ShellRoot {
                 }
                 controlsLoader.active = true
             }
+        }
+    }
+
+    // Demand-load Live Keybindings Cheat-Sheet (Super + /) and reclaim RAM after 90s closed
+    Loader {
+        id: keybindsLoader
+        active: false
+        source: "modules/keybinds/KeybindsOverlay.qml"
+        onLoaded: {
+            if (item) item.openOverlay()
+        }
+    }
+
+    Connections {
+        target: keybindsLoader.item
+        ignoreUnknownSignals: true
+        function onVisibleChanged() {
+            if (keybindsLoader.item && !keybindsLoader.item.visible) {
+                keybindsUnloadTimer.restart()
+            } else {
+                keybindsUnloadTimer.stop()
+            }
+        }
+    }
+
+    Timer {
+        id: keybindsUnloadTimer
+        interval: 90000
+        repeat: false
+        onTriggered: {
+            if (keybindsLoader.item && !keybindsLoader.item.visible) {
+                keybindsLoader.active = false
+            }
+        }
+    }
+
+    IpcHandler {
+        target: "keybinds"
+        function open() {
+            if (!keybindsLoader.active) keybindsLoader.active = true
+            else if (keybindsLoader.item) keybindsLoader.item.openOverlay()
+        }
+        function close() {
+            if (keybindsLoader.item) keybindsLoader.item.closeOverlay()
+        }
+        function toggle() {
+            if (!keybindsLoader.active) keybindsLoader.active = true
+            else if (keybindsLoader.item) keybindsLoader.item.toggleOverlay()
         }
     }
 }

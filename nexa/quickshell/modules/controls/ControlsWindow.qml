@@ -99,21 +99,33 @@ PanelWindow {
         let intVal = Math.round(clamped * 100)
         Services.SystemState.volume = intVal
         if (pwSink && pwSink.audio) pwSink.audio.volume = clamped
-        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "set", intVal.toString()])
+        if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("audio.set", { volume: intVal }, null, () => {
+            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "set", intVal.toString()])
+        })) {
+            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "set", intVal.toString()])
+        }
     }
 
     function toggleMute() {
         root.isMuted = !root.isMuted
         Services.SystemState.muted = root.isMuted
         if (pwSink && pwSink.audio) pwSink.audio.muted = root.isMuted
-        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "toggle-mute"])
+        if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("audio.toggleMute", null, null, () => {
+            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "toggle-mute"])
+        })) {
+            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "toggle-mute"])
+        }
     }
 
     function toggleMicMute() {
         root.isMicMuted = !root.isMicMuted
         Services.SystemState.inputMuted = root.isMicMuted
         if (pwSource && pwSource.audio) pwSource.audio.muted = root.isMicMuted
-        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "input-toggle-mute"])
+        if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("audio.inputToggleMute", null, null, () => {
+            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "input-toggle-mute"])
+        })) {
+            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "input-toggle-mute"])
+        }
     }
 
     // ────────────────────────────────────────────────────────────
@@ -124,7 +136,11 @@ PanelWindow {
         let clamped = Math.max(1, Math.min(100, Math.round(pct)))
         root.brightnessLevel = clamped
         Services.SystemState.brightness = clamped
-        Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "brightness", "set", clamped.toString()])
+        if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("brightness.set", { brightness: clamped }, null, () => {
+            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "brightness", "set", clamped.toString()])
+        })) {
+            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "brightness", "set", clamped.toString()])
+        }
     }
 
     // ────────────────────────────────────────────────────────────

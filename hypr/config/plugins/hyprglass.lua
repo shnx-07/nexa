@@ -454,5 +454,8 @@ if hl.plugin and hl.plugin.hyprglass then
 	hg.layer("nexa-visualizer", {
 		exclude = true,
 	})
+	hg.layer("nexa-launcher", {
+		exclude = true,
+	})
 end
 

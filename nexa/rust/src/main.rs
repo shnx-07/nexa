@@ -11,7 +11,7 @@ pub mod wallpaper;
 
 // Re-exports so internal code and CLI commands continue to work seamlessly
 pub use core::{state, system};
-pub use desktop::{island, lock, power, shelf, workspace};
+pub use desktop::{island, lock, power, workspace};
 pub use hardware::{audio, battery, brightness, bt_audio, network, screenFilter, screenTemp, sound};
 pub use media_tools::{media, recorder, screenshot, snipping};
 pub use wallpaper::slideshow;
@@ -29,7 +29,6 @@ fn print_usage() {
   nexad workspace info | switch <1-10> | focus <address> | special <name>
   nexad command run <command> | query <query>
   nexad island search | command
-  nexad shelf list | add <path>... | remove <id> | clear | copy-all | copy-item <id> | toggle | open | close
   nexad network wifi info | scan | refresh | on | off | connect <ssid> [password] | disconnect | forget <ssid>
   nexad network bluetooth info | on | off | scan on|off | pair <addr> | connect <addr> | disconnect <addr> | forget <addr>
   nexad appLauncher list | search <query> | launch <id> | refresh
@@ -396,6 +395,7 @@ fn main() {
             }
             match args[2].as_str() {
                 "refresh" => search::refresh(),
+                "initial" => search::initial(),
                 "query" => {
                     if args.len() < 4 {
                         eprintln!("Missing search query");
@@ -463,87 +463,6 @@ fn main() {
             }
             if let Err(e) = island::call_qs(&args[2], &args[3]) {
                 eprintln!("NEXA QS error: {e}");
-            }
-        }
-
-        "shelf" | "tray" => {
-            if args.len() < 3 {
-                print_usage();
-                return;
-            }
-            match args[2].as_str() {
-                "list" => {
-                    let items = shelf::list();
-                    match serde_json::to_string(&items) {
-                        Ok(json) => println!("{json}"),
-                        Err(e) => eprintln!("Error serializing shelf items: {e}"),
-                    }
-                }
-                "add" => {
-                    if args.len() < 4 {
-                        eprintln!("Usage: nexad shelf add <path-or-uri> [path-or-uri ...]");
-                        return;
-                    }
-                    let paths: Vec<&str> = args[3..].iter().map(|s| s.as_str()).collect();
-                    match shelf::add_many(&paths) {
-                        Ok(items) => {
-                            for item in &items {
-                                if let Ok(json) = serde_json::to_string(item) {
-                                    println!("{json}");
-                                }
-                            }
-                        }
-                        Err(e) => eprintln!("Error adding to shelf: {e}"),
-                    }
-                }
-                "remove" => {
-                    if args.len() < 4 {
-                        eprintln!("Usage: nexad shelf remove <id>");
-                        return;
-                    }
-                    if let Err(e) = shelf::remove(&args[3]) {
-                        eprintln!("Error removing from shelf: {e}");
-                    } else {
-                        println!("{{\"success\":true}}");
-                    }
-                }
-                "clear" => {
-                    if let Err(e) = shelf::clear() {
-                        eprintln!("Error clearing shelf: {e}");
-                    } else {
-                        println!("{{\"success\":true}}");
-                    }
-                }
-                "copy-all" | "copy" => match shelf::copy_all() {
-                    Ok(msg) => println!("{{\"success\":true,\"message\":\"{msg}\"}}"),
-                    Err(e) => eprintln!("Error copying shelf files: {e}"),
-                },
-                "copy-item" => {
-                    if args.len() < 4 {
-                        eprintln!("Usage: nexad shelf copy-item <id>");
-                        return;
-                    }
-                    match shelf::copy_item(&args[3]) {
-                        Ok(msg) => println!("{{\"success\":true,\"message\":\"{msg}\"}}"),
-                        Err(e) => eprintln!("Error copying item: {e}"),
-                    }
-                }
-                "toggle" => {
-                    if let Err(e) = shelf::call_quickshell("toggle") {
-                        eprintln!("Error toggling file shelf: {e}");
-                    }
-                }
-                "open" => {
-                    if let Err(e) = shelf::call_quickshell("open") {
-                        eprintln!("Error opening file shelf: {e}");
-                    }
-                }
-                "close" => {
-                    if let Err(e) = shelf::call_quickshell("close") {
-                        eprintln!("Error closing file shelf: {e}");
-                    }
-                }
-                _ => print_usage(),
             }
         }
 

@@ -4,6 +4,8 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant, SystemTime},
 };
 use walkdir::WalkDir;
 
@@ -734,8 +736,95 @@ fn discover_apps() -> Vec<DiscoveredApp> {
     apps
 }
 
+struct CachedLauncherApps {
+    apps: Arc<Vec<DiscoveredApp>>,
+    dirs_mtime: SystemTime,
+    last_checked: Instant,
+    runtime_indexed: bool,
+}
+
+static LAUNCHER_CACHE: OnceLock<Mutex<Option<CachedLauncherApps>>> = OnceLock::new();
+
+fn max_app_dirs_mtime() -> SystemTime {
+    let mut max_mt = SystemTime::UNIX_EPOCH;
+    for dir in xdg_application_dirs() {
+        if let Ok(meta) = fs::metadata(&dir) {
+            if let Ok(m) = meta.modified() {
+                if m > max_mt {
+                    max_mt = m;
+                }
+            }
+        }
+    }
+    max_mt
+}
+
+fn get_cached_apps(force_refresh: bool) -> Arc<Vec<DiscoveredApp>> {
+    let cell = LAUNCHER_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        let now = Instant::now();
+        if !force_refresh {
+            if let Some(ref mut state) = *guard {
+                if state.last_checked.elapsed() < Duration::from_secs(5) {
+                    return Arc::clone(&state.apps);
+                }
+                state.last_checked = now;
+                let cur_mt = max_app_dirs_mtime();
+                if cur_mt <= state.dirs_mtime {
+                    return Arc::clone(&state.apps);
+                }
+            }
+        }
+
+        let discovered = Arc::new(discover_apps());
+        let dirs_mtime = max_app_dirs_mtime();
+        let was_indexed = guard.as_ref().map(|s| s.runtime_indexed).unwrap_or(false);
+        *guard = Some(CachedLauncherApps {
+            apps: Arc::clone(&discovered),
+            dirs_mtime,
+            last_checked: now,
+            runtime_indexed: true,
+        });
+        drop(guard);
+
+        if force_refresh || !was_indexed {
+            let apps_ref = Arc::clone(&discovered);
+            let _ = write_runtime_desktop_index_from(&apps_ref);
+        }
+        return discovered;
+    }
+
+    Arc::new(discover_apps())
+}
+
 fn build_launcher_payload(apps: &[DiscoveredApp]) -> LauncherPayload {
-    let all_apps = apps.iter().map(|item| item.app.clone()).collect::<Vec<_>>();
+    let frecency = crate::services::search::frecency_boost_for_paths();
+
+    let mut all_scored: Vec<(i32, u64, AppEntry)> = apps
+        .iter()
+        .map(|item| {
+            let path_key = item.desktop_file.to_string_lossy();
+            let (boost, last_used) = frecency.get(path_key.as_ref()).copied().unwrap_or((0, 0));
+            (boost, last_used, item.app.clone())
+        })
+        .collect();
+
+    // Sort "All" with frequently launched apps first, then alphabetical
+    all_scored.sort_by(|(b_a, lu_a, a), (b_b, lu_b, b)| {
+        b_b.cmp(b_a)
+            .then_with(|| lu_b.cmp(lu_a))
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    let frequent_apps: Vec<AppEntry> = all_scored
+        .iter()
+        .filter(|(boost, _, _)| *boost > 0)
+        .take(16)
+        .map(|(_, _, app)| app.clone())
+        .collect();
+
+    let all_apps: Vec<AppEntry> = all_scored.into_iter().map(|(_, _, app)| app).collect();
 
     let mut grouped: HashMap<String, (String, Vec<AppEntry>)> = HashMap::new();
 
@@ -773,22 +862,30 @@ fn build_launcher_payload(apps: &[DiscoveredApp]) -> LauncherPayload {
             .cmp(&b.name.to_ascii_lowercase())
     });
 
+    if !frequent_apps.is_empty() {
+        categories.insert(
+            0,
+            CategoryGroup {
+                id: "frequent".to_string(),
+                name: "Frequent".to_string(),
+                count: frequent_apps.len(),
+                apps: frequent_apps,
+            },
+        );
+    }
+
     categories.insert(
         0,
         CategoryGroup {
             id: "all".to_string(),
-
             name: "All".to_string(),
-
             count: all_apps.len(),
-
             apps: all_apps,
         },
     );
 
     LauncherPayload {
         total: apps.len(),
-
         categories,
     }
 }
@@ -924,7 +1021,8 @@ fn score_app(app: &AppEntry, query: &str) -> Option<u32> {
 }
 
 fn find_app(id: &str) -> Option<DiscoveredApp> {
-    discover_apps().into_iter().find(|item| item.app.id == id)
+    let apps = get_cached_apps(false);
+    apps.iter().find(|item| item.app.id == id).cloned()
 }
 
 fn shell_words(command: &str) -> Result<Vec<String>, String> {
@@ -1197,34 +1295,42 @@ fn print_json<T: Serialize>(value: &T) {
     }
 }
 
+pub fn list_payload() -> LauncherPayload {
+    let apps = get_cached_apps(false);
+    build_launcher_payload(&apps)
+}
+
 pub fn list() {
-    let apps = discover_apps();
-
-    let _ = update_runtime_desktop_index();
-
-    let payload = build_launcher_payload(&apps);
-
+    let payload = list_payload();
     print_json(&payload);
 }
 
-pub fn search(query: &str) {
+pub fn search_payload(query: &str) -> SearchPayload {
     let normalized_query = normalize_search_text(query);
 
     if normalized_query.is_empty() {
-        print_json(&SearchPayload {
+        return SearchPayload {
             query: String::new(),
-
             count: 0,
-
             results: Vec::new(),
-        });
-
-        return;
+        };
     }
 
-    let mut ranked = discover_apps()
-        .into_iter()
-        .filter_map(|item| score_app(&item.app, &normalized_query).map(|score| (score, item.app)))
+    let apps = get_cached_apps(false);
+    let frecency = crate::services::search::frecency_boost_for_paths();
+
+    let mut ranked = apps
+        .iter()
+        .filter_map(|item| {
+            score_app(&item.app, &normalized_query).map(|score| {
+                let path_key = item.desktop_file.to_string_lossy();
+                let boost = frecency
+                    .get(path_key.as_ref())
+                    .map(|(b, _)| (*b / 5).max(0) as u32)
+                    .unwrap_or(0);
+                (score.saturating_sub(boost), item.app.clone())
+            })
+        })
         .collect::<Vec<_>>();
 
     ranked.sort_by(|(score_a, app_a), (score_b, app_b)| {
@@ -1241,71 +1347,55 @@ pub fn search(query: &str) {
 
     let results = ranked.into_iter().map(|(_, app)| app).collect::<Vec<_>>();
 
-    print_json(&SearchPayload {
+    SearchPayload {
         query: query.trim().to_string(),
-
         count: results.len(),
-
         results,
-    });
+    }
+}
+
+pub fn search(query: &str) {
+    print_json(&search_payload(query));
+}
+
+pub fn launch_result(id: &str) -> Result<serde_json::Value, String> {
+    let app = find_app(id).ok_or_else(|| format!("Application not found: {id}"))?;
+    launch_desktop_entry(&app)?;
+    crate::services::search::record_frecency_launch(&app.desktop_file.to_string_lossy());
+    Ok(serde_json::json!({
+        "success": true,
+        "action": "launch",
+        "id": app.app.id,
+        "message": format!("Launched {}", app.app.name),
+    }))
 }
 
 pub fn launch(id: &str) {
-    let Some(app) = find_app(id) else {
-        print_json(&ActionResponse {
-            success: false,
-
-            action: "launch",
-
-            id: Some(id.to_string()),
-
-            message: format!("Application not found: {id}"),
-        });
-
-        return;
-    };
-
-    match launch_desktop_entry(&app) {
-        Ok(()) => {
-            print_json(&ActionResponse {
-                success: true,
-
-                action: "launch",
-
-                id: Some(app.app.id.clone()),
-
-                message: format!("Launched {}", app.app.name),
-            });
-        }
-
+    match launch_result(id) {
+        Ok(val) => print_json(&val),
         Err(error) => {
             print_json(&ActionResponse {
                 success: false,
-
                 action: "launch",
-
-                id: Some(app.app.id.clone()),
-
+                id: Some(id.to_string()),
                 message: error,
             });
         }
     }
 }
 
+pub fn refresh_payload() -> serde_json::Value {
+    let apps = get_cached_apps(true);
+    serde_json::json!({
+        "success": true,
+        "action": "refresh",
+        "id": serde_json::Value::Null,
+        "message": format!("Discovered {} applications", apps.len()),
+    })
+}
+
 pub fn refresh() {
-    let apps = discover_apps();
-
-    let _ = update_runtime_desktop_index();
-
-    print_json(&ActionResponse {
-        success: true,
-
-        action: "refresh",
-
-        id: None,
-
-        message: format!("Discovered {} applications", apps.len()),
-    });
+    print_json(&refresh_payload());
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1314,8 +1404,7 @@ pub struct AppIndexEntry {
     pub icon: String,
 }
 
-pub fn get_desktop_index() -> HashMap<String, AppIndexEntry> {
-    let apps = discover_apps();
+fn build_desktop_index_from(apps: &[DiscoveredApp]) -> HashMap<String, AppIndexEntry> {
     let mut index = HashMap::new();
 
     let mut pixmaps = HashSet::new();
@@ -1331,7 +1420,7 @@ pub fn get_desktop_index() -> HashMap<String, AppIndexEntry> {
     }
 
     for item in apps {
-        let app = item.app;
+        let app = &item.app;
         let icon_val = match app.icon {
             Some(ref ic) => {
                 if ic.starts_with('/') {
@@ -1398,17 +1487,27 @@ pub fn get_desktop_index() -> HashMap<String, AppIndexEntry> {
     index
 }
 
-pub fn update_runtime_desktop_index() -> Result<PathBuf, String> {
-    let index = get_desktop_index();
+pub fn get_desktop_index() -> HashMap<String, AppIndexEntry> {
+    let apps = get_cached_apps(false);
+    build_desktop_index_from(&apps)
+}
+
+fn write_runtime_desktop_index_from(apps: &[DiscoveredApp]) -> Result<PathBuf, String> {
+    let index = build_desktop_index_from(apps);
     let runtime_dir = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/run/user/1000".to_string());
     let nexa_dir = PathBuf::from(runtime_dir).join("nexa");
     fs::create_dir_all(&nexa_dir).map_err(|e| e.to_string())?;
 
     let file_path = nexa_dir.join("desktop_apps.json");
     let json = serde_json::to_string(&index).map_err(|e| e.to_string())?;
-    fs::write(&file_path, json).map_err(|e| e.to_string())?;
+    crate::core::fs_utils::atomic_write(&file_path, json)?;
 
     Ok(file_path)
+}
+
+pub fn update_runtime_desktop_index() -> Result<PathBuf, String> {
+    let apps = get_cached_apps(true);
+    write_runtime_desktop_index_from(&apps)
 }
 
 pub fn index_cli() {

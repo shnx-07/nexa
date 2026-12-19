@@ -390,8 +390,420 @@ pub fn handle_command(args: &[String]) {
                 }
             }
         }
+        "keybinds" => match load_keybinds() {
+            Ok(list) => {
+                if let Ok(json) = serde_json::to_string(&list) {
+                    println!("{json}");
+                } else {
+                    println!("[]");
+                }
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                println!("[]");
+            }
+        },
         other => {
             eprintln!("Unknown hypr subcommand: {other}");
         }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct KeybindEntry {
+    pub category: String,
+    pub keys: String,
+    pub action: String,
+}
+
+fn clean_section_title(raw: &str) -> String {
+    let trimmed = raw.trim().trim_start_matches('-').trim();
+    // Strip leading numbering like "1. " or "3. "
+    let without_num = if let Some(dot_pos) = trimmed.find(". ") {
+        if trimmed[..dot_pos].chars().all(|c| c.is_ascii_digit()) {
+            &trimmed[dot_pos + 2..]
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    // Strip trailing "(...)"
+    let base = without_num
+        .split('(')
+        .next()
+        .unwrap_or(without_num)
+        .trim();
+    // Title-case nicely
+    base.split_whitespace()
+        .map(|w| {
+            if w == "&" || w == "/" {
+                w.to_string()
+            } else if w.eq_ignore_ascii_case("NEXA") || w.eq_ignore_ascii_case("UI") {
+                w.to_uppercase()
+            } else {
+                let mut ch = w.chars();
+                match ch.next() {
+                    Some(first) => {
+                        format!("{}{}", first.to_uppercase(), ch.as_str().to_lowercase())
+                    }
+                    None => String::new(),
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn humanize_key_combo(raw_lhs: &str) -> String {
+    let cleaned = raw_lhs
+        .replace("MOD", "\"SUPER\"")
+        .replace("..", "")
+        .replace('"', "");
+    cleaned
+        .split('+')
+        .map(|p| match p.trim() {
+            "SUPER" => "Super",
+            "SHIFT" => "Shift",
+            "ALT" => "Alt",
+            "CTRL" | "CONTROL" => "Ctrl",
+            "SPACE" | "space" => "Space",
+            "TAB" | "Tab" => "Tab",
+            "Return" => "Return",
+            "Escape" => "Esc",
+            "comma" => ",",
+            "slash" => "/",
+            "period" => ".",
+            "grave" => "`",
+            "left" => "←",
+            "right" => "→",
+            "up" => "↑",
+            "down" => "↓",
+            "mouse:272" => "Left Drag",
+            "mouse:273" => "Right Drag",
+            "mouse_down" => "Scroll Down",
+            "mouse_up" => "Scroll Up",
+            other => other,
+        })
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+fn infer_action_label(rhs: &str, last_comment: &str) -> String {
+    let r = rhs.trim();
+    let lower = r.to_lowercase();
+
+    if lower.contains("hypr terminal") {
+        return "Open Tiled Terminal".to_string();
+    }
+    if lower.contains("scratchpad terminal") {
+        return "Toggle Floating Scratchpad Terminal".to_string();
+    }
+    if lower.contains("scratchpad files") {
+        return "Toggle Scratchpad File Manager".to_string();
+    }
+    if lower.contains("scratchpad music") {
+        return "Toggle Scratchpad Music Player (NexaTunes)".to_string();
+    }
+    if lower.contains("exec_cmd(browser)") {
+        return "Launch Web Browser".to_string();
+    }
+    if lower.contains("qs controls toggle") {
+        return "Toggle Controls & Quick Management Hub".to_string();
+    }
+    if lower.contains("qs settings") {
+        return "Open Unified NEXA Settings Hub".to_string();
+    }
+    if lower.contains("displayprojection") {
+        return "Toggle Display Projection Switcher OSD".to_string();
+    }
+    if lower.contains("workspacemanager") {
+        return "Toggle Workspace Manager / Exposé".to_string();
+    }
+    if lower.contains("game_mode_script") || lower.contains("game-mode") {
+        return "Toggle Zero-Latency Game Mode".to_string();
+    }
+    if lower.contains("nexa:wallpaper") {
+        return "Toggle 3D Wallpaper Picker".to_string();
+    }
+    if lower.contains("island search") {
+        return "Open Dynamic Island Omnibar Search".to_string();
+    }
+    if lower.contains("applauncher") {
+        return "Toggle Application Launcher Grid".to_string();
+    }
+    if lower.contains("screenshot capture") {
+        return "Instant Screenshot Capture".to_string();
+    }
+    if lower.contains("snipping capture") {
+        return "Interactive Snipping & NexaShot Studio".to_string();
+    }
+    if lower.contains("utility-dock") || lower.contains("nexa:dock") || lower.contains("qs dock") {
+        return "Toggle Desktop Dock".to_string();
+    }
+    if lower.contains("nexa:lock") {
+        return "Lock Screen".to_string();
+    }
+    if lower.contains("locksettings") {
+        return "Open Lock Screen & Theme Settings".to_string();
+    }
+    if lower.contains("qs clipboard") {
+        return "Toggle Clipboard History Manager".to_string();
+    }
+    if lower.contains("qs keybinds") {
+        return "Toggle Live Keybindings Cheat-Sheet".to_string();
+    }
+    if lower.contains("window.close") {
+        return "Close Active Window".to_string();
+    }
+    if lower.contains("window.kill") {
+        return "Force-Kill Active Window".to_string();
+    }
+    if lower.contains("window.fullscreen") {
+        return "Toggle Fullscreen".to_string();
+    }
+    if lower.contains("window.resize") && lower.contains("window.float") {
+        return "Toggle Float, Resize (1000×660) & Center".to_string();
+    }
+    if lower.contains("window.float") {
+        return "Toggle Floating Window".to_string();
+    }
+    if lower.contains("window.pseudo") {
+        return "Toggle Pseudotile Window".to_string();
+    }
+    if lower.contains("window.drag") {
+        return "Drag Window with Mouse".to_string();
+    }
+    if lower.contains("window.resize") {
+        return "Resize Window with Mouse".to_string();
+    }
+    if lower.contains("direction = \"left\"") {
+        return if lower.contains("window.move") {
+            "Move Window Left".to_string()
+        } else {
+            "Focus Window Left".to_string()
+        };
+    }
+    if lower.contains("direction = \"right\"") {
+        return if lower.contains("window.move") {
+            "Move Window Right".to_string()
+        } else {
+            "Focus Window Right".to_string()
+        };
+    }
+    if lower.contains("direction = \"up\"") {
+        return if lower.contains("window.move") {
+            "Move Window Up".to_string()
+        } else {
+            "Focus Window Up".to_string()
+        };
+    }
+    if lower.contains("direction = \"down\"") {
+        return if lower.contains("window.move") {
+            "Move Window Down".to_string()
+        } else {
+            "Focus Window Down".to_string()
+        };
+    }
+    if lower.contains("workspace = \"e+1\"") {
+        return "Next Occupied Workspace".to_string();
+    }
+    if lower.contains("workspace = \"e-1\"") {
+        return "Previous Occupied Workspace".to_string();
+    }
+    if lower.contains("toggle_special(\"magic\")") {
+        return "Toggle Magic Special Workspace".to_string();
+    }
+    if lower.contains("volume-up") {
+        return "Volume Up (+5% Island OSD)".to_string();
+    }
+    if lower.contains("volume-down") {
+        return "Volume Down (-5% Island OSD)".to_string();
+    }
+    if lower.contains("toggle-mic-mute") {
+        return "Toggle Microphone Mute".to_string();
+    }
+    if lower.contains("toggle-mute") {
+        return "Toggle Audio Output Mute".to_string();
+    }
+    if lower.contains("brightness-up") {
+        return "Brightness Up (+5% Island OSD)".to_string();
+    }
+    if lower.contains("brightness-down") {
+        return "Brightness Down (-5% Island OSD)".to_string();
+    }
+    if lower.contains("island airplane") {
+        return "Toggle Airplane Mode".to_string();
+    }
+    if lower.contains("playerctl next") {
+        return "Next Media Track".to_string();
+    }
+    if lower.contains("playerctl previous") {
+        return "Previous Media Track".to_string();
+    }
+    if lower.contains("playerctl play-pause") {
+        return "Play / Pause Media".to_string();
+    }
+    if lower.contains("allgaps toggle") {
+        return "Toggle Workspace Gaps".to_string();
+    }
+    if lower.contains("island control-center") {
+        return "Toggle Dynamic Island Control Center".to_string();
+    }
+    if lower.contains("hyprctl reload") {
+        return "Hot-Reload Hyprland Config".to_string();
+    }
+    if lower.contains("island power") {
+        return "Open Dynamic Island Power Menu".to_string();
+    }
+    if lower.contains("hl.dsp.exit") {
+        return "Exit Hyprland Session".to_string();
+    }
+    if lower.contains("systemctl poweroff") {
+        return "System Power Off".to_string();
+    }
+    if lower.contains("systemctl reboot") {
+        return "System Reboot".to_string();
+    }
+
+    if !last_comment.is_empty() {
+        let clean = last_comment
+            .split('(')
+            .next()
+            .unwrap_or(last_comment)
+            .trim()
+            .trim_end_matches(':')
+            .to_string();
+        if !clean.is_empty() {
+            return clean;
+        }
+    }
+
+    r.chars().take(60).collect()
+}
+
+pub fn parse_binds_lua_str(content: &str) -> Vec<KeybindEntry> {
+    let mut entries = Vec::new();
+    let mut current_category = "General".to_string();
+    let mut last_comment = String::new();
+    let lines: Vec<&str> = content.lines().collect();
+
+    for i in 0..lines.len() {
+        let line = lines[i].trim();
+        if line.is_empty() {
+            last_comment.clear();
+            continue;
+        }
+
+        // Section divider header: -- === ... followed by -- N. TITLE
+        if line.starts_with("-- ===") {
+            if let Some(next_line) = lines.get(i + 1) {
+                let nl = next_line.trim();
+                if nl.starts_with("--") && !nl.starts_with("-- ===") {
+                    let title = clean_section_title(nl);
+                    if !title.is_empty()
+                        && !title.to_lowercase().contains("master keybindings")
+                        && !title.to_lowercase().contains("how to customize")
+                    {
+                        current_category = title;
+                    }
+                }
+            }
+            last_comment.clear();
+            continue;
+        }
+
+        if let Some(c) = line.strip_prefix("--") {
+            let trimmed_c = c.trim();
+            if !trimmed_c.starts_with("===") && !trimmed_c.is_empty() && last_comment.is_empty() {
+                last_comment = trimmed_c.to_string();
+            }
+            continue;
+        }
+
+        // Workspace loop special case
+        if line.starts_with("for workspace = 1, 10") {
+            entries.push(KeybindEntry {
+                category: current_category.clone(),
+                keys: "Super + 1..0".to_string(),
+                action: "Switch to Workspace 1–10".to_string(),
+            });
+            entries.push(KeybindEntry {
+                category: current_category.clone(),
+                keys: "Super + Shift + 1..0".to_string(),
+                action: "Move Active Window to Workspace 1–10".to_string(),
+            });
+            last_comment.clear();
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix("hl.bind(") {
+            // Skip internal loop variable bindings `.. key`
+            if rest.contains(".. key") {
+                continue;
+            }
+            if let Some(comma_idx) = rest.find(',') {
+                let raw_lhs = &rest[..comma_idx];
+                let raw_rhs = &rest[comma_idx + 1..];
+                let keys = humanize_key_combo(raw_lhs);
+                let action = if raw_rhs.trim_start().starts_with("function()")
+                    && current_category.to_lowercase().contains("show desktop")
+                {
+                    "Show Desktop (Minimize / Restore All Windows)".to_string()
+                } else {
+                    infer_action_label(raw_rhs, &last_comment)
+                };
+
+                if !keys.is_empty() {
+                    entries.push(KeybindEntry {
+                        category: current_category.clone(),
+                        keys,
+                        action,
+                    });
+                }
+            }
+            last_comment.clear();
+        }
+    }
+
+    entries
+}
+
+pub fn load_keybinds() -> Result<Vec<KeybindEntry>, String> {
+    let home = env::var("HOME").unwrap_or_else(|_| "/home/shnx".to_string());
+    let config_home = env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{home}/.config"));
+    let path = PathBuf::from(config_home)
+        .join("hypr")
+        .join("config")
+        .join("binds.lua");
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    Ok(parse_binds_lua_str(&content))
+}
+
+#[cfg(test)]
+mod keybind_tests {
+    use super::*;
+
+    #[test]
+    fn parses_binds_lua_sample() {
+        let sample = r#"
+-- ==============================================================================
+-- 3. NEXA DESKTOP UI & UTILITIES
+-- ==============================================================================
+hl.bind(MOD .. " + SPACE", hl.dsp.exec_cmd(nexad .. " island search"))
+hl.bind(MOD .. " + comma", hl.dsp.exec_cmd(nexad .. " qs settings toggleWindow"))
+for workspace = 1, 10 do
+    local key = (workspace == 10) and 0 or workspace
+    hl.bind(MOD .. " + " .. key, hl.dsp.focus({ workspace = workspace }))
+end
+"#;
+        let parsed = parse_binds_lua_str(sample);
+        assert_eq!(parsed.len(), 4);
+        assert_eq!(parsed[0].category, "NEXA Desktop UI & Utilities");
+        assert_eq!(parsed[0].keys, "Super + Space");
+        assert_eq!(parsed[1].keys, "Super + ,");
+        assert_eq!(parsed[2].keys, "Super + 1..0");
     }
 }

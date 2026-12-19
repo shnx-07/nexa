@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Io
 
 import "../../NewNexaUI" as NexaUI
+import "../../services" as Services
 import "../appLauncher" as AppLauncher
 
 
@@ -32,6 +33,7 @@ Item {
 
     property bool queryQueued: false
     property bool searching: false
+    property int _rpcSeq: 0
 
     // Initial desktop applications cache for zero-query state
     property var initialApps: []
@@ -164,9 +166,7 @@ Item {
     onVisibleChanged: {
         if (visible) {
             Qt.callLater(activate)
-            if (root.initialApps.length === 0) {
-                loadInitialApps()
-            }
+            loadInitialApps()
         }
     }
 
@@ -174,24 +174,79 @@ Item {
         loadInitialApps()
     }
 
+    Connections {
+        target: Services.NexaDaemon
+        function onConnectedChanged() {
+            if (Services.NexaDaemon.connected && root.initialApps.length === 0) {
+                root.loadInitialApps()
+            }
+        }
+    }
+
+    function _runInitialAppsCliFallback() {
+        if (!initialAppsProcess.running) {
+            initialAppsProcess.command = [root.nexadPath, "search", "initial"]
+            initialAppsProcess.running = true
+        }
+    }
+
     function loadInitialApps() {
-        initialAppsProcess.command = [root.nexadPath, "search", "query", "a"]
-        initialAppsProcess.running = true
+        if (Services.NexaDaemon.connected) {
+            const ok = Services.NexaDaemon.call(
+                "search.initial",
+                { limit: 30 },
+                res => {
+                    if (Array.isArray(res)) {
+                        root.initialApps = res.filter(item => item.kind === "app" || item.kind === "appimage")
+                    }
+                },
+                _err => root._runInitialAppsCliFallback()
+            )
+            if (ok) return
+        }
+        root._runInitialAppsCliFallback()
     }
 
     // ============================================================
-    // SEARCH EXECUTION & DEBOUNCE
+    // SEARCH EXECUTION & DEBOUNCE (Zero-fork RPC with CLI fallback)
     // ============================================================
 
     function queueSearch() {
         root.pendingQuery = searchInput.text.trim()
         root.resetHoverSelection()
         root.selectedIndex = 0
+        root._rpcSeq++
 
         if (root.pendingQuery.length === 0) {
             debounce.stop()
+            root.searching = false
             root.results = []
             return
+        }
+
+        // Instant zero-debounce query when connected to persistent nexad socket
+        if (Services.NexaDaemon.connected) {
+            debounce.stop()
+            const seq = root._rpcSeq
+            const q = root.pendingQuery
+            root.activeQuery = q
+            root.searching = true
+            const sent = Services.NexaDaemon.call(
+                "search.query",
+                { query: q },
+                res => {
+                    if (seq !== root._rpcSeq || q !== root.pendingQuery) return
+                    root.searching = false
+                    root.results = Array.isArray(res) ? res : []
+                    root.selectedIndex = 0
+                },
+                _err => {
+                    if (seq !== root._rpcSeq) return
+                    root.searching = false
+                    debounce.restart()
+                }
+            )
+            if (sent) return
         }
 
         debounce.restart()
@@ -248,17 +303,36 @@ Item {
         if (!result) return
 
         if (result.kind === "command") {
-            Quickshell.execDetached([root.nexadPath, "search", "run", result.exec || result.path])
+            const cmd = String(result.exec || result.path || "")
+            if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("search.run", { command: cmd }, null, () => {
+                Quickshell.execDetached([root.nexadPath, "search", "run", cmd])
+            })) {
+                Quickshell.execDetached([root.nexadPath, "search", "run", cmd])
+            }
         } else {
             const target = String(result.path && result.path.length > 0 ? result.path : result.id)
-            Quickshell.execDetached([root.nexadPath, "search", "open", target])
+            if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("search.open", { target: target }, () => {
+                // Refresh frecency order in background for next open
+                Qt.callLater(root.loadInitialApps)
+            }, () => {
+                Quickshell.execDetached([root.nexadPath, "search", "open", target])
+            })) {
+                Quickshell.execDetached([root.nexadPath, "search", "open", target])
+            }
         }
 
         root.accepted()
     }
 
     function launchAppId(appId) {
-        Quickshell.execDetached([root.nexadPath, "search", "open", appId])
+        const target = String(appId || "")
+        if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("search.open", { target: target }, () => {
+            Qt.callLater(root.loadInitialApps)
+        }, () => {
+            Quickshell.execDetached([root.nexadPath, "search", "open", target])
+        })) {
+            Quickshell.execDetached([root.nexadPath, "search", "open", target])
+        }
         root.accepted()
     }
 
@@ -353,7 +427,7 @@ Item {
                 Text {
                     anchors.fill: parent
                     visible: searchInput.text.length === 0
-                    text: "Search applications..."
+                    text: "Search apps, files, math, #colors, or 'w ' for windows..."
                     color: NexaUI.NexaColors.mutedText
                     verticalAlignment: Text.AlignVCenter
                     font: searchInput.font
@@ -475,11 +549,26 @@ Item {
                             anchors.centerIn: parent
                             width: 32
                             height: 32
-                            visible: resultRow.modelData.kind === "app" || resultRow.modelData.kind === "appimage"
+                            visible: resultRow.modelData.kind === "app"
+                                  || resultRow.modelData.kind === "appimage"
+                                  || resultRow.modelData.kind === "window"
                             source: root.appIconSource(resultRow.modelData.icon)
                             sourceSize: Qt.size(64, 64)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
+                        }
+
+                        // Subtle live window badge dot for open Hyprland windows
+                        Rectangle {
+                            visible: resultRow.modelData.kind === "window"
+                            width: 10
+                            height: 10
+                            radius: 5
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            color: NexaUI.NexaColors.primary
+                            border.width: 1.5
+                            border.color: NexaUI.NexaColors.surface
                         }
 
                         Image {
@@ -491,6 +580,38 @@ Item {
                             sourceSize: Qt.size(64, 64)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
+                        }
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 30
+                            height: 30
+                            radius: 9
+                            visible: resultRow.modelData.kind === "calc"
+                            color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16)
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.35)
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰪚"
+                                color: NexaUI.NexaColors.primary
+                                font.family: NexaUI.NexaTypography.familyIcon
+                                font.pixelSize: 17
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 28
+                            height: 28
+                            radius: 9
+                            visible: resultRow.modelData.kind === "color"
+                            color: (resultRow.modelData.kind === "color" && resultRow.modelData.icon)
+                                ? resultRow.modelData.icon
+                                : "transparent"
+                            border.width: 1
+                            border.color: NexaUI.NexaColors.borderSubtle
                         }
 
                         Text {
@@ -550,10 +671,15 @@ Item {
                     // Enter Key Action for selected item
                     Text {
                         visible: resultRow.selected
-                        text: "↵"
+                        text: {
+                            const k = resultRow.modelData.kind
+                            if (k === "calc" || k === "color") return "Copy ↵"
+                            if (k === "window") return "Focus ↵"
+                            return "↵"
+                        }
                         color: NexaUI.NexaColors.primary
                         font.family: NexaUI.NexaTypography.familyMono
-                        font.pixelSize: 15
+                        font.pixelSize: (resultRow.modelData.kind === "calc" || resultRow.modelData.kind === "color" || resultRow.modelData.kind === "window") ? 12 : 15
                         font.weight: Font.Bold
                         Layout.alignment: Qt.AlignVCenter
                     }

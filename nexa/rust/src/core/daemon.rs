@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use crate::core::system;
 use crate::hardware::{audio, brightness, network, screenTemp};
 use crate::media_tools::recorder;
+use crate::services::{appLauncher, clipboard, search};
 
 pub fn socket_path() -> PathBuf {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
@@ -292,6 +293,72 @@ fn dispatch_rpc(
             Ok(json!({ "changed": changed }))
         }
 
+        // Search & Omnibar (zero-fork in-memory index)
+        "search.initial" => {
+            let limit = param_u32(params, "limit", 30) as usize;
+            to_json(search::initial_results(limit)).map_err(map_err)
+        }
+        "search.query" => {
+            let q = params.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            to_json(search::query_results(q)).map_err(map_err)
+        }
+        "search.open" => {
+            let target = param_str(params, "target").map_err(map_err)?;
+            search::open_result(target).map_err(map_err)
+        }
+        "search.run" => {
+            let cmd = param_str(params, "command").map_err(map_err)?;
+            search::run_detached(cmd)
+                .map(|_| json!({ "ok": true }))
+                .map_err(map_err)
+        }
+        "search.refresh" => Ok(search::refresh_result()),
+
+        // Clipboard (zero-fork RPC)
+        "clipboard.list" => to_json(clipboard::list_entries()).map_err(map_err),
+        "clipboard.search" => {
+            let q = params.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            to_json(clipboard::search_entries(q)).map_err(map_err)
+        }
+        "clipboard.get" => {
+            let id = param_str(params, "id").map_err(map_err)?;
+            clipboard::get_entry(id).map_err(map_err)
+        }
+        "clipboard.copy" => {
+            let id = param_str(params, "id").map_err(map_err)?;
+            clipboard::copy_entry(id).map_err(map_err)
+        }
+        "clipboard.pin" => {
+            let id = param_str(params, "id").map_err(map_err)?;
+            clipboard::pin_entry(id).map_err(map_err)
+        }
+        "clipboard.unpin" => {
+            let id = param_str(params, "id").map_err(map_err)?;
+            clipboard::unpin_entry(id).map_err(map_err)
+        }
+        "clipboard.delete" => {
+            let id = param_str(params, "id").map_err(map_err)?;
+            clipboard::delete_entry(id).map_err(map_err)
+        }
+        "clipboard.clear" => clipboard::clear_entries().map_err(map_err),
+
+        // AppLauncher (zero-fork in-memory desktop entry cache + frecency)
+        "appLauncher.list" => serde_json::to_value(appLauncher::list_payload())
+            .map_err(|e| ("rpc_error".to_string(), e.to_string())),
+        "appLauncher.search" => {
+            let q = params.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            serde_json::to_value(appLauncher::search_payload(q))
+                .map_err(|e| ("rpc_error".to_string(), e.to_string()))
+        }
+        "appLauncher.launch" => {
+            let id = param_str(params, "id").map_err(map_err)?;
+            appLauncher::launch_result(id).map_err(map_err)
+        }
+        "appLauncher.refresh" => Ok(appLauncher::refresh_payload()),
+
+        // Live Hyprland keybindings parser (~/.config/hypr/config/binds.lua)
+        "hypr.keybinds" => to_json(crate::hyprland::load_keybinds()).map_err(map_err),
+
         _ => Err((
             "unknown_method".to_string(),
             format!("unknown method: {method}"),
@@ -376,6 +443,12 @@ pub fn run_daemon() -> Result<(), String> {
     let listener = UnixListener::bind(&sock_path)
         .map_err(|e| format!("bind {}: {e}", sock_path.display()))?;
     let _ = fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600));
+
+    // Pre-warm the in-memory search, launcher & frecency caches asynchronously on daemon start
+    thread::spawn(|| {
+        let _ = search::initial_results(1);
+        let _ = appLauncher::list_payload();
+    });
 
     let subs: Subscribers = Arc::new(Mutex::new(Vec::new()));
 

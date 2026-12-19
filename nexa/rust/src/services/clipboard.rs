@@ -234,8 +234,12 @@ fn load_entries() -> Result<Vec<ClipboardEntry>, String> {
 // LIST
 // ============================================================
 
+pub fn list_entries() -> Result<Vec<ClipboardEntry>, String> {
+    load_entries()
+}
+
 pub fn list() {
-    match load_entries() {
+    match list_entries() {
         Ok(entries) => {
             println!(
                 "{}",
@@ -253,28 +257,29 @@ pub fn list() {
 // SEARCH
 // ============================================================
 
-pub fn search(query: &str) {
+pub fn search_entries(query: &str) -> Result<Vec<ClipboardEntry>, String> {
     let query = query.to_lowercase();
+    let entries = load_entries()?;
+    let filtered: Vec<ClipboardEntry> = entries
+        .into_iter()
+        .filter(|entry| {
+            if entry.preview.to_lowercase().contains(&query) {
+                return true;
+            }
 
-    match load_entries() {
-        Ok(entries) => {
-            let filtered: Vec<ClipboardEntry> = entries
-                .into_iter()
-                .filter(|entry| {
-                    if entry.preview.to_lowercase().contains(&query) {
-                        return true;
-                    }
+            if entry.entry_type == "image" {
+                query.contains("image") || query.contains("png") || query.contains("screenshot")
+            } else {
+                false
+            }
+        })
+        .collect();
+    Ok(filtered)
+}
 
-                    if entry.entry_type == "image" {
-                        query.contains("image")
-                            || query.contains("png")
-                            || query.contains("screenshot")
-                    } else {
-                        false
-                    }
-                })
-                .collect();
-
+pub fn search(query: &str) {
+    match search_entries(query) {
+        Ok(filtered) => {
             println!(
                 "{}",
                 serde_json::to_string(&filtered).unwrap_or_else(|_| "[]".to_string())
@@ -291,128 +296,87 @@ pub fn search(query: &str) {
 // GET
 // ============================================================
 
-pub fn get(id: &str) {
-    let raw = match run_command("cliphist", &["list"]) {
-        Ok(value) => value,
+pub fn get_entry(id: &str) -> Result<serde_json::Value, String> {
+    let raw = run_command("cliphist", &["list"])?;
 
-        Err(error) => {
-            eprintln!("{error}");
-            return;
-        }
-    };
-
-    let target = raw.lines().find(|line| {
-        line.split('\t')
-            .next()
-            .map(|entry_id| entry_id == id)
-            .unwrap_or(false)
-    });
-
-    let Some(target) = target else {
-        eprintln!("Clipboard entry not found");
-        return;
-    };
+    let target = raw
+        .lines()
+        .find(|line| {
+            line.split('\t')
+                .next()
+                .map(|entry_id| entry_id == id)
+                .unwrap_or(false)
+        })
+        .ok_or_else(|| "Clipboard entry not found".to_string())?;
 
     let preview = target.splitn(2, '\t').nth(1).unwrap_or("");
-
     let kind = entry_type(preview);
-
-    let bytes = match decode_bytes(id) {
-        Ok(bytes) => bytes,
-
-        Err(error) => {
-            eprintln!("{error}");
-            return;
-        }
-    };
+    let bytes = decode_bytes(id)?;
 
     if kind == "image" {
-        match cache_image(id, &bytes) {
-            Ok(path) => {
-                let path_string = path.to_string_lossy().to_string();
+        let path = cache_image(id, &bytes)?;
+        let path_string = path.to_string_lossy().to_string();
+        let source = format!("file://{}", path_string);
 
-                let source = format!("file://{}", path_string);
-
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "id": id,
-                        "type": "image",
-                        "size_bytes": bytes.len(),
-                        "path": path_string,
-                        "source": source
-                    })
-                );
-            }
-
-            Err(error) => {
-                eprintln!("{error}");
-            }
-        }
-
-        return;
+        return Ok(serde_json::json!({
+            "id": id,
+            "type": "image",
+            "size_bytes": bytes.len(),
+            "path": path_string,
+            "source": source
+        }));
     }
 
     let content = String::from_utf8_lossy(&bytes).to_string();
 
-    println!(
-        "{}",
-        serde_json::json!({
-            "id": id,
-            "type": "text",
-            "content": content,
-            "size_bytes": bytes.len()
-        })
-    );
+    Ok(serde_json::json!({
+        "id": id,
+        "type": "text",
+        "content": content,
+        "size_bytes": bytes.len()
+    }))
+}
+
+pub fn get(id: &str) {
+    match get_entry(id) {
+        Ok(val) => println!("{val}"),
+        Err(error) => eprintln!("{error}"),
+    }
 }
 
 // ============================================================
 // COPY
 // ============================================================
 
-pub fn copy(id: &str) {
-    let mut decode = match Command::new("cliphist")
+pub fn copy_entry(id: &str) -> Result<serde_json::Value, String> {
+    let mut decode = Command::new("cliphist")
         .args(["decode", id])
         .stdout(Stdio::piped())
         .spawn()
-    {
-        Ok(child) => child,
+        .map_err(|error| format!("Failed to decode clipboard item: {error}"))?;
 
-        Err(error) => {
-            eprintln!("Failed to decode clipboard item: {error}");
-
-            return;
-        }
-    };
-
-    let Some(stdout) = decode.stdout.take() else {
-        eprintln!("Failed to read clipboard data");
-
-        return;
-    };
+    let stdout = decode
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to read clipboard data".to_string())?;
 
     let result = Command::new("wl-copy").stdin(stdout).status();
-
     let _ = decode.wait();
 
     match result {
-        Ok(status) if status.success() => {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "success": true,
-                    "id": id
-                })
-            );
-        }
+        Ok(status) if status.success() => Ok(serde_json::json!({
+            "success": true,
+            "id": id
+        })),
+        Ok(_) => Err("wl-copy failed".to_string()),
+        Err(error) => Err(format!("Failed to run wl-copy: {error}")),
+    }
+}
 
-        Ok(_) => {
-            eprintln!("wl-copy failed");
-        }
-
-        Err(error) => {
-            eprintln!("Failed to run wl-copy: {error}");
-        }
+pub fn copy(id: &str) {
+    match copy_entry(id) {
+        Ok(val) => println!("{val}"),
+        Err(error) => eprintln!("{error}"),
     }
 }
 
@@ -420,26 +384,21 @@ pub fn copy(id: &str) {
 // PIN
 // ============================================================
 
-pub fn pin(id: &str) {
+pub fn pin_entry(id: &str) -> Result<serde_json::Value, String> {
     let mut pins = load_pins();
-
     pins.insert(id.to_string());
+    save_pins(&pins)?;
+    Ok(serde_json::json!({
+        "success": true,
+        "id": id,
+        "pinned": true
+    }))
+}
 
-    match save_pins(&pins) {
-        Ok(_) => {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "success": true,
-                    "id": id,
-                    "pinned": true
-                })
-            );
-        }
-
-        Err(error) => {
-            eprintln!("{error}");
-        }
+pub fn pin(id: &str) {
+    match pin_entry(id) {
+        Ok(val) => println!("{val}"),
+        Err(error) => eprintln!("{error}"),
     }
 }
 
@@ -447,26 +406,21 @@ pub fn pin(id: &str) {
 // UNPIN
 // ============================================================
 
-pub fn unpin(id: &str) {
+pub fn unpin_entry(id: &str) -> Result<serde_json::Value, String> {
     let mut pins = load_pins();
-
     pins.remove(id);
+    save_pins(&pins)?;
+    Ok(serde_json::json!({
+        "success": true,
+        "id": id,
+        "pinned": false
+    }))
+}
 
-    match save_pins(&pins) {
-        Ok(_) => {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "success": true,
-                    "id": id,
-                    "pinned": false
-                })
-            );
-        }
-
-        Err(error) => {
-            eprintln!("{error}");
-        }
+pub fn unpin(id: &str) {
+    match unpin_entry(id) {
+        Ok(val) => println!("{val}"),
+        Err(error) => eprintln!("{error}"),
     }
 }
 
@@ -474,90 +428,61 @@ pub fn unpin(id: &str) {
 // DELETE
 // ============================================================
 
-pub fn delete(id: &str) {
-    let list = match run_command("cliphist", &["list"]) {
-        Ok(value) => value,
+pub fn delete_entry(id: &str) -> Result<serde_json::Value, String> {
+    let list = run_command("cliphist", &["list"])?;
 
-        Err(error) => {
-            eprintln!("{error}");
+    let target = list
+        .lines()
+        .find(|line| {
+            line.split('\t')
+                .next()
+                .map(|entry_id| entry_id == id)
+                .unwrap_or(false)
+        })
+        .ok_or_else(|| "Clipboard entry not found".to_string())?;
 
-            return;
-        }
-    };
-
-    let target = list.lines().find(|line| {
-        line.split('\t')
-            .next()
-            .map(|entry_id| entry_id == id)
-            .unwrap_or(false)
-    });
-
-    let Some(target) = target else {
-        eprintln!("Clipboard entry not found");
-
-        return;
-    };
-
-    let mut child = match Command::new("cliphist")
+    let mut child = Command::new("cliphist")
         .arg("delete")
         .stdin(Stdio::piped())
         .spawn()
-    {
-        Ok(child) => child,
-
-        Err(error) => {
-            eprintln!("Failed to run cliphist delete: {error}");
-
-            return;
-        }
-    };
+        .map_err(|error| format!("Failed to run cliphist delete: {error}"))?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        if let Err(error) = writeln!(stdin, "{target}") {
-            eprintln!("Failed to send clipboard entry: {error}");
-
-            return;
-        }
+        writeln!(stdin, "{target}")
+            .map_err(|error| format!("Failed to send clipboard entry: {error}"))?;
     }
 
     match child.wait() {
         Ok(status) if status.success() => {
             let mut pins = load_pins();
-
             if pins.remove(id) {
                 let _ = save_pins(&pins);
             }
 
-            // remove cached preview if present
-
             let cache = image_cache_dir();
-
             if let Ok(files) = fs::read_dir(&cache) {
                 for file in files.flatten() {
                     let name = file.file_name().to_string_lossy().to_string();
-
                     if name.starts_with(&format!("{id}.")) {
                         let _ = fs::remove_file(file.path());
                     }
                 }
             }
 
-            println!(
-                "{}",
-                serde_json::json!({
-                    "success": true,
-                    "id": id
-                })
-            );
+            Ok(serde_json::json!({
+                "success": true,
+                "id": id
+            }))
         }
+        Ok(_) => Err("Failed to delete clipboard entry".to_string()),
+        Err(error) => Err(format!("Failed to wait for delete: {error}")),
+    }
+}
 
-        Ok(_) => {
-            eprintln!("Failed to delete clipboard entry");
-        }
-
-        Err(error) => {
-            eprintln!("Failed to wait for delete: {error}");
-        }
+pub fn delete(id: &str) {
+    match delete_entry(id) {
+        Ok(val) => println!("{val}"),
+        Err(error) => eprintln!("{error}"),
     }
 }
 
@@ -565,36 +490,32 @@ pub fn delete(id: &str) {
 // CLEAR
 // ============================================================
 
-pub fn clear() {
+pub fn clear_entries() -> Result<serde_json::Value, String> {
     match Command::new("cliphist").arg("wipe").status() {
         Ok(status) if status.success() => {
             let pin_file = pins_path();
-
             if pin_file.exists() {
                 let _ = fs::remove_file(pin_file);
             }
 
             let cache = image_cache_dir();
-
             if cache.exists() {
                 let _ = fs::remove_dir_all(cache);
             }
 
-            println!(
-                "{}",
-                serde_json::json!({
-                    "success": true
-                })
-            );
+            Ok(serde_json::json!({
+                "success": true
+            }))
         }
+        Ok(_) => Err("Failed to clear clipboard history".to_string()),
+        Err(error) => Err(format!("Failed to run cliphist wipe: {error}")),
+    }
+}
 
-        Ok(_) => {
-            eprintln!("Failed to clear clipboard history");
-        }
-
-        Err(error) => {
-            eprintln!("Failed to run cliphist wipe: {error}");
-        }
+pub fn clear() {
+    match clear_entries() {
+        Ok(val) => println!("{val}"),
+        Err(error) => eprintln!("{error}"),
     }
 }
 

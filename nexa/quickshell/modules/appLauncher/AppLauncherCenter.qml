@@ -16,59 +16,69 @@ PanelWindow {
 
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "nexa-launcher"
-    WlrLayershell.keyboardFocus: windowAlive ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: openState ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     exclusionMode: ExclusionMode.Ignore
     aboveWindows: true
     focusable: true
     color: "transparent"
 
-    property bool windowAlive: false
-    visible: windowAlive
+    property bool openState: false
+    property real reveal: openState ? 1.0 : 0.0
+
+    Behavior on reveal {
+        NumberAnimation {
+            duration: root.openState ? NexaUI.NexaMotion.durationNormal : NexaUI.NexaMotion.durationFast
+            easing.type: root.openState ? NexaUI.NexaMotion.emphasizedEasing : NexaUI.NexaMotion.accelerationEasing
+        }
+    }
+
+    visible: reveal > 0.005
 
     function openLauncher() {
-        windowAlive = true;
-        launcherView.activate();
+        openState = true
+        Qt.callLater(() => launcherView.activate())
     }
 
     function closeLauncher() {
-        windowAlive = false;
+        openState = false
     }
 
     function toggleLauncher() {
-        if (windowAlive) closeLauncher();
-        else openLauncher();
+        if (openState) closeLauncher()
+        else openLauncher()
     }
 
-    // Scrim backdrop
-    Rectangle {
+    // Pure transparent click-outside catcher (NO fullscreen scrim, NO background blur)
+    MouseArea {
         anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.45)
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: root.closeLauncher()
-        }
+        enabled: root.openState
+        onClicked: root.closeLauncher()
     }
 
-    // Centered Launcher Card
+    // Elevated floating shadow strictly under the launcher card
+    NexaUI.NexaShadow {
+        targetItem: launcherFrame
+        elevation: 3
+        spread: 0.15
+    }
+
+    // Modern Crisp Floating Launcher Frame
     Rectangle {
         id: launcherFrame
         anchors.centerIn: parent
-        width: Math.min(780, parent.width - 48)
-        height: Math.min(640, parent.height - 80)
-        radius: NexaUI.NexaTokens.nexaRounding > 0 ? NexaUI.NexaTokens.nexaRounding : NexaUI.NexaTokens.radiusLg
-        color: NexaUI.NexaColors.surface
-        border.width: NexaUI.NexaTokens.borderThin
-        border.color: NexaUI.NexaColors.activeBorder
+        width: Math.min(860, parent.width - 48)
+        height: Math.min(580, parent.height - 80)
+        radius: NexaUI.NexaTokens.nexaRounding > 0
+            ? Math.max(16, NexaUI.NexaTokens.nexaRounding)
+            : 0
+        color: NexaUI.MatugenColors.surface
+        border.width: 1
+        border.color: NexaUI.NexaColors.alpha(NexaUI.MatugenColors.on_surface, 0.14)
         clip: true
+        opacity: root.reveal
+        scale: 0.96 + 0.04 * root.reveal
 
-        NexaUI.NexaShadow {
-            targetItem: launcherFrame
-            elevation: 3
-            spread: 0.16
-        }
-
-        // Prevent clicks inside card from closing backdrop
+        // Prevent clicks inside card from propagating to click-outside catcher
         MouseArea {
             anchors.fill: parent
             onClicked: {}
@@ -77,8 +87,19 @@ PanelWindow {
         AppLauncherIsland {
             id: launcherView
             anchors.fill: parent
-            visible: root.windowAlive
+            visible: root.visible
             onRequestClose: root.closeLauncher()
+        }
+
+        // Subtle outer specular rim
+        Rectangle {
+            anchors.fill: parent
+            radius: launcherFrame.radius
+            color: "transparent"
+            border.width: 1
+            border.color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.22)
+            enabled: false
+            z: 50
         }
     }
 }

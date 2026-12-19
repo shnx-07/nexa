@@ -127,9 +127,8 @@ hl.bind(MOD .. " + M", hl.dsp.exec_cmd(nexad .. " hypr scratchpad music"))
 -- ==============================================================================
 -- 3. NEXA DESKTOP UI & UTILITIES
 -- ==============================================================================
--- Controls / Quick Management Center (SUPER + C / SUPER + N)
+-- Controls / Quick Management Center (SUPER + C / SUPER + `)
 hl.bind(MOD .. " + C", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
-hl.bind(MOD .. " + N", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
 hl.bind(MOD .. " + grave", hl.dsp.exec_cmd(nexad .. " qs controls toggle"))
 
 -- Settings Hub (SUPER + ,)
@@ -165,9 +164,9 @@ hl.bind(MOD .. " + SHIFT + D", hl.dsp.global("shnx-shell:utility-dock"))
 hl.bind("SUPER + L", hl.dsp.global("nexa:lock"))
 hl.bind(MOD .. " + ALT + L", hl.dsp.exec_cmd(nexad .. " qs lockSettings toggle"))
 
--- Clipboard Manager & File Stash Shelf
+-- Clipboard Manager & Live Keybindings Cheat-Sheet
 hl.bind(MOD .. " + V", hl.dsp.exec_cmd(nexad .. " qs clipboard toggle"))
-hl.bind(MOD .. " + SHIFT + F", hl.dsp.exec_cmd(nexad .. " qs fileShelf toggle"))
+hl.bind(MOD .. " + slash", hl.dsp.exec_cmd(nexad .. " qs keybinds toggle"))
 
 -- ==============================================================================
 -- 4. WINDOW MANAGEMENT (Native Hyprland C++ - Instant 0ms)

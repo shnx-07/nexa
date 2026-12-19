@@ -1,10 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     env, fs,
+    io::Write,
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use walkdir::{DirEntry, WalkDir};
 
@@ -73,6 +76,980 @@ fn apps_cache_path() -> PathBuf {
 
 fn files_cache_path() -> PathBuf {
     cache_dir().join("search-files.json")
+}
+
+fn frecency_cache_path() -> PathBuf {
+    cache_dir().join("search-frecency.json")
+}
+
+// ============================================================
+// IN-MEMORY DAEMON INDEX & FRECENCY ENGINE
+// ============================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct FrecencyRecord {
+    count: u32,
+    last_used: u64,
+}
+
+struct CachedIndexState {
+    entries: Arc<Vec<SearchEntry>>,
+    apps_mtime: Option<SystemTime>,
+    files_mtime: Option<SystemTime>,
+    last_stat_check: Instant,
+    last_dir_check: Instant,
+}
+
+static INDEX_CACHE: OnceLock<Mutex<Option<CachedIndexState>>> = OnceLock::new();
+static FRECENCY_CACHE: OnceLock<Mutex<Option<HashMap<String, FrecencyRecord>>>> = OnceLock::new();
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn file_mtime(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).ok().and_then(|m| m.modified().ok())
+}
+
+fn load_frecency_map() -> HashMap<String, FrecencyRecord> {
+    let cell = FRECENCY_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        if let Some(ref map) = *guard {
+            return map.clone();
+        }
+        let map: HashMap<String, FrecencyRecord> = fs::read_to_string(frecency_cache_path())
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        *guard = Some(map.clone());
+        return map;
+    }
+    HashMap::new()
+}
+
+pub(crate) fn record_frecency_launch(path: &str) {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.starts_with("copy:") || trimmed.starts_with("window:") {
+        return;
+    }
+    let now = now_unix_secs();
+    let cell = FRECENCY_CACHE.get_or_init(|| Mutex::new(None));
+    let snapshot = if let Ok(mut guard) = cell.lock() {
+        let map = guard.get_or_insert_with(|| {
+            fs::read_to_string(frecency_cache_path())
+                .ok()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_default()
+        });
+        let entry = map.entry(trimmed.to_string()).or_default();
+        entry.count = entry.count.saturating_add(1);
+        entry.last_used = now;
+
+        if map.len() > 500 {
+            let mut pairs: Vec<(String, u64)> =
+                map.iter().map(|(k, v)| (k.clone(), v.last_used)).collect();
+            pairs.sort_by_key(|(_, ts)| *ts);
+            let remove_count = map.len() - 450;
+            for (k, _) in pairs.into_iter().take(remove_count) {
+                map.remove(&k);
+            }
+        }
+        Some(map.clone())
+    } else {
+        None
+    };
+
+    if let Some(map) = snapshot {
+        if let Ok(json) = serde_json::to_string(&map) {
+            let _ = crate::core::fs_utils::atomic_write(frecency_cache_path(), json);
+        }
+    }
+}
+
+pub(crate) fn frecency_boost_for_paths() -> HashMap<String, (i32, u64)> {
+    let map = load_frecency_map();
+    let now = now_unix_secs();
+    map.into_iter()
+        .filter_map(|(k, rec)| {
+            if rec.count == 0 {
+                return None;
+            }
+            let age = now.saturating_sub(rec.last_used);
+            let w = if age < 4 * 3600 {
+                1.0
+            } else if age < 24 * 3600 {
+                0.78
+            } else if age < 7 * 24 * 3600 {
+                0.52
+            } else if age < 30 * 24 * 3600 {
+                0.30
+            } else {
+                0.15
+            };
+            let s = (((rec.count.min(40) as f64).ln_1p() * 38.0 * w).round() as i32).clamp(1, 145);
+            Some((k, (s, rec.last_used)))
+        })
+        .collect()
+}
+
+fn frecency_score_for(path: &str, now_secs: u64, map: &HashMap<String, FrecencyRecord>) -> i32 {
+    let Some(rec) = map.get(path) else {
+        return 0;
+    };
+    if rec.count == 0 {
+        return 0;
+    }
+    let age = now_secs.saturating_sub(rec.last_used);
+    let recency_weight = if age < 4 * 3600 {
+        1.0
+    } else if age < 24 * 3600 {
+        0.78
+    } else if age < 7 * 24 * 3600 {
+        0.52
+    } else if age < 30 * 24 * 3600 {
+        0.30
+    } else {
+        0.15
+    };
+    let count_factor = (rec.count.min(40) as f64).ln_1p();
+    ((count_factor * 38.0 * recency_weight).round() as i32).clamp(1, 145)
+}
+
+fn get_cached_index() -> Result<Arc<Vec<SearchEntry>>, String> {
+    let cell = INDEX_CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = cell
+        .lock()
+        .map_err(|_| "search cache lock poisoned".to_string())?;
+
+    let now = Instant::now();
+    if let Some(ref mut state) = *guard {
+        if state.last_stat_check.elapsed() < Duration::from_secs(3) {
+            return Ok(Arc::clone(&state.entries));
+        }
+        state.last_stat_check = now;
+
+        let cur_apps_mtime = file_mtime(&apps_cache_path());
+        let cur_files_mtime = file_mtime(&files_cache_path());
+        let mut dir_invalidated = false;
+
+        if state.last_dir_check.elapsed() >= Duration::from_secs(15) {
+            state.last_dir_check = now;
+            if let Some(cache_mt) = cur_apps_mtime {
+                if get_app_dirs_max_mtime() > cache_mt {
+                    dir_invalidated = true;
+                }
+            } else {
+                dir_invalidated = true;
+            }
+        }
+
+        if !dir_invalidated
+            && cur_apps_mtime == state.apps_mtime
+            && cur_files_mtime == state.files_mtime
+        {
+            return Ok(Arc::clone(&state.entries));
+        }
+    }
+
+    let loaded = Arc::new(load_index()?);
+    *guard = Some(CachedIndexState {
+        entries: Arc::clone(&loaded),
+        apps_mtime: file_mtime(&apps_cache_path()),
+        files_mtime: file_mtime(&files_cache_path()),
+        last_stat_check: now,
+        last_dir_check: now,
+    });
+    Ok(loaded)
+}
+
+fn update_cached_index(entries: Vec<SearchEntry>) {
+    let cell = INDEX_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        let now = Instant::now();
+        *guard = Some(CachedIndexState {
+            entries: Arc::new(entries),
+            apps_mtime: file_mtime(&apps_cache_path()),
+            files_mtime: file_mtime(&files_cache_path()),
+            last_stat_check: now,
+            last_dir_check: now,
+        });
+    }
+}
+
+// ============================================================
+// OMNIBAR EVALUATORS (MATH / UNITS / HEX COLORS / OPEN WINDOWS)
+// ============================================================
+
+fn format_number(val: f64) -> String {
+    if !val.is_finite() {
+        return String::new();
+    }
+    let rounded = val.round();
+    if (val - rounded).abs() < 1e-9 && rounded.abs() < 1e15 {
+        return format!("{}", rounded as i64);
+    }
+    let s = format!("{val:.8}");
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+struct MathParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    saw_op_or_fn: bool,
+    term_standalone_pct: bool,
+}
+
+impl<'a> MathParser<'a> {
+    fn new(input: &'a str) -> Self {
+        Self {
+            bytes: input.as_bytes(),
+            pos: 0,
+            saw_op_or_fn: false,
+            term_standalone_pct: false,
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn parse_expr(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_term()?;
+        while let Some(b) = self.peek() {
+            if b == b'+' || b == b'-' {
+                self.pos += 1;
+                self.saw_op_or_fn = true;
+                let rhs = self.parse_term()?;
+                if self.term_standalone_pct {
+                    // "100 + 18%" -> 118, "100 - 18%" -> 82 (rhs is already divided by 100)
+                    lhs = if b == b'+' {
+                        lhs * (1.0 + rhs)
+                    } else {
+                        lhs * (1.0 - rhs)
+                    };
+                } else {
+                    lhs = if b == b'+' { lhs + rhs } else { lhs - rhs };
+                }
+            } else {
+                break;
+            }
+        }
+        Some(lhs)
+    }
+
+    fn parse_term(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_power()?;
+        let mut had_mul_or_div = false;
+        let mut trailing_pct = false;
+        loop {
+            self.skip_ws();
+            if self.pos >= self.bytes.len() {
+                break;
+            }
+            // Check UTF-8 '×' (0xC3 0x97) or '÷' (0xC3 0xB7)
+            if self.pos + 1 < self.bytes.len() && self.bytes[self.pos] == 0xC3 {
+                if self.bytes[self.pos + 1] == 0x97 {
+                    self.pos += 2;
+                    self.saw_op_or_fn = true;
+                    had_mul_or_div = true;
+                    trailing_pct = false;
+                    let rhs = self.parse_power()?;
+                    lhs *= rhs;
+                    continue;
+                } else if self.bytes[self.pos + 1] == 0xB7 {
+                    self.pos += 2;
+                    self.saw_op_or_fn = true;
+                    had_mul_or_div = true;
+                    trailing_pct = false;
+                    let rhs = self.parse_power()?;
+                    if rhs == 0.0 {
+                        return None;
+                    }
+                    lhs /= rhs;
+                    continue;
+                }
+            }
+
+            let b = self.bytes[self.pos];
+            if b == b'*' && self.bytes.get(self.pos + 1) != Some(&b'*') {
+                self.pos += 1;
+                self.saw_op_or_fn = true;
+                had_mul_or_div = true;
+                trailing_pct = false;
+                let rhs = self.parse_power()?;
+                lhs *= rhs;
+                // Support "150 * 18%" where % trails the multiplied factor
+                self.skip_ws();
+                if self.pos < self.bytes.len() && self.bytes[self.pos] == b'%' {
+                    let after = self.pos + 1;
+                    let mut look = after;
+                    while look < self.bytes.len() && self.bytes[look].is_ascii_whitespace() {
+                        look += 1;
+                    }
+                    let has_rhs = look < self.bytes.len()
+                        && (self.bytes[look].is_ascii_digit()
+                            || self.bytes[look] == b'('
+                            || self.bytes[look] == b'.'
+                            || self.bytes[look].is_ascii_alphabetic());
+                    if !has_rhs {
+                        self.pos += 1;
+                        lhs /= 100.0;
+                    }
+                }
+            } else if b == b'/' {
+                self.pos += 1;
+                self.saw_op_or_fn = true;
+                had_mul_or_div = true;
+                trailing_pct = false;
+                let rhs = self.parse_power()?;
+                if rhs == 0.0 {
+                    return None;
+                }
+                lhs /= rhs;
+            } else if b == b'%' {
+                // If followed by another factor, treat as modulo or "% of"; otherwise trailing percent (/ 100)
+                let after = self.pos + 1;
+                let mut look = after;
+                while look < self.bytes.len() && self.bytes[look].is_ascii_whitespace() {
+                    look += 1;
+                }
+                let has_rhs = look < self.bytes.len()
+                    && (self.bytes[look].is_ascii_digit()
+                        || self.bytes[look] == b'('
+                        || self.bytes[look] == b'.'
+                        || self.bytes[look].is_ascii_alphabetic());
+                self.pos += 1;
+                self.saw_op_or_fn = true;
+                if has_rhs {
+                    had_mul_or_div = true;
+                    trailing_pct = false;
+                    // Check for "% of <expr>"
+                    if self.bytes[look..].len() >= 3
+                        && self.bytes[look..look + 2].eq_ignore_ascii_case(b"of")
+                        && self.bytes[look + 2].is_ascii_whitespace()
+                    {
+                        self.pos = look + 2;
+                        let rhs = self.parse_power()?;
+                        lhs = (lhs / 100.0) * rhs;
+                    } else {
+                        let rhs = self.parse_power()?;
+                        if rhs == 0.0 {
+                            return None;
+                        }
+                        lhs %= rhs;
+                    }
+                } else {
+                    lhs /= 100.0;
+                    trailing_pct = !had_mul_or_div;
+                }
+            } else {
+                break;
+            }
+        }
+        self.term_standalone_pct = trailing_pct;
+        Some(lhs)
+    }
+
+    fn parse_power(&mut self) -> Option<f64> {
+        let base = self.parse_unary()?;
+        self.skip_ws();
+        if self.pos < self.bytes.len() {
+            if self.bytes[self.pos] == b'^' {
+                self.pos += 1;
+                self.saw_op_or_fn = true;
+                let exp = self.parse_power()?;
+                return Some(base.powf(exp));
+            }
+            if self.pos + 1 < self.bytes.len()
+                && self.bytes[self.pos] == b'*'
+                && self.bytes[self.pos + 1] == b'*'
+            {
+                self.pos += 2;
+                self.saw_op_or_fn = true;
+                let exp = self.parse_power()?;
+                return Some(base.powf(exp));
+            }
+        }
+        Some(base)
+    }
+
+    fn parse_unary(&mut self) -> Option<f64> {
+        match self.peek()? {
+            b'+' => {
+                self.pos += 1;
+                self.parse_unary()
+            }
+            b'-' => {
+                self.pos += 1;
+                self.saw_op_or_fn = true;
+                self.parse_unary().map(|v| -v)
+            }
+            _ => self.parse_primary(),
+        }
+    }
+
+    fn parse_primary(&mut self) -> Option<f64> {
+        let b = self.peek()?;
+        if b == b'(' {
+            self.pos += 1;
+            let val = self.parse_expr()?;
+            if self.peek()? != b')' {
+                return None;
+            }
+            self.pos += 1;
+            return Some(val);
+        }
+
+        // Hex or Binary literal: 0xff, 0b1010
+        if b == b'0' && self.pos + 2 <= self.bytes.len() {
+            if let Some(&prefix) = self.bytes.get(self.pos + 1) {
+                if prefix == b'x' || prefix == b'X' {
+                    self.pos += 2;
+                    let start = self.pos;
+                    while self.pos < self.bytes.len()
+                        && (self.bytes[self.pos].is_ascii_hexdigit()
+                            || self.bytes[self.pos] == b'_')
+                    {
+                        self.pos += 1;
+                    }
+                    if self.pos == start {
+                        return None;
+                    }
+                    let clean: String = std::str::from_utf8(&self.bytes[start..self.pos])
+                        .ok()?
+                        .chars()
+                        .filter(|c| *c != '_')
+                        .collect();
+                    let v = u64::from_str_radix(&clean, 16).ok()?;
+                    return Some(v as f64);
+                } else if prefix == b'b' || prefix == b'B' {
+                    self.pos += 2;
+                    let start = self.pos;
+                    while self.pos < self.bytes.len()
+                        && (matches!(self.bytes[self.pos], b'0' | b'1' | b'_'))
+                    {
+                        self.pos += 1;
+                    }
+                    if self.pos == start {
+                        return None;
+                    }
+                    let clean: String = std::str::from_utf8(&self.bytes[start..self.pos])
+                        .ok()?
+                        .chars()
+                        .filter(|c| *c != '_')
+                        .collect();
+                    let v = u64::from_str_radix(&clean, 2).ok()?;
+                    return Some(v as f64);
+                }
+            }
+        }
+
+        // Decimal number
+        if b.is_ascii_digit() || b == b'.' {
+            let start = self.pos;
+            while self.pos < self.bytes.len()
+                && (self.bytes[self.pos].is_ascii_digit()
+                    || matches!(self.bytes[self.pos], b'.' | b'_'))
+            {
+                self.pos += 1;
+            }
+            // Scientific notation e.g. 1.5e4
+            if self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b'e' | b'E') {
+                let mut look = self.pos + 1;
+                if look < self.bytes.len() && matches!(self.bytes[look], b'+' | b'-') {
+                    look += 1;
+                }
+                if look < self.bytes.len() && self.bytes[look].is_ascii_digit() {
+                    self.pos = look;
+                    while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                }
+            }
+            let raw = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
+            let clean: String = raw.chars().filter(|c| *c != '_').collect();
+            return clean.parse::<f64>().ok();
+        }
+
+        // Identifier (constant or function)
+        if b.is_ascii_alphabetic() {
+            let start = self.pos;
+            while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_alphanumeric() {
+                self.pos += 1;
+            }
+            let ident = std::str::from_utf8(&self.bytes[start..self.pos])
+                .ok()?
+                .to_lowercase();
+            if self.peek() == Some(b'(') {
+                self.pos += 1;
+                self.saw_op_or_fn = true;
+                let arg = self.parse_expr()?;
+                if self.peek()? != b')' {
+                    return None;
+                }
+                self.pos += 1;
+                let res = match ident.as_str() {
+                    "sqrt" => arg.sqrt(),
+                    "abs" => arg.abs(),
+                    "round" => arg.round(),
+                    "floor" => arg.floor(),
+                    "ceil" => arg.ceil(),
+                    "sin" => arg.sin(),
+                    "cos" => arg.cos(),
+                    "tan" => arg.tan(),
+                    "ln" => arg.ln(),
+                    "log" | "log10" => arg.log10(),
+                    "log2" => arg.log2(),
+                    _ => return None,
+                };
+                return if res.is_finite() { Some(res) } else { None };
+            }
+
+            return match ident.as_str() {
+                "pi" => Some(std::f64::consts::PI),
+                "tau" => Some(std::f64::consts::TAU),
+                "e" => Some(std::f64::consts::E),
+                _ => None,
+            };
+        }
+
+        None
+    }
+}
+
+fn eval_unit_conversion(query: &str) -> Option<(String, String)> {
+    let trimmed = query.trim().trim_start_matches('=').trim();
+    let lower = trimmed.to_lowercase();
+
+    // Match "<value><optional space><from_unit> (to|in|->) <to_unit>"
+    let sep_candidates = [" to ", " in ", " -> "];
+    let mut split_pair: Option<(&str, &str)> = None;
+    for sep in &sep_candidates {
+        if let Some(idx) = lower.rfind(sep) {
+            split_pair = Some((&trimmed[..idx], &lower[idx + sep.len()..]));
+            break;
+        }
+    }
+    let (lhs_raw, to_unit) = split_pair?;
+    let lhs_raw = lhs_raw.trim();
+    let to_unit = to_unit.trim();
+    if lhs_raw.is_empty() || to_unit.is_empty() {
+        return None;
+    }
+
+    // Programmer base conversions: "255 to hex", "0xff to dec", "42 to bin"
+    if matches!(to_unit, "hex" | "bin" | "binary" | "dec" | "decimal" | "oct") {
+        let int_val: i64 = if let Some(h) = lhs_raw.strip_prefix("0x").or_else(|| lhs_raw.strip_prefix("0X")) {
+            i64::from_str_radix(&h.replace('_', ""), 16).ok()?
+        } else if let Some(b) = lhs_raw.strip_prefix("0b").or_else(|| lhs_raw.strip_prefix("0B")) {
+            i64::from_str_radix(&b.replace('_', ""), 2).ok()?
+        } else {
+            lhs_raw.replace('_', "").parse::<i64>().ok()?
+        };
+        let out = match to_unit {
+            "hex" => format!("0x{int_val:X}"),
+            "bin" | "binary" => format!("0b{int_val:b}"),
+            "oct" => format!("0o{int_val:o}"),
+            _ => format!("{int_val}"),
+        };
+        return Some((out.clone(), out));
+    }
+
+    // Split numeric part and from_unit from lhs_raw
+    let mut split_idx = 0;
+    for (i, ch) in lhs_raw.char_indices() {
+        if ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+' | '_') {
+            split_idx = i + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if split_idx == 0 {
+        return None;
+    }
+    let num_str = lhs_raw[..split_idx].replace('_', "");
+    let val: f64 = num_str.parse().ok()?;
+    let from_unit = lhs_raw[split_idx..].trim().to_lowercase();
+    if from_unit.is_empty() {
+        return None;
+    }
+
+    // Temperature
+    let norm_temp = |u: &str| match u {
+        "c" | "°c" | "celsius" => Some('c'),
+        "f" | "°f" | "fahrenheit" => Some('f'),
+        "k" | "kelvin" => Some('k'),
+        _ => None,
+    };
+    if let (Some(f_t), Some(t_t)) = (norm_temp(&from_unit), norm_temp(to_unit)) {
+        let celsius = match f_t {
+            'c' => val,
+            'f' => (val - 32.0) * 5.0 / 9.0,
+            'k' => val - 273.15,
+            _ => return None,
+        };
+        let (res, suffix) = match t_t {
+            'c' => (celsius, "°C"),
+            'f' => (celsius * 9.0 / 5.0 + 32.0, "°F"),
+            'k' => (celsius + 273.15, "K"),
+            _ => return None,
+        };
+        let num = format_number(res);
+        let disp = format!("{num} {suffix}");
+        return Some((disp.clone(), num));
+    }
+
+    // Linear unit families: (family_id, factor_to_base, canonical_label)
+    let unit_meta = |u: &str| -> Option<(&'static str, f64, &'static str)> {
+        match u {
+            // CSS (base: px, 1rem = 16px)
+            "px" | "pixel" | "pixels" => Some(("css", 1.0, "px")),
+            "rem" => Some(("css", 16.0, "rem")),
+            "em" => Some(("css", 16.0, "em")),
+            "pt" => Some(("css", 16.0 / 12.0, "pt")),
+            // Length (base: m)
+            "mm" => Some(("len", 0.001, "mm")),
+            "cm" => Some(("len", 0.01, "cm")),
+            "m" | "meter" | "meters" => Some(("len", 1.0, "m")),
+            "km" | "kilometer" | "kilometers" => Some(("len", 1000.0, "km")),
+            "in" | "inch" | "inches" => Some(("len", 0.0254, "in")),
+            "ft" | "foot" | "feet" => Some(("len", 0.3048, "ft")),
+            "yd" | "yard" | "yards" => Some(("len", 0.9144, "yd")),
+            "mi" | "mile" | "miles" => Some(("len", 1609.344, "mi")),
+            // Data (base: bytes, 1024-based)
+            "b" | "byte" | "bytes" => Some(("data", 1.0, "B")),
+            "kb" | "kib" => Some(("data", 1024.0, "KB")),
+            "mb" | "mib" => Some(("data", 1024.0 * 1024.0, "MB")),
+            "gb" | "gib" => Some(("data", 1024.0 * 1024.0 * 1024.0, "GB")),
+            "tb" | "tib" => Some(("data", 1024.0 * 1024.0 * 1024.0 * 1024.0, "TB")),
+            // Time (base: seconds)
+            "ms" | "msec" => Some(("time", 0.001, "ms")),
+            "s" | "sec" | "secs" | "second" | "seconds" => Some(("time", 1.0, "s")),
+            "min" | "mins" | "minute" | "minutes" => Some(("time", 60.0, "min")),
+            "h" | "hr" | "hrs" | "hour" | "hours" => Some(("time", 3600.0, "hr")),
+            "d" | "day" | "days" => Some(("time", 86400.0, "days")),
+            // Mass (base: grams)
+            "mg" => Some(("mass", 0.001, "mg")),
+            "g" | "gram" | "grams" => Some(("mass", 1.0, "g")),
+            "kg" | "kilogram" | "kilograms" => Some(("mass", 1000.0, "kg")),
+            "oz" | "ounce" | "ounces" => Some(("mass", 28.349523125, "oz")),
+            "lb" | "lbs" | "pound" | "pounds" => Some(("mass", 453.59237, "lb")),
+            _ => None,
+        }
+    };
+
+    let (fam_a, fac_a, _) = unit_meta(&from_unit)?;
+    let (fam_b, fac_b, label_b) = unit_meta(to_unit)?;
+    if fam_a != fam_b {
+        return None;
+    }
+    let converted = (val * fac_a) / fac_b;
+    let num = format_number(converted);
+    if num.is_empty() {
+        return None;
+    }
+    let display = if fam_b == "css" {
+        format!("{num}{label_b}")
+    } else {
+        format!("{num} {label_b}")
+    };
+    Some((display.clone(), display))
+}
+
+fn eval_omnibar_calc(query: &str) -> Option<SearchResult> {
+    let trimmed = query.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('~')
+        || trimmed.starts_with('#')
+    {
+        return None;
+    }
+
+    if let Some((display, copy_val)) = eval_unit_conversion(trimmed) {
+        return Some(SearchResult {
+            id: 990_001,
+            kind: "calc".to_string(),
+            name: format!("= {display}"),
+            path: format!("copy:{copy_val}"),
+            location: "Unit Conversion".to_string(),
+            exec: copy_val,
+            icon: String::new(),
+            score: 6500,
+            terminal: false,
+            description: format!("{trimmed}  •  Press Enter to copy"),
+        });
+    }
+
+    let explicit_eq = trimmed.starts_with('=');
+    let expr = trimmed.trim_start_matches('=').trim();
+    if expr.is_empty() {
+        return None;
+    }
+
+    let mut parser = MathParser::new(expr);
+    let val = parser.parse_expr()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() || !val.is_finite() {
+        return None;
+    }
+    if !explicit_eq && !parser.saw_op_or_fn {
+        return None;
+    }
+
+    let formatted = format_number(val);
+    if formatted.is_empty() {
+        return None;
+    }
+
+    Some(SearchResult {
+        id: 990_000,
+        kind: "calc".to_string(),
+        name: format!("= {formatted}"),
+        path: format!("copy:{formatted}"),
+        location: "Calculator".to_string(),
+        exec: formatted,
+        icon: String::new(),
+        score: 6500,
+        terminal: false,
+        description: format!("{expr}  •  Press Enter to copy"),
+    })
+}
+
+fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (u16, u8, u8) {
+    let rf = r as f64 / 255.0;
+    let gf = g as f64 / 255.0;
+    let bf = b as f64 / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let l = (max + min) / 2.0;
+    if (max - min).abs() < 1e-9 {
+        return (0, 0, (l * 100.0).round() as u8);
+    }
+    let d = max - min;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let mut h = if (max - rf).abs() < 1e-9 {
+        (gf - bf) / d + if gf < bf { 6.0 } else { 0.0 }
+    } else if (max - gf).abs() < 1e-9 {
+        (bf - rf) / d + 2.0
+    } else {
+        (rf - gf) / d + 4.0
+    };
+    h /= 6.0;
+    (
+        (h * 360.0).round() as u16 % 360,
+        (s * 100.0).round() as u8,
+        (l * 100.0).round() as u8,
+    )
+}
+
+fn eval_omnibar_color(query: &str) -> Option<SearchResult> {
+    let trimmed = query.trim();
+    let (r, g, b, copy_target) = if let Some(hex) = trimmed.strip_prefix('#') {
+        if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        match hex.len() {
+            3 => {
+                let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).ok()?;
+                let g = u8::from_str_radix(&hex[1..2].repeat(2), 16).ok()?;
+                let b = u8::from_str_radix(&hex[2..3].repeat(2), 16).ok()?;
+                (r, g, b, format!("rgb({r}, {g}, {b})"))
+            }
+            6 | 8 => {
+                let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+                let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+                let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                (r, g, b, format!("rgb({r}, {g}, {b})"))
+            }
+            _ => return None,
+        }
+    } else {
+        let lower = trimmed.to_lowercase();
+        let inner = lower
+            .strip_prefix("rgb(")
+            .or_else(|| lower.strip_prefix("rgba("))
+            .and_then(|s| s.strip_suffix(')'))?;
+        let nums: Vec<&str> = inner.split(',').map(|s| s.trim()).collect();
+        if nums.len() < 3 || nums.len() > 4 {
+            return None;
+        }
+        let r: u8 = nums[0].parse().ok()?;
+        let g: u8 = nums[1].parse().ok()?;
+        let b: u8 = nums[2].parse().ok()?;
+        (r, g, b, format!("#{r:02X}{g:02X}{b:02X}"))
+    };
+
+    let hex_upper = format!("#{r:02X}{g:02X}{b:02X}");
+    let (h, s, l) = rgb_to_hsl(r, g, b);
+
+    Some(SearchResult {
+        id: 990_002,
+        kind: "color".to_string(),
+        name: format!("{hex_upper}  •  rgb({r}, {g}, {b})"),
+        path: format!("copy:{copy_target}"),
+        location: "Color Swatch".to_string(),
+        exec: copy_target.clone(),
+        icon: hex_upper,
+        score: 6400,
+        terminal: false,
+        description: format!("hsl({h}°, {s}%, {l}%)  •  Press Enter to copy {copy_target}"),
+    })
+}
+
+fn resolve_window_icon(class: &str, entries: &[SearchEntry]) -> String {
+    let low = class.trim().to_lowercase();
+    if low.is_empty() {
+        return "application-x-executable".to_string();
+    }
+    for e in entries {
+        if e.kind != "app" && e.kind != "appimage" {
+            continue;
+        }
+        let stem = Path::new(&e.path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let name_low = e.name.to_lowercase();
+        if stem == low || name_low == low || stem.ends_with(&format!(".{low}")) {
+            if !e.icon.is_empty() {
+                return e.icon.clone();
+            }
+        }
+    }
+    class.to_string()
+}
+
+fn eval_omnibar_windows(query: &str, entries: &[SearchEntry]) -> Vec<SearchResult> {
+    let trimmed = query.trim();
+    let lower = trimmed.to_lowercase();
+    let explicit_filter: Option<&str> = if lower == "w" || lower == "win" || lower == "win:" {
+        Some("")
+    } else if let Some(rest) = trimmed
+        .strip_prefix("w ")
+        .or_else(|| trimmed.strip_prefix("W "))
+    {
+        Some(rest.trim())
+    } else if let Some(rest) = trimmed
+        .strip_prefix("win:")
+        .or_else(|| trimmed.strip_prefix("WIN:"))
+    {
+        Some(rest.trim())
+    } else if let Some(rest) = trimmed
+        .strip_prefix("win ")
+        .or_else(|| trimmed.strip_prefix("WIN "))
+    {
+        Some(rest.trim())
+    } else {
+        None
+    };
+
+    if explicit_filter.is_none() && trimmed.chars().count() < 2 {
+        return Vec::new();
+    }
+
+    let Ok(windows) = crate::desktop::workspace::list_open_windows() else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for (idx, w) in windows.into_iter().enumerate() {
+        let base_score = if let Some(filter) = explicit_filter {
+            if filter.is_empty() {
+                Some(5200 - (idx as i32))
+            } else {
+                let s_title = score_text(&w.title, filter);
+                let s_class = score_text(&w.class, filter);
+                let s_ws = score_text(&w.workspace_label, filter);
+                s_title
+                    .into_iter()
+                    .chain(s_class)
+                    .chain(s_ws)
+                    .max()
+                    .map(|s| s + 4000)
+            }
+        } else {
+            let s_title = score_text(&w.title, trimmed);
+            let s_class = score_text(&w.class, trimmed);
+            let best = s_title.into_iter().chain(s_class).max();
+            best.filter(|&s| s >= 840).map(|s| s + 240)
+        };
+
+        if let Some(score) = base_score {
+            let icon = resolve_window_icon(&w.class, entries);
+            let display_name = if w.title.len() > 68 {
+                let mut cut = 68;
+                while !w.title.is_char_boundary(cut) && cut > 0 {
+                    cut -= 1;
+                }
+                format!("{}…", &w.title[..cut])
+            } else {
+                w.title.clone()
+            };
+            out.push(SearchResult {
+                id: 950_000 + idx,
+                kind: "window".to_string(),
+                name: display_name,
+                path: format!("window:{}", w.address),
+                location: w.workspace_label.clone(),
+                exec: w.address,
+                icon,
+                score,
+                terminal: false,
+                description: format!("{}  •  {}  •  Switch to window", w.class, w.workspace_label),
+            });
+        }
+    }
+
+    out.sort_by(|a, b| b.score.cmp(&a.score));
+    if explicit_filter.is_none() {
+        out.truncate(4);
+    } else {
+        out.truncate(20);
+    }
+    out
+}
+
+fn copy_text_to_wayland_clipboard(text: &str) -> Result<(), String> {
+    let mut child = Command::new("wl-copy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("failed to spawn wl-copy: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|e| format!("failed writing to wl-copy: {e}"))?;
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("failed waiting on wl-copy: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("wl-copy exited with non-zero status".to_string())
+    }
 }
 
 pub fn format_location(path: &Path) -> String {
@@ -1589,6 +2566,23 @@ fn score_entry(entry: &SearchEntry, query: &str) -> Option<i32> {
 
 
 
+pub fn run_detached(command: &str) -> Result<(), String> {
+    let home = home_dir();
+    let shell = env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
+
+    Command::new(&shell)
+        .arg("-c")
+        .arg(command)
+        .current_dir(&home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to execute command '{command}': {e}"))
+}
+
 pub fn run(command: &str) {
     let home = home_dir();
     let shell = env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
@@ -1613,19 +2607,19 @@ pub fn run(command: &str) {
 }
 
 // ============================================================
-// PUBLIC COMMANDS: REFRESH & QUERY
+// PUBLIC COMMANDS: REFRESH, INITIAL & QUERY
 // ============================================================
 
-pub fn refresh() {
+pub fn refresh_result() -> serde_json::Value {
     let apps = build_app_index();
     let files = build_file_index();
     let _ = fs::create_dir_all(cache_dir());
 
     if let Ok(json) = serde_json::to_string(&apps) {
-        let _ = fs::write(apps_cache_path(), json);
+        let _ = crate::core::fs_utils::atomic_write(apps_cache_path(), json);
     }
     if let Ok(json) = serde_json::to_string(&files) {
-        let _ = fs::write(files_cache_path(), json);
+        let _ = crate::core::fs_utils::atomic_write(files_cache_path(), json);
     }
 
     let mut all = apps;
@@ -1633,29 +2627,95 @@ pub fn refresh() {
     for (idx, entry) in all.iter_mut().enumerate() {
         entry.id = idx;
     }
+    let count = all.len();
     let _ = save_index(&all);
+    update_cached_index(all);
 
-    let output = serde_json::json!({
-        "indexed": all.len(),
+    serde_json::json!({
+        "indexed": count,
         "cache": cache_path().to_string_lossy().to_string()
-    });
+    })
+}
 
+pub fn refresh() {
+    let output = refresh_result();
     println!("{output}");
 }
 
-pub fn query(query_str: &str) {
+pub fn initial_results(limit: usize) -> Result<Vec<SearchResult>, String> {
+    let entries = get_cached_index()?;
+    let frecency = load_frecency_map();
+    let now = now_unix_secs();
+
+    let mut results: Vec<(u64, SearchResult)> = entries
+        .iter()
+        .filter(|e| e.kind == "app" || e.kind == "appimage")
+        .map(|entry| {
+            let boost = frecency_score_for(&entry.path, now, &frecency);
+            let last_used = frecency.get(&entry.path).map(|r| r.last_used).unwrap_or(0);
+            (
+                last_used,
+                SearchResult {
+                    id: entry.id,
+                    kind: entry.kind.clone(),
+                    name: entry.name.clone(),
+                    path: entry.path.clone(),
+                    location: entry.location.clone(),
+                    exec: entry.exec.clone(),
+                    icon: entry.icon.clone(),
+                    score: boost,
+                    terminal: entry.terminal,
+                    description: entry.description.clone(),
+                },
+            )
+        })
+        .collect();
+
+    results.sort_by(|(lu_a, a), (lu_b, b)| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| lu_b.cmp(lu_a))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    let cap = if limit == 0 { 30 } else { limit };
+    Ok(results.into_iter().take(cap).map(|(_, r)| r).collect())
+}
+
+pub fn initial() {
+    match initial_results(30) {
+        Ok(results) => {
+            if let Ok(json) = serde_json::to_string(&results) {
+                println!("{json}");
+            } else {
+                println!("[]");
+            }
+        }
+        Err(error) => {
+            eprintln!("NEXA search initial error: {error}");
+            println!("[]");
+        }
+    }
+}
+
+pub fn query_results(query_str: &str) -> Result<Vec<SearchResult>, String> {
     let query_str = query_str.trim();
     if query_str.is_empty() {
-        println!("[]");
-        return;
+        return Ok(Vec::new());
     }
-
-
 
     let mut results: Vec<SearchResult> = Vec::new();
     let mut seen_paths: HashSet<String> = HashSet::new();
 
-    // Direct path detection: typing /... or ~/... directly resolves existing files/folders
+    // 1. Omnibar instant evaluators: Math / Unit conversion & Hex/RGB Color inspection
+    if let Some(calc_item) = eval_omnibar_calc(query_str) {
+        results.push(calc_item);
+    }
+    if let Some(color_item) = eval_omnibar_color(query_str) {
+        results.push(color_item);
+    }
+
+    // 2. Direct path detection: typing /... or ~/... directly resolves existing files/folders
     if query_str.starts_with('/') || query_str.starts_with('~') || query_str.starts_with("./") {
         let expanded = if let Some(stripped) = query_str.strip_prefix('~') {
             home_dir().join(stripped.trim_start_matches('/'))
@@ -1708,50 +2768,68 @@ pub fn query(query_str: &str) {
         }
     }
 
-    let entries = match load_index() {
-        Ok(entries) => entries,
-        Err(error) => {
-            eprintln!("NEXA search query error: {error}");
-            std::process::exit(2);
-        }
+    let entries = get_cached_index()?;
+
+    // 3. Live open Hyprland window switcher ("w ...", "win:...", or high-confidence title/class match)
+    let window_items = eval_omnibar_windows(query_str, &entries);
+    let explicit_window_only = {
+        let l = query_str.to_lowercase();
+        l == "w"
+            || l == "win"
+            || l == "win:"
+            || l.starts_with("w ")
+            || l.starts_with("win:")
+            || l.starts_with("win ")
     };
+    results.extend(window_items);
 
-    for entry in &entries {
-        if let Some(score) = score_entry(entry, query_str) {
-            seen_paths.insert(entry.path.clone());
-            results.push(SearchResult {
-                id: entry.id,
-                kind: entry.kind.clone(),
-                name: entry.name.clone(),
-                path: entry.path.clone(),
-                location: entry.location.clone(),
-                exec: entry.exec.clone(),
-                icon: entry.icon.clone(),
-                score,
-                terminal: entry.terminal,
-                description: entry.description.clone(),
-            });
+    if !explicit_window_only {
+        let frecency = load_frecency_map();
+        let now = now_unix_secs();
+
+        for entry in entries.iter() {
+            if let Some(base_score) = score_entry(entry, query_str) {
+                let boost = frecency_score_for(&entry.path, now, &frecency);
+                let effective_boost = if base_score >= 600 { boost } else { boost / 2 };
+                seen_paths.insert(entry.path.clone());
+                results.push(SearchResult {
+                    id: entry.id,
+                    kind: entry.kind.clone(),
+                    name: entry.name.clone(),
+                    path: entry.path.clone(),
+                    location: entry.location.clone(),
+                    exec: entry.exec.clone(),
+                    icon: entry.icon.clone(),
+                    score: base_score + effective_boost,
+                    terminal: entry.terminal,
+                    description: entry.description.clone(),
+                });
+            }
         }
-    }
 
-    // Deep on-demand exact file search via fd if query is 3+ characters
-    if query_str.len() >= 3 {
-        let fd_entries = find_exact_files_fd(query_str);
-        for entry in fd_entries {
-            if seen_paths.insert(entry.path.clone()) {
-                if let Some(score) = score_entry(&entry, query_str) {
-                    results.push(SearchResult {
-                        id: 800000 + results.len(),
-                        kind: entry.kind,
-                        name: entry.name,
-                        path: entry.path,
-                        location: entry.location,
-                        exec: entry.exec,
-                        icon: entry.icon,
-                        score,
-                        terminal: entry.terminal,
-                        description: entry.description,
-                    });
+        // Deep on-demand exact file search via fd only when indexed matches are sparse
+        let file_or_app_hits = results
+            .iter()
+            .filter(|r| matches!(r.kind.as_str(), "app" | "appimage" | "file" | "folder"))
+            .count();
+        if query_str.len() >= 3 && file_or_app_hits < 8 {
+            let fd_entries = find_exact_files_fd(query_str);
+            for entry in fd_entries {
+                if seen_paths.insert(entry.path.clone()) {
+                    if let Some(score) = score_entry(&entry, query_str) {
+                        results.push(SearchResult {
+                            id: 800000 + results.len(),
+                            kind: entry.kind,
+                            name: entry.name,
+                            path: entry.path,
+                            location: entry.location,
+                            exec: entry.exec,
+                            icon: entry.icon,
+                            score,
+                            terminal: entry.terminal,
+                            description: entry.description,
+                        });
+                    }
                 }
             }
         }
@@ -1764,11 +2842,20 @@ pub fn query(query_str: &str) {
     });
 
     results.truncate(30);
+    Ok(results)
+}
 
-    match serde_json::to_string(&results) {
-        Ok(json) => println!("{json}"),
+pub fn query(query_str: &str) {
+    match query_results(query_str) {
+        Ok(results) => match serde_json::to_string(&results) {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                eprintln!("NEXA search serialization error: {error}");
+                std::process::exit(2);
+            }
+        },
         Err(error) => {
-            eprintln!("NEXA search serialization error: {error}");
+            eprintln!("NEXA search query error: {error}");
             std::process::exit(2);
         }
     }
@@ -2012,16 +3099,25 @@ fn launch_file(path_str: &str) -> Result<(), String> {
         .map_err(|e| format!("failed to open file via xdg-open: {e}"))
 }
 
-pub fn open(target: &str) {
+pub fn open_result(target: &str) -> Result<serde_json::Value, String> {
     let target = target.trim();
     if target.is_empty() {
-        eprintln!("NEXA search open error: empty target");
-        std::process::exit(2);
+        return Err("empty target".to_string());
     }
 
+    // 1. Omnibar clipboard copy action (calculator / unit / color swatch)
+    if let Some(val) = target.strip_prefix("copy:") {
+        copy_text_to_wayland_clipboard(val)?;
+        return Ok(serde_json::json!({ "ok": true, "action": "copied", "value": val }));
+    }
 
+    // 2. Omnibar live Hyprland window focus action
+    if let Some(address) = target.strip_prefix("window:") {
+        crate::desktop::workspace::focus_window(address)?;
+        return Ok(serde_json::json!({ "ok": true, "action": "focused", "address": address }));
+    }
 
-    // If target is directly an existing path (with optional ~ expansion)
+    // 3. If target is directly an existing path (with optional ~ expansion)
     let target_path = if let Some(stripped) = target.strip_prefix('~') {
         home_dir().join(stripped.trim_start_matches('/'))
     } else {
@@ -2047,26 +3143,16 @@ pub fn open(target: &str) {
             launch_file(&path_str)
         };
 
-        if let Err(error) = result {
-            eprintln!("NEXA search open error: {error}");
-            std::process::exit(2);
-        }
-        return;
+        result?;
+        record_frecency_launch(&path_str);
+        return Ok(serde_json::json!({ "ok": true, "action": "launched", "path": path_str }));
     }
 
-    // Fallback: target is a numeric ID
+    // 4. Fallback: target is a numeric ID
     if let Ok(id) = target.parse::<usize>() {
-        let entries = match load_index() {
-            Ok(entries) => entries,
-            Err(error) => {
-                eprintln!("NEXA search open error: {error}");
-                std::process::exit(2);
-            }
-        };
-
+        let entries = get_cached_index()?;
         let Some(entry) = entries.iter().find(|e| e.id == id) else {
-            eprintln!("NEXA search open error: result id {id} not found");
-            std::process::exit(2);
+            return Err(format!("result id {id} not found"));
         };
 
         let result = match entry.kind.as_str() {
@@ -2092,28 +3178,30 @@ pub fn open(target: &str) {
             other => Err(format!("unsupported search result type: {other}")),
         };
 
-        if let Err(error) = result {
-            eprintln!("NEXA search open error: {error}");
-            std::process::exit(2);
-        }
-        return;
+        result?;
+        record_frecency_launch(&entry.path);
+        return Ok(serde_json::json!({ "ok": true, "action": "launched", "path": entry.path }));
     }
 
-    // Fallback: command execution for standalone binary names
+    // 5. Fallback: command execution for standalone binary names
     if command_exists(target) {
         let home = home_dir();
         let shell = env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
-        let _ = Command::new(&shell)
+        Command::new(&shell)
             .arg("-c")
             .arg(target)
             .current_dir(&home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .process_group(0)
-            .spawn();
-        return;
+            .spawn()
+            .map_err(|e| format!("failed to spawn command '{target}': {e}"))?;
+        return Ok(serde_json::json!({ "ok": true, "action": "command", "target": target }));
     }
 
-    // Fallback: match by desktop app ID, desktop file name, or app name
-    if let Ok(entries) = load_index() {
+    // 6. Fallback: match by desktop app ID, desktop file name, or app name
+    if let Ok(entries) = get_cached_index() {
         let clean_target = target.trim_end_matches(".desktop");
         let matched = entries.iter().find(|e| {
             if e.kind != "app" {
@@ -2150,14 +3238,63 @@ pub fn open(target: &str) {
                 launch_folder_app(&exec_path, &workdir)
             };
 
-            if let Err(error) = result {
-                eprintln!("NEXA search open error: {error}");
-                std::process::exit(2);
-            }
-            return;
+            result?;
+            record_frecency_launch(&entry.path);
+            return Ok(serde_json::json!({ "ok": true, "action": "launched", "path": entry.path }));
         }
     }
 
-    eprintln!("NEXA search open error: invalid path or ID '{target}'");
-    std::process::exit(2);
+    Err(format!("invalid path or ID '{target}'"))
+}
+
+pub fn open(target: &str) {
+    if let Err(error) = open_result(target) {
+        eprintln!("NEXA search open error: {error}");
+        std::process::exit(2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn omnibar_math_and_units() {
+        let r1 = eval_omnibar_calc("128 * 1.18").expect("calc multiply");
+        assert_eq!(r1.name, "= 151.04");
+        assert_eq!(r1.path, "copy:151.04");
+
+        let r2 = eval_omnibar_calc("20% of 450").expect("percent of");
+        assert_eq!(r2.name, "= 90");
+
+        let r3 = eval_omnibar_calc("100 + 18%").expect("plus percent");
+        assert_eq!(r3.name, "= 118");
+
+        let r4 = eval_omnibar_calc("48px to rem").expect("px to rem");
+        assert_eq!(r4.name, "= 3rem");
+
+        let r5 = eval_omnibar_calc("255 to hex").expect("dec to hex");
+        assert_eq!(r5.name, "= 0xFF");
+
+        let r6 = eval_omnibar_calc("sqrt(144) + 2^3").expect("fn and pow");
+        assert_eq!(r6.name, "= 20");
+
+        // Plain numbers and app names must NOT trigger calculator spam
+        assert!(eval_omnibar_calc("2026").is_none());
+        assert!(eval_omnibar_calc("firefox").is_none());
+        assert!(eval_omnibar_calc("pi").is_none());
+        assert_eq!(eval_omnibar_calc("= pi").unwrap().name, "= 3.14159265");
+    }
+
+    #[test]
+    fn omnibar_colors() {
+        let c1 = eval_omnibar_color("#7aa2f7").expect("hex color");
+        assert_eq!(c1.icon, "#7AA2F7");
+        assert!(c1.name.contains("rgb(122, 162, 247)"));
+        assert_eq!(c1.path, "copy:rgb(122, 162, 247)");
+
+        let c2 = eval_omnibar_color("rgb(255, 128, 0)").expect("rgb color");
+        assert_eq!(c2.icon, "#FF8000");
+        assert_eq!(c2.path, "copy:#FF8000");
+    }
 }
