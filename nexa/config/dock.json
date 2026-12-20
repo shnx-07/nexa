@@ -1,6 +1,6 @@
 {
   "enabled": false,
-  "design": "shima",
+  "design": "python",
   "position": "bottom",
   "iconSize": 42,
   "edgeGap": 0,
@@ -9,7 +9,7 @@
   "magnification": 150,
   "meltEdge": true,
   "appsButton": true,
-  "reserveSpace": false,
+  "reserveSpace": true,
   "stayVisibleEmpty": true,
   "pinnedApps": [
     "kitty",

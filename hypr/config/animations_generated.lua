@@ -37,3 +37,7 @@ hl.curve("nexa_fluid", { type = "bezier", points = { { 0.250, 0.100 }, { 0.250, 
 hl.curve("nexa_snappy", { type = "bezier", points = { { 0.450, 0.000 }, { 0.250, 1.000 } } })
 hl.curve("nexa_slidefade", { type = "bezier", points = { { 0.340, 1.500 }, { 0.640, 1.000 } } })
 
+-- Granular Per-Leaf Overrides
+hl.animation({ leaf = "workspaces", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slide" })
+hl.animation({ leaf = "workspacesIn", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slide" })
+hl.animation({ leaf = "workspacesOut", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slidevert" })

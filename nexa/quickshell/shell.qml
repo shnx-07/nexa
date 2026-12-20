@@ -183,6 +183,61 @@ ShellRoot {
             }
         }
     }
+
+    Loader {
+        id: workspaceSwitcherLoader
+        active: false
+        source: "modules/workspace/WorkspaceSwitcher.qml"
+        property string pendingMode: "toggle"
+        onLoaded: {
+            if (!item) return
+            if (pendingMode === "next") item.cycleNext()
+            else if (pendingMode === "prev") item.cyclePrev()
+            else if (pendingMode === "open") item.openSwitcher(0)
+            else item.toggleSwitcher()
+        }
+    }
+
+    IpcHandler {
+        target: "workspaceSwitcher"
+        function open() {
+            if (!workspaceSwitcherLoader.active) {
+                workspaceSwitcherLoader.pendingMode = "open"
+                workspaceSwitcherLoader.active = true
+            } else if (workspaceSwitcherLoader.item) {
+                workspaceSwitcherLoader.item.openSwitcher(0)
+            }
+        }
+        function close() {
+            if (workspaceSwitcherLoader.item) {
+                workspaceSwitcherLoader.item.closeSwitcher()
+            }
+        }
+        function toggle() {
+            if (!workspaceSwitcherLoader.active) {
+                workspaceSwitcherLoader.pendingMode = "toggle"
+                workspaceSwitcherLoader.active = true
+            } else if (workspaceSwitcherLoader.item) {
+                workspaceSwitcherLoader.item.toggleSwitcher()
+            }
+        }
+        function next() {
+            if (!workspaceSwitcherLoader.active) {
+                workspaceSwitcherLoader.pendingMode = "next"
+                workspaceSwitcherLoader.active = true
+            } else if (workspaceSwitcherLoader.item) {
+                workspaceSwitcherLoader.item.cycleNext()
+            }
+        }
+        function prev() {
+            if (!workspaceSwitcherLoader.active) {
+                workspaceSwitcherLoader.pendingMode = "prev"
+                workspaceSwitcherLoader.active = true
+            } else if (workspaceSwitcherLoader.item) {
+                workspaceSwitcherLoader.item.cyclePrev()
+            }
+        }
+    }
     
 
     Variants {
@@ -608,9 +663,26 @@ ShellRoot {
         property var pendingAction: null
 
         onLoaded: {
-            if (item && pendingAction) {
-                pendingAction()
-                pendingAction = null
+            if (item) {
+                if (item.openSettingsRequested) {
+                    item.openSettingsRequested.connect(function(tab) {
+                        settingsPreloadTimer.stop()
+                        const targetTab = tab || "profile"
+                        if (settingsLoader.item) {
+                            settingsLoader.item.openWindow(targetTab)
+                        } else {
+                            settingsLoader.asynchronous = false
+                            settingsLoader.pendingAction = function() {
+                                if (settingsLoader.item) settingsLoader.item.openWindow(targetTab)
+                            }
+                            settingsLoader.active = true
+                        }
+                    })
+                }
+                if (pendingAction) {
+                    pendingAction()
+                    pendingAction = null
+                }
             }
         }
     }

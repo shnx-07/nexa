@@ -104,7 +104,8 @@ NEXA is split into three tightly integrated layers:
 | `Super + N` | Toggle **Dynamic Island Control Center** |
 | `Super + ,` | Open **Unified NEXA Settings Hub** (15 sections) |
 | `Super + W` | Toggle **3D Wallpaper Picker & Slideshow Manager** |
-| `Super + Tab` / `Super + O` / `Super + Shift + W` | Toggle **Workspace Manager / Exposé Overview** |
+| `Super + Tab` / `Super + Shift + Tab` | Cycle **Workspace Switcher Ribbon** (**Sideview** or **Top-to-Down**, configurable in *Window Manager → Hyprland*) |
+| `Super + Shift + W` / `Super + O` | Toggle **Full Workspace Manager / Exposé Grid** |
 | `Super + V` | Toggle **Clipboard History Manager** |
 | `Super + /` | Toggle **Live Keybindings Cheat-Sheet Overlay** |
 | `Super + Alt + P` / `XF86Display` | Toggle **Display Projection Switcher OSD** |

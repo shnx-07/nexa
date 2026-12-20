@@ -35,5 +35,27 @@
       "y1": 1.0
     }
   ],
-  "leaves": []
+  "leaves": [
+    {
+      "leaf": "workspaces",
+      "enabled": true,
+      "speed": 2.8,
+      "bezier": "nexa_snappy",
+      "style": "slide"
+    },
+    {
+      "leaf": "workspacesIn",
+      "enabled": true,
+      "speed": 2.8,
+      "bezier": "nexa_snappy",
+      "style": "slide"
+    },
+    {
+      "leaf": "workspacesOut",
+      "enabled": true,
+      "speed": 2.8,
+      "bezier": "nexa_snappy",
+      "style": "slide"
+    }
+  ]
 }

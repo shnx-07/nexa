@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Wayland
 import "../../NewNexaUI" as NexaUI
 import "../../services" as Services
+import "../wallpaper/wallpaperDepth" as WallpaperDepthMod
 import "music" as MusicMod
 import "aio" as AioMod
 import "stats" as StatsMod
@@ -20,7 +21,8 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
 
-    mask: Region {
+    Region {
+        id: widgetInputMask
         Region { item: clockWidget.visible ? clockWidget : null }
         Region { item: calWidget.visible ? calWidget : null }
         Region { item: musicLoader.active ? musicLoader : null }
@@ -31,8 +33,12 @@ PanelWindow {
         Region { item: dayProgressLoader.active ? dayProgressLoader : null }
     }
 
+    // While actively dragging a widget, keep full-surface pointer capture so fast mouse drags never slip outside the Wayland input region
+    mask: WallpaperDepthMod.DepthService.activeWidgetDragCount > 0 ? null : widgetInputMask
+
     anchors { top: true; bottom: true; left: true; right: true }
-    visible: Services.WidgetsConfig.clockEnabled
+    visible: WallpaperDepthMod.DepthService.spatialLayerActive
+        || Services.WidgetsConfig.clockEnabled
         || Services.WidgetsConfig.calendarEnabled
         || Services.WidgetsConfig.musicEnabled
         || Services.WidgetsConfig.aioEnabled
@@ -44,6 +50,10 @@ PanelWindow {
     SystemClock { id: sysClock; precision: SystemClock.Minutes }
     readonly property date now: sysClock.date
     function pad(n) { return n < 10 ? "0" + n : String(n); }
+
+    WallpaperDepthMod.SpatialWallpaperLayer {}
+    WallpaperDepthMod.DepthHeatmapOverlay {}
+    WallpaperDepthMod.ForegroundSubjectOverlay {}
 
     property int monthOffset: 0
     readonly property var monthNames: ["January","February","March","April","May","June","July","August","September","October","November","December"]
@@ -79,6 +89,10 @@ PanelWindow {
         transformOrigin: Item.TopLeft
         width: clockCol.implicitWidth + 24
         height: clockCol.implicitHeight + 16
+        transform: Translate {
+            x: WallpaperDepthMod.DepthService.widgetOffsetX(clockWidget.x, clockWidget.y, clockWidget.width * clockWidget.scale, clockWidget.height * clockWidget.scale, root.width, root.height)
+            y: WallpaperDepthMod.DepthService.widgetOffsetY(clockWidget.x, clockWidget.y, clockWidget.width * clockWidget.scale, clockWidget.height * clockWidget.scale, root.width, root.height)
+        }
 
         Column {
             id: clockCol
@@ -132,13 +146,25 @@ PanelWindow {
         MouseArea {
             anchors.fill: parent
             enabled: !Services.WidgetsConfig.locked
+            preventStealing: true
             cursorShape: enabled ? Qt.SizeAllCursor : Qt.ArrowCursor
             drag.target: clockWidget
             drag.minimumX: 0
             drag.minimumY: 0
             drag.maximumX: root.width - clockWidget.width
             drag.maximumY: root.height - clockWidget.height
-            onReleased: Services.WidgetsConfig.setClockPos(clockWidget.x, clockWidget.y)
+            onPressed: {
+                WallpaperDepthMod.DepthService.beginWidgetDrag("Clock")
+                WallpaperDepthMod.DepthService.updateWidgetDragMetrics(clockWidget.x, clockWidget.y, clockWidget.width * clockWidget.scale, clockWidget.height * clockWidget.scale, root.width, root.height)
+            }
+            onPositionChanged: {
+                if (pressed) WallpaperDepthMod.DepthService.updateWidgetDragMetrics(clockWidget.x, clockWidget.y, clockWidget.width * clockWidget.scale, clockWidget.height * clockWidget.scale, root.width, root.height)
+            }
+            onReleased: {
+                WallpaperDepthMod.DepthService.endWidgetDrag()
+                Services.WidgetsConfig.setClockPos(clockWidget.x, clockWidget.y)
+            }
+            onCanceled: WallpaperDepthMod.DepthService.endWidgetDrag()
         }
     }
 
@@ -156,17 +182,33 @@ PanelWindow {
         color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surface, 0.88)
         border.width: NexaUI.NexaTokens.borderThin
         border.color: NexaUI.NexaColors.border
+        transform: Translate {
+            x: WallpaperDepthMod.DepthService.widgetOffsetX(calWidget.x, calWidget.y, calWidget.width * calWidget.scale, calWidget.height * calWidget.scale, root.width, root.height)
+            y: WallpaperDepthMod.DepthService.widgetOffsetY(calWidget.x, calWidget.y, calWidget.width * calWidget.scale, calWidget.height * calWidget.scale, root.width, root.height)
+        }
 
         MouseArea {
             anchors.fill: parent
             enabled: !Services.WidgetsConfig.locked
+            preventStealing: true
             cursorShape: enabled ? Qt.SizeAllCursor : Qt.ArrowCursor
             drag.target: calWidget
             drag.minimumX: 0
             drag.minimumY: 0
             drag.maximumX: root.width - calWidget.width
             drag.maximumY: root.height - calWidget.height
-            onReleased: Services.WidgetsConfig.setCalendarPos(calWidget.x, calWidget.y)
+            onPressed: {
+                WallpaperDepthMod.DepthService.beginWidgetDrag("Calendar")
+                WallpaperDepthMod.DepthService.updateWidgetDragMetrics(calWidget.x, calWidget.y, calWidget.width * calWidget.scale, calWidget.height * calWidget.scale, root.width, root.height)
+            }
+            onPositionChanged: {
+                if (pressed) WallpaperDepthMod.DepthService.updateWidgetDragMetrics(calWidget.x, calWidget.y, calWidget.width * calWidget.scale, calWidget.height * calWidget.scale, root.width, root.height)
+            }
+            onReleased: {
+                WallpaperDepthMod.DepthService.endWidgetDrag()
+                Services.WidgetsConfig.setCalendarPos(calWidget.x, calWidget.y)
+            }
+            onCanceled: WallpaperDepthMod.DepthService.endWidgetDrag()
         }
 
         ColumnLayout {
@@ -262,17 +304,30 @@ PanelWindow {
 
     component DragArea: MouseArea {
         property Item dragTarget: parent
+        property string widgetLabel: "Widget"
         property var onCommit: null
         z: -1
         anchors.fill: parent
         enabled: !Services.WidgetsConfig.locked
+        preventStealing: true
         cursorShape: enabled ? Qt.OpenHandCursor : Qt.ArrowCursor
         drag.target: dragTarget
         drag.minimumX: 0
         drag.minimumY: 0
         drag.maximumX: Math.max(0, root.width - (dragTarget ? dragTarget.width : parent.width))
         drag.maximumY: Math.max(0, root.height - (dragTarget ? dragTarget.height : parent.height))
-        onReleased: if (onCommit && dragTarget) onCommit(dragTarget.x, dragTarget.y)
+        onPressed: {
+            WallpaperDepthMod.DepthService.beginWidgetDrag(widgetLabel)
+            if (dragTarget) WallpaperDepthMod.DepthService.updateWidgetDragMetrics(dragTarget.x, dragTarget.y, dragTarget.width, dragTarget.height, root.width, root.height)
+        }
+        onPositionChanged: {
+            if (pressed && dragTarget) WallpaperDepthMod.DepthService.updateWidgetDragMetrics(dragTarget.x, dragTarget.y, dragTarget.width, dragTarget.height, root.width, root.height)
+        }
+        onReleased: {
+            WallpaperDepthMod.DepthService.endWidgetDrag()
+            if (onCommit && dragTarget) onCommit(dragTarget.x, dragTarget.y)
+        }
+        onCanceled: WallpaperDepthMod.DepthService.endWidgetDrag()
     }
 
     // 3. MUSIC WIDGET (Demand-loaded only when enabled)
@@ -284,10 +339,14 @@ PanelWindow {
         y: Services.WidgetsConfig.musicY
         width: item ? item.width : 0
         height: item ? item.height : 0
+        transform: Translate {
+            x: WallpaperDepthMod.DepthService.widgetOffsetX(musicLoader.x, musicLoader.y, musicLoader.width, musicLoader.height, root.width, root.height)
+            y: WallpaperDepthMod.DepthService.widgetOffsetY(musicLoader.x, musicLoader.y, musicLoader.width, musicLoader.height, root.width, root.height)
+        }
         sourceComponent: MusicMod.MusicWidget {
             active: true
             s: Services.WidgetsConfig.musicScale
-            DragArea { dragTarget: musicLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setMusicPos(wx, wy) }
+            DragArea { widgetLabel: "Music"; dragTarget: musicLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setMusicPos(wx, wy) }
         }
     }
 
@@ -300,10 +359,14 @@ PanelWindow {
         y: Services.WidgetsConfig.aioY
         width: item ? item.width : 0
         height: item ? item.height : 0
+        transform: Translate {
+            x: WallpaperDepthMod.DepthService.widgetOffsetX(aioLoader.x, aioLoader.y, aioLoader.width, aioLoader.height, root.width, root.height)
+            y: WallpaperDepthMod.DepthService.widgetOffsetY(aioLoader.x, aioLoader.y, aioLoader.width, aioLoader.height, root.width, root.height)
+        }
         sourceComponent: AioMod.AioWidget {
             active: true
             s: Services.WidgetsConfig.aioScale
-            DragArea { dragTarget: aioLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setAioPos(wx, wy) }
+            DragArea { widgetLabel: "AIO Hub"; dragTarget: aioLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setAioPos(wx, wy) }
         }
     }
 
@@ -316,10 +379,14 @@ PanelWindow {
         y: Services.WidgetsConfig.statsY
         width: item ? item.width : 0
         height: item ? item.height : 0
+        transform: Translate {
+            x: WallpaperDepthMod.DepthService.widgetOffsetX(statsLoader.x, statsLoader.y, statsLoader.width, statsLoader.height, root.width, root.height)
+            y: WallpaperDepthMod.DepthService.widgetOffsetY(statsLoader.x, statsLoader.y, statsLoader.width, statsLoader.height, root.width, root.height)
+        }
         sourceComponent: StatsMod.StatsWidget {
             active: true
             s: Services.WidgetsConfig.statsScale
-            DragArea { dragTarget: statsLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setStatsPos(wx, wy) }
+            DragArea { widgetLabel: "System Stats"; dragTarget: statsLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setStatsPos(wx, wy) }
         }
     }
 
@@ -332,10 +399,14 @@ PanelWindow {
         y: Services.WidgetsConfig.weatherY
         width: item ? item.width : 0
         height: item ? item.height : 0
+        transform: Translate {
+            x: WallpaperDepthMod.DepthService.widgetOffsetX(weatherLoader.x, weatherLoader.y, weatherLoader.width, weatherLoader.height, root.width, root.height)
+            y: WallpaperDepthMod.DepthService.widgetOffsetY(weatherLoader.x, weatherLoader.y, weatherLoader.width, weatherLoader.height, root.width, root.height)
+        }
         sourceComponent: WeatherMod.WeatherWidget {
             active: true
             s: Services.WidgetsConfig.weatherScale
-            DragArea { dragTarget: weatherLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setWeatherPos(wx, wy) }
+            DragArea { widgetLabel: "Weather"; dragTarget: weatherLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setWeatherPos(wx, wy) }
         }
     }
 
@@ -348,9 +419,13 @@ PanelWindow {
         y: Services.WidgetsConfig.notesY
         width: item ? item.width : 0
         height: item ? item.height : 0
+        transform: Translate {
+            x: WallpaperDepthMod.DepthService.widgetOffsetX(notesLoader.x, notesLoader.y, notesLoader.width, notesLoader.height, root.width, root.height)
+            y: WallpaperDepthMod.DepthService.widgetOffsetY(notesLoader.x, notesLoader.y, notesLoader.width, notesLoader.height, root.width, root.height)
+        }
         sourceComponent: NotesMod.NotesWidget {
             s: Services.WidgetsConfig.notesScale
-            DragArea { dragTarget: notesLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setNotesPos(wx, wy) }
+            DragArea { widgetLabel: "Notes"; dragTarget: notesLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setNotesPos(wx, wy) }
         }
     }
 
@@ -363,9 +438,13 @@ PanelWindow {
         y: Services.WidgetsConfig.dayProgressY
         width: item ? item.width : 0
         height: item ? item.height : 0
+        transform: Translate {
+            x: WallpaperDepthMod.DepthService.widgetOffsetX(dayProgressLoader.x, dayProgressLoader.y, dayProgressLoader.width, dayProgressLoader.height, root.width, root.height)
+            y: WallpaperDepthMod.DepthService.widgetOffsetY(dayProgressLoader.x, dayProgressLoader.y, dayProgressLoader.width, dayProgressLoader.height, root.width, root.height)
+        }
         sourceComponent: DayMod.DayProgressWidget {
             s: Services.WidgetsConfig.dayProgressScale
-            DragArea { dragTarget: dayProgressLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setDayProgressPos(wx, wy) }
+            DragArea { widgetLabel: "Day Progress"; dragTarget: dayProgressLoader; onCommit: (wx, wy) => Services.WidgetsConfig.setDayProgressPos(wx, wy) }
         }
     }
 }

@@ -10,7 +10,7 @@ import "../../services" as Services
 PanelWindow {
     id: root
 
-    readonly property string pos: Services.DockConfig.position || "bottom"
+    readonly property string pos: Services.DockConfig.effectivePosition || "bottom"
     readonly property string design: Services.DockConfig.design || "shima"
     readonly property bool isVert: pos === "left" || pos === "right"
     readonly property int iconSz: Services.DockConfig.iconSize || 44
@@ -34,11 +34,15 @@ PanelWindow {
 
     readonly property bool shouldHide: autoHide || (!Services.DockConfig.stayVisibleEmpty && activeWsHasWindows)
     readonly property bool shown: !shouldHide || hovered
+    readonly property int reservedThickness: (Services.DockConfig.enabled && Services.DockConfig.reserveSpace && !shouldHide)
+        ? ((isVert ? dockCard.width : dockCard.height) + (melt ? 0 : gap + 6) + 4)
+        : 0
 
     visible: Services.DockConfig.enabled
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "nexa-dock"
-    exclusionMode: Services.DockConfig.reserveSpace ? ExclusionMode.Normal : ExclusionMode.Ignore
+    exclusionMode: ExclusionMode.Normal
+    exclusiveZone: reservedThickness
     color: "transparent"
 
     anchors {

@@ -1,8 +1,8 @@
 # NEXA Desktop
 
-A sleek, fluid, and modern desktop experience for Linux built on top of **Hyprland** and **Quickshell**, powered by a high-speed **Rust backend** (`nexad`).
+A sleek, fluid, and modern desktop experience for Linux built on **Hyprland (Lua)** and **Quickshell (QML)**, powered by a high-speed **Rust backend** (`nexad`).
 
-Designed to feel as polished, tactile, and reactive as a flagship mobile OS, while giving you the full power, tiling efficiency, and limitless customization of Linux.
+Designed to feel polished, tactile, and reactive like a modern OS while keeping the tiling efficiency, speed, and limitless customization of Hyprland.
 
 ---
 
@@ -10,41 +10,71 @@ Designed to feel as polished, tactile, and reactive as a flagship mobile OS, whi
 
 <div align="center">
 
-### Dynamic Island & Control Center
-*An interactive notch with quick settings, per-app audio mixer, calendar, weather, and system status.*
+### Desktop Overview
+*Top bar with workspaces, live clock/weather, system telemetry pills, and desktop clock & calendar widgets.*
 
-<img src="assets/control_center.png" alt="NEXA Control Center & Quick Settings" width="100%" />
+<img src="assets/desktop_overview.png" alt="NEXA Desktop Overview" width="100%" />
 
 <br/><br/>
 
-| **3D Wallpaper Carousel** | **Dynamic Island Clock & Calendar** |
+| **Controls & Live Telemetry** | **3D Wallpaper Carousel** |
 | :---: | :---: |
-| <img src="assets/wallpaper_picker.png" alt="Wallpaper Picker" width="100%" /><br/>*3D coverflow carousel supporting Images, GIFs, and Video wallpapers with automated slideshow* | <img src="assets/dynamic_island_clock.png" alt="Dynamic Island Clock" width="100%" /><br/>*Expanded calendar, stopwatch, focus timer, and media controls* |
+| <img src="assets/controls_window.png" alt="NEXA Controls & Telemetry" width="100%" /><br/>*Quick controls with live CPU/MEM/GPU graph, Wi-Fi, Bluetooth, power profiles, sliders & session actions* | <img src="assets/wallpaper_picker.png" alt="NEXA Wallpaper Picker" width="100%" /><br/>*Slanted 3D carousel for Stills, GIFs, and Video wallpapers with live Material You palette chips* |
 
 <br/>
 
-| **Spotlight App Search** | **Dynamic Theme Engine & Shaders** |
+| **System Themes Studio** | **Motion & Physics Workshop** |
 | :---: | :---: |
-| <img src="assets/app_launcher.png" alt="App Launcher" width="100%" /><br/>*Sub-millisecond app search with category filters* | <img src="assets/theme_customizer.png" alt="Theme Customizer & Liquid Glass" width="100%" /><br/>*Material You color extraction, screen filters, and GPU optical refraction shaders* |
+| <img src="assets/system_themes.png" alt="NEXA System Themes" width="100%" /><br/>*113+ curated themes, Dark/Light mode, live preview, Material You extraction, filters & GPU shaders* | <img src="assets/settings_motion.png" alt="NEXA Motion & Physics" width="100%" /><br/>*Animation profiles, speed scale, reduce/slow motion & interactive cubic-bezier curve editor* |
 
 <br/>
 
-### Visual Workspace Manager
-*Overview of all workspaces with live Wayland window previews and candidate drag-and-drop targets.*
-
-<img src="assets/workspace_manager.png" alt="NEXA Workspace Manager" width="100%" />
+| **Profile & Identity Settings** | **Desktop Widgets & Waveforms** |
+| :---: | :---: |
+| <img src="assets/settings_profile.png" alt="NEXA Profile Settings" width="100%" /><br/>*Circular avatar masking, lock & wallpaper previews, system specs and quick actions* | <img src="assets/settings_widgets.png" alt="NEXA Desktop Widgets" width="100%" /><br/>*Desktop clock/calendar/notes, GPU audio waveforms (Classic, Bars, Ribbon, Edge Aura) & visualizers* |
 
 </div>
 
 ---
 
-## ⚡ Quick Start: Automated Installation
+## 🧠 How NEXA Works
 
-NEXA comes with an automated one-step installer and uninstaller for **Arch Linux** and **CachyOS**.
+NEXA is split into three tightly integrated layers so UI stays silky-smooth while heavy work happens natively in Rust:
 
-### 🚀 1. Install NEXA
+```text
+┌────────────────────────────────────────────────────────────────────┐
+│  1. Hyprland (Lua config: ~/.config/hypr/)                         │
+│     • Master keybinds (binds.lua), window rules, borders, shaders  │
+│     • Native 0ms window/workspace dispatch + lua timers/events     │
+└───────────────────────────────┬────────────────────────────────────┘
+                                │ calls `nexad` CLI / global shortcuts
+┌───────────────────────────────▼────────────────────────────────────┐
+│  2. nexad (Rust daemon & CLI: ~/.config/nexa/rust/)                │
+│     • Runs as a single daemon over Unix socket (nexad.sock)        │
+│     • Handles scratchpad state machines, clipboard, notifications, │
+│       app search, display hotplug, wallpaper apply/depth & Matugen │
+│     • Watches hardware (battery, network, brightness, telemetry)   │
+└───────────────────────────────┬────────────────────────────────────┘
+                                │ JSON IPC + live file watching
+┌───────────────────────────────▼────────────────────────────────────┐
+│  3. Quickshell (QML UI: ~/.config/nexa/quickshell/)                │
+│     • Renders TopBar, Dynamic Island, Dock, Controls, Settings,    │
+│       Popups, Lock Screen, Desktop Widgets & Depth Wallpaper       │
+│     • Shared `NewNexaUI` tokens: NexaColors, NexaMotion,           │
+│       NexaOptics, NexaTypography                                   │
+└────────────────────────────────────────────────────────────────────┘
+```
 
-Open a terminal and run:
+- **State & Theming:** Settings live in `~/.config/nexa/config/*.json`. Changing a wallpaper runs `nexad` + Matugen to regenerate palettes for Quickshell, Hyprland (`colors.lua`), GTK, Qt/KDE, terminals, and browsers.
+- **Unified Motion (`NexaMotion`):** Bar popups, island transitions, and controls read `motion.json` (`enabled`, `reduceMotion`, `motionScale`, `preset`, custom cubic-bezier curves) for consistent speed and easing across the shell.
+- **Spatial Depth Wallpapers:** `wallpaperDepth/` and `rust/src/wallpaper_depth/` support parallax depth maps and foreground subject occlusion using precompiled `.frag.qsb` GPU shaders.
+- **Zero-Lag Scratchpads:** Terminal (`Super + Shift + Return`), File Manager (`Super + E`), and Music (`Super + M`) are managed by a Rust state machine with focus memory and mutual exclusion.
+
+---
+
+## ⚡ Quick Start
+
+### 1. Install NEXA (Arch Linux / CachyOS)
 
 ```bash
 git clone https://github.com/shnx-07/nexa.git dotfiles
@@ -53,171 +83,125 @@ chmod +x install.sh uninstall.sh
 ./install.sh
 ```
 
-**What the installer does for you:**
-- Checks and bootstraps `yay` if no AUR helper is present.
-- Automatically downloads and installs all required fonts, icons, audio, and Wayland tools.
-- Creates a safe, timestamped backup of your existing configs (`~/.config/nexa_backups/`).
+The installer:
+- Bootstraps `yay` if needed and installs required fonts, icons, audio, and Wayland packages.
+- Backs up existing configs into `~/.config/nexa_backups/`.
 - Deploys Hyprland, Quickshell, Kitty, Alacritty, WezTerm, Matugen, GTK, Qt/Qt6ct, KDE Globals, and Starship.
-- Compiles the fast Rust helper backend (`nexad`).
-- Automatically updates `hyprpm` and enables `hyprglass` and `dynamic-cursors`.
-- Sets up wallpaper cache and runtime directories.
+- Compiles the Rust backend (`nexad`) in release mode and sets up runtime/cache directories.
+- Updates `hyprpm` and enables `hyprglass` and `dynamic-cursors`.
 
----
-
-### 🔄 2. Uninstall / Restore
-
-If you ever want to return to your original desktop setup, NEXA can be cleanly uninstalled:
+### 2. Uninstall / Restore
 
 ```bash
 cd dotfiles
 ./uninstall.sh
 ```
 
-Your previous configuration will be automatically restored from your backup.
+### 3. Unified Management CLI (`nexa.sh`)
 
----
+Located at `~/.config/nexa/scripts/nexa.sh`:
 
-## 🛠️ Unified Nexa Management CLI (`nexa.sh`)
-
-NEXA provides a central management script located at `~/.config/nexa/scripts/nexa.sh` (or symlinked in your path as `nexa`).
-
-```text
-======================================================
-                  NEXA DESKTOP MANAGER                
-======================================================
-  1) Start Nexa
-  2) Stop Nexa
-  3) Restart Nexa
-  4) Nexa Daemon (nexad)
-  5) Shapes & Window Aesthetics
-  6) Recompile Nexad
-  7) Theme Sync (Propagate Nexa to Chrome, GTK, QT, Terminals)
-  8) Check Status
-  9) Exit
-======================================================
-```
-
-You can also invoke actions directly from the command line:
 ```bash
-# Restart the shell and backend daemons cleanly
-nexa restart
-
-# Sync Material You colors to Chrome, GTK, Qt, and terminals
-nexa theme-sync
-
-# Check status of all Nexa processes
-nexa status
+nexa start        # Start Quickshell & nexad daemon
+nexa stop         # Stop Nexa cleanly
+nexa restart      # Restart shell cleanly
+nexa build        # Recompile nexad
+nexa theme-sync   # Propagate active palette to Hyprland, GTK, Qt, terminals & browsers
+nexa status       # Check status of all Nexa processes
 ```
 
 ---
 
-## ✨ Features You'll Love
+## ✨ Key Features
 
-### 🏝️ Dynamic Island & Control Center
-- **Interactive Notch:** Click or hover over the top bar notch to reveal the media player, clock, calendar, weather, or notifications.
-- **Quick Settings (`Super + N`):** Easily adjust brightness, volume, Wi-Fi, Bluetooth, night light, and power profiles from a clean tabbed panel.
-- **On-Screen Displays (OSD):** Zero-latency hardware feedback capsules in the notch when adjusting volume, mic mute, brightness, or airplane mode.
-
-### 📁 Dynamic Island Shelf (Wayland Stash Tray)
-- **Drag & Drop Anywhere:** Drag files, images, or documents from your browser or file manager and drop them onto the Dynamic Island notch (`580px × 155px`).
-- **Card Deck:** Files stay neatly stored in a deck of cards at the top of your screen until you need them. Drag them out into any app, email, or chat whenever you're ready.
-- **Batch Clipboard Actions:** Copy individual paths or all stashed paths with animated feedback.
-
-### 🎨 Material You Theming & System Theme Settings
-- **Wallpaper Color Matching:** Applying any wallpaper automatically extracts harmonic Material You color tokens via Matugen.
-- **Desktop Theme Sync (Option 7):** Instantly propagates the active palette across:
-  - **Hyprland:** Window borders, active shadows, and accents (`colors.lua`).
-  - **Browsers:** Google Chrome & Chromium tab strip, toolbar, and accent colors.
-  - **GTK 3 & GTK 4:** Global CSS variables (`gtk.css`).
-  - **Qt & KDE:** Kvantum, Qt5ct, Qt6ct, and `kdeglobals` (`Nexa.colors`).
-  - **Terminals:** Alacritty, Kitty, WezTerm, and Btop monitor.
-- **System Themes Studio:** Dedicated settings hub with sub-tabs for:
-  - **Presets:** 85+ curated Material You color schemes.
-  - **Wallpaper & Material:** Live palette preview with tone extraction.
-  - **Windows & Effects:** Blur strength, corner rounding, shadows, and isolated island geometry.
-  - **Filters:** Fullscreen post-processing screen filters (Chroma, Monochrome, HDR Boost, High Contrast, Invert, Sepia, Paper Mode, Off).
-  - **Shaders & Glass:** Real-time GPU screen shaders (Aurora, Liquid Glass, Noir Halftone, Rain Glass, Starfall).
-
-### 🔊 Sound & Audio Event Engine
-- **Sleek Sound Settings:** High-density grouped container card with aligned sliders, percentage indicators, format badges, and live preview buttons.
-- **Categorized Event Controls:** Easily filter and toggle sounds by category:
-  - `⚡ Power & Battery` (Charger connect/disconnect, low battery warning)
-  - `🔒 Security` (Lock screen trigger, unlock success/failure)
-  - `🔊 Alerts & Actions` (Screenshot capture, volume change, shelf drop, popup notifications)
-
-### 🖥️ Smart Display Manager (`Super + P`)
-- **Effortless Multi-Monitor:** Connect an external monitor or TV and press `Super + P` to switch modes:
-  - **PC screen only:** Use only your laptop screen.
-  - **Duplicate:** Mirror your screen onto the second display.
-  - **Extend:** Expand your desktop across multiple screens with directional controls.
-  - **Second screen only:** Turn off the laptop display and work exclusively on your external monitor.
-- **Plug & Play Fallback:** Hotplug events automatically and cleanly restart the shell and restore your wallpaper without flickering or crashes.
-- **Clamshell Mode:** Close your laptop lid while plugged into an external display to keep working uninterrupted.
-
-### 🖼️ 3D Wallpaper Carousel (`Super + W`)
-- **Visual Coverflow:** Browse your wallpapers in an interactive 3D carousel with perspective rotation and depth scaling.
-- **Video & GIF Support:** Set animated live wallpapers (MP4/WebM videos or GIFs) with hardware-accelerated playback.
-- **Automatic Slideshow:** Have your wallpaper automatically cycle every 5m, 15m, 30m, 1h, or 2h with smooth transitions (`fade`, `wipe`, `slide`, `random`).
-
-### 🔍 Spotlight Search & App Launcher (`Super + Space`)
-- **Instant Search:** Fuzzy app and file search powered by the `nexad` Rust backend.
-- **Full App Drawer (`Super + Shift + Space`):** High-density categorized view of all installed software (Development, Media, Office, Utilities).
-- **Quick Float & Center (`Super + A`):** Toggles floating mode on the active window, resizes it to `1000×660`, and centers it.
-
-### 🎵 GPU Desktop Waveforms & Media Controls
-- **4 Audio-Reactive Waveform Styles:** Choose between **Classic**, **Bars**, **Ribbon**, and **Edge Aura** in **Settings → Widgets**, powered by precompiled `.frag.qsb` GPU shaders.
-- **Live MPRIS Seek & Marquee:** Interactive seek bar and smooth back-and-forth marquee track info across both the Dynamic Island and TopBar Music Popup.
-
-### 🔒 Cyber-Glass Lock Screen & Custom Avatars
-- **Sleek Login Screen:** Ambient blurred background with an animated glowing halo ring around your profile avatar that pulses with theme accents when typing passwords.
-- **Custom Avatar CLI (`nexa-avatar`):**
-  ```bash
-  # Pick from included artwork presets
-  nexa-avatar set astro_space
-  nexa-avatar set cyber_neon
-  nexa-avatar set mecha_cat
-
-  # Or use any personal photo from your computer
-  nexa-avatar set ~/Pictures/my_photo.png
-  ```
-
-### 🎵 Cyber-Luminous Music Deck
-- **Spinning Vinyl Disc:** A realistic vinyl record with micro-grooves physically slides out from behind the album artwork and spins in real time during playback.
-- **Built-in Controls:** Seek bar with monospace timestamps, hero play/pause button, shuffle/loop toggles, and an integrated audio visualizer spectrum.
-
-### ⚡ Battery & Performance Optimized
-- **Power Saver on Battery:** Automatically switches to power-saver and reduces heavy multi-pass blur and expensive shaders when unplugged, slashing battery drain by up to 80%.
-- **0% Idle Polling:** System monitors and visualizers sleep when closed, eliminating unnecessary background CPU load.
+- **TopBar & Unified Popups:** Configurable bar (`top`, `bottom`, `left`, `right`) with Notification, Music, Clock/Weather, Brightness, Volume, Performance, Power, Wi-Fi, Bluetooth, and Battery popups—all synced to `NexaMotion`.
+- **Dynamic Island & OSDs:** Interactive notch for quick status, search palette (`Super + Space`), and zero-latency volume, mic, brightness, lock-key, and airplane-mode OSDs.
+- **Controls Window (`Super + C` / ``Super + ` ``):** Compact quick-control dashboard with live CPU/MEM/GPU telemetry graph, Wi-Fi, Bluetooth, power profiles, volume/brightness sliders, and hold-to-confirm session actions.
+- **Dock & Settings Hub (`Super + ,`):** Dedicated settings for Profile, Connections, Performance, Sound & Audio, Display, Power & Sleep, Recording, Bars, Dock, Widgets, Decorations, Motion & Physics, Lock Screen, Window Manager, and System Themes.
+- **System Themes Studio:** 113+ curated presets, Dark/Light switching, live preview, Material You wallpaper extraction, fullscreen filters, and GPU shaders.
+- **Motion & Physics Workshop:** Live compositor animation profiles, speed scaling, reduce motion, slow-mo inspection, and interactive cubic-bezier curve editor.
+- **3D Wallpaper Carousel & Depth Parallax (`Super + W`):** Supports Stills, GIFs, and Video wallpapers with automated slideshow plus spatial depth/parallax shaders (`wallpaperDepth/`).
+- **Desktop Widgets & GPU Waveforms:** Desktop clock, calendar, notes, day progress ring, configurable audio visualizer, and 4 GPU waveforms (`Classic`, `Bars`, `Ribbon`, `Edge Aura`).
+- **Workspace Switcher & Overview:** Fast switcher ribbon (`Super + Tab` / `Super + Shift + Tab`) and full visual Workspace Manager (`Super + Shift + W` / `Super + O`).
+- **Live Keybinds Cheat-Sheet (`Super + /`):** Built-in overlay reading directly from your active keybinds.
+- **Display Projection (`Super + Alt + P` / `XF86Display`):** Switch between PC only, Duplicate, Extend, and Second screen only.
+- **Zero-Latency Game Mode (`Super + Alt + G`):** Toggle performance mode for gaming.
+- **Custom Lock Screen & Avatars:** Animated lock screen with circular profile avatar (`nexa-avatar.sh`).
 
 ---
 
-## ⌨️ Essential Keyboard Shortcuts
+## ⌨️ Keyboard Shortcuts
 
-| Shortcut | What It Does |
+All bindings live in `~/.config/hypr/config/binds.lua` and reload instantly on save. Press **`Super + /`** anytime for the live overlay.
+
+### NEXA UI & Utilities
+| Shortcut | Action |
 | :--- | :--- |
-| `Super + Space` | Spotlight Search (Apps & Files) |
-| `Super + Shift + Space` | Dynamic Island Command Palette |
-| `Super + P` | Display & Projector Switcher (Extend, Mirror, External Only) |
-| `Super + N` | Open Control Center & Quick Settings |
-| `Super + A` | Open All Applications Drawer |
+| `Super + Space` | Dynamic Island Search Palette |
+| `Super + Shift + Space` | Full Application Launcher |
+| `Super + C` / ``Super + ` `` | Controls & Telemetry Window |
+| `Super + N` | Dynamic Island Control Center |
+| `Super + ,` | Open Settings Hub |
 | `Super + W` | Open 3D Wallpaper Picker |
-| `Super + V` | Open Clipboard History (`cliphist`) |
+| `Super + V` | Clipboard History |
+| `Super + /` | Live Keybindings Cheat-Sheet |
 | `Super + L` | Lock Screen |
-| `Super + E` | Open File Manager (`nemo`) |
-| `Super + Return` | Open Tiled Terminal (`kitty`) |
-| `Super + Shift + T` | Toggle Floating for Focused Terminal |
-| `Super + Shift + Return` | Toggle Dropdown Scratchpad Terminal |
-| `Super + Q` | Close Current Window (with clean process termination) |
-| `Super + Shift + Q` | Force-Kill Window (`kill -9`) |
-| `Super + F` | Fullscreen Window |
-| `Super + T` | Float Window |
-| `Super + Tab` | Show Workspace Overview |
-| `Super + Shift + S` | Snipping Tool (Select area to screenshot) |
-| `Super + X` | Instant Full Screenshot |
-| `F1` / `F2` / `F3` | Mute / Volume Down / Volume Up |
-| `F4` | Microphone Mute Toggle |
-| `F5` / `F6` | Brightness Down / Brightness Up |
-| `F8` | Airplane Mode Toggle |
+| `Super + Alt + L` | Lock Screen Settings |
+| `Super + Alt + P` / `XF86Display` | Display Projection Switcher |
+| `Super + Alt + G` | Toggle Game Mode |
+| `Super + Shift + D` | Toggle Utility Dock |
+| `Super + X` | Full Screenshot |
+| `Super + Shift + S` | Snipping Tool (Region Screenshot) |
+
+### Apps & Scratchpads
+| Shortcut | Action |
+| :--- | :--- |
+| `Super + Return` | Open Terminal (`kitty`) |
+| `Super + Shift + Return` | Toggle Scratchpad Terminal |
+| `Super + E` | Toggle Scratchpad File Manager (`dolphin`) |
+| `Super + M` | Toggle Scratchpad Music (`nexatunes`) |
+| `Super + B` | Open Browser (`zen-browser`) |
+
+### Window Management
+| Shortcut | Action |
+| :--- | :--- |
+| `Super + Shift + Q` | Close Focused Window |
+| `Super + Shift + X` | Force-Kill Focused Window |
+| `Super + F` | Toggle Fullscreen |
+| `Super + T` / `Super + Shift + T` | Toggle Floating |
+| `Super + A` | Toggle Float, Resize (`1000×660`) & Center |
+| `Super + P` | Toggle Pseudotile |
+| `Super + D` | Show Desktop (Minimize / Restore Current Workspace) |
+| `Super + Arrow Keys` | Move Focus |
+| `Super + Shift + Arrow Keys` | Move Window |
+| `Super + Left Drag` / `Right Drag` | Drag / Resize Window |
+
+### Workspaces
+| Shortcut | Action |
+| :--- | :--- |
+| `Super + 1..0` | Switch to Workspace 1–10 |
+| `Super + Shift + 1..0` | Move Window to Workspace 1–10 |
+| `Super + Tab` / `Super + Shift + Tab` | Workspace Switcher Ribbon (Next / Prev) |
+| `Super + Shift + W` / `Super + O` | Full Workspace Manager Overview |
+| `Alt + Tab` / `Alt + Shift + Tab` | Cycle Workspaces |
+| `Super + Scroll Up / Down` | Cycle Workspaces |
+| `Super + S` | Toggle Magic Special Workspace |
+
+### Hardware, Media & Session
+| Shortcut | Action |
+| :--- | :--- |
+| `F1` / `XF86AudioMute` | Toggle Audio Mute |
+| `F2` / `F3` / Volume Keys | Volume Down / Up |
+| `F4` / `XF86AudioMicMute` | Toggle Microphone Mute |
+| `F5` / `F6` / Brightness Keys | Brightness Down / Up |
+| `F8` / `XF86WLAN` | Toggle Airplane Mode |
+| `XF86AudioPlay / Pause / Next / Prev` | Media Playback Controls (`playerctl`) |
+| `Super + G` | Toggle Workspace Gaps |
+| `Super + Escape` | Power Menu |
+| `Super + Shift + C` | Reload Hyprland |
+| `Super + Shift + M` | Exit Hyprland |
+| `Super + Shift + R` | Reboot |
+| `Super + Shift + P` | Power Off |
 
 ---
 
@@ -225,23 +209,20 @@ nexa status
 
 ```text
 ~/.config/nexa/
-├── config/              # User settings (theme, wallpaper, monitors, sound, island)
-│   ├── decorations/     # Window and rail decorations configuration
-│   └── sound.json       # Sound event triggers & volume levels
-├── quickshell/          # QML User Interface
-│   ├── bar/             # Top bar and workspace pills
-│   ├── decorations/     # Constellation rail and window decorations
-│   ├── island/          # Dynamic Island, Shelf, OSD, and Control Center
-│   ├── modules/         # AppLauncher, Workspace, LockScreen, Media, Settings
-│   ├── services/        # Audio visualizer, theming, and hardware monitors
-│   ├── shaders/         # GPU screen shaders (theme/ and lockScreenShaders/)
-│   └── theme/           # Material color tokens and reusable UI components
-├── rust/                # High-speed backend helper (nexad)
-│   ├── src/decorations/ # Constellation rail state and geometry
-│   ├── src/hardware/    # Network, power, and system monitoring
-│   ├── src/hyprland/    # IPC, binds, idle, and display monitors
-│   └── src/wallpaper/   # Transitions, apply engine, and slideshow daemon
-└── scripts/             # Management scripts (nexa.sh, nexa-avatar.sh, nexa_shader.sh)
+├── config/                    # User configs (bar, dock, island, motion, themes, wallpaper_depth, etc.)
+├── quickshell/                # QML UI
+│   ├── decorations/           # Window & rail decorations
+│   ├── island/                # Dynamic Island, OSDs & Control Center
+│   ├── modules/               # appLauncher, bar, battery, clipboard, controls, desktopWidgets,
+│   │                          # dock, keybinds, lockthemes, network, power, search, settings,
+│   │                          # wallpaper (+ wallpaperDepth/), waveform, workspace
+│   ├── NewNexaUI/             # Core tokens (NexaColors, NexaMotion, NexaOptics, NexaTypography)
+│   ├── services/              # Daemon IPC, theming, dock, bar, weather & system state
+│   └── shell.qml              # Main shell entry point
+├── rust/                      # `nexad` Rust backend daemon & CLI
+│   └── src/                   # core, desktop, hardware, hyprland, palette, services,
+│                              # wallpaper, wallpaper_depth
+└── scripts/                   # Management scripts (nexa.sh, nexa-avatar.sh, nexa-dns, etc.)
 ```
 
 ---

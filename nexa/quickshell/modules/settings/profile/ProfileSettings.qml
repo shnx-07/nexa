@@ -191,10 +191,10 @@ Item {
                         border.color: NexaUI.NexaColors.primary
 
                         Rectangle {
+                            id: avatarCircle
                             anchors.fill: parent
                             anchors.margins: 4
                             radius: root.rad(44)
-                            clip: true
                             color: NexaUI.NexaColors.surfaceContainer
 
                             Image {
@@ -205,12 +205,31 @@ Item {
                                 asynchronous: true
                                 cache: true
                                 fillMode: Image.PreserveAspectCrop
+                                visible: false
+                            }
+
+                            Rectangle {
+                                id: avatarMask
+                                anchors.fill: parent
+                                radius: avatarCircle.radius
+                                visible: false
+                                layer.enabled: true
+                                layer.smooth: true
+                            }
+
+                            MultiEffect {
+                                anchors.fill: parent
+                                source: avatarImg
+                                maskEnabled: true
+                                maskSource: avatarMask
+                                maskThresholdMin: 0.5
+                                maskSpreadAtMin: 1.0
                                 visible: root.avatarLoaded && avatarImg.status === Image.Ready
                             }
 
                             Text {
                                 anchors.centerIn: parent
-                                visible: !avatarImg.visible
+                                visible: !(root.avatarLoaded && avatarImg.status === Image.Ready)
                                 text: ""
                                 font.family: NexaUI.NexaTypography.familyIcon
                                 font.pixelSize: 42
@@ -219,6 +238,7 @@ Item {
 
                             Rectangle {
                                 anchors.fill: parent
+                                radius: avatarCircle.radius
                                 color: Qt.rgba(0, 0, 0, 0.45)
                                 visible: avatarHoverMa.containsMouse
 

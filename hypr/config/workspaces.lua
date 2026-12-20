@@ -14,35 +14,33 @@ end
 -- ============================================================
 -- WORKSPACE TRANSITION ANIMATIONS
 -- ============================================================
--- Orientation is controlled via WORKSPACE_ORIENTATION in variables.lua
-if (WORKSPACE_ORIENTATION or "horizontal") == "vertical" then
-	hl.config({
-		animations = {
-			animation = {
-				"workspaces, 1, 5, default, slidevert",
-				"workspacesIn, 1, 5, default, slidevert",
-				"workspacesOut, 1, 5, default, slidevert",
-			},
-		},
-	})
-	if hl.animation then
-		hl.animation({ leaf = "workspaces", enabled = true, speed = 5.0, bezier = "default", style = "slidevert" })
-		hl.animation({ leaf = "workspacesIn", enabled = true, speed = 5.0, bezier = "default", style = "slidevert" })
-		hl.animation({ leaf = "workspacesOut", enabled = true, speed = 5.0, bezier = "default", style = "slidevert" })
+-- Workspace transition leaves (slide vs slidevert) are managed live by
+-- NEXA Settings -> Window Manager -> Hyprland (WORKSPACE SWITCHER) and
+-- persisted in ~/.config/hypr/config/animations_generated.lua via nexad.
+local function read_wm_switcher_orientation()
+	local home = os.getenv("HOME") or ""
+	local f = io.open(home .. "/.config/nexa/config/window-manager.json", "r")
+	if not f then
+		return WORKSPACE_ORIENTATION or "horizontal"
 	end
-else
-	hl.config({
-		animations = {
-			animation = {
-				"workspaces, 1, 5, default, slide",
-				"workspacesIn, 1, 5, default, slide",
-				"workspacesOut, 1, 5, default, slide",
-			},
-		},
-	})
-	if hl.animation then
-		hl.animation({ leaf = "workspaces", enabled = true, speed = 5.0, bezier = "default", style = "slide" })
-		hl.animation({ leaf = "workspacesIn", enabled = true, speed = 5.0, bezier = "default", style = "slide" })
-		hl.animation({ leaf = "workspacesOut", enabled = true, speed = 5.0, bezier = "default", style = "slide" })
+	local txt = f:read("*a") or ""
+	f:close()
+	if txt:find('"workspaceSyncSlide"%s*:%s*false') then
+		return nil
 	end
+	if txt:find('"workspaceSwitcherView"%s*:%s*"vertical"') then
+		return "vertical"
+	end
+	return "horizontal"
+end
+
+local ws_orient = read_wm_switcher_orientation()
+if ws_orient == "vertical" and hl.animation then
+	hl.animation({ leaf = "workspaces", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slidevert" })
+	hl.animation({ leaf = "workspacesIn", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slidevert" })
+	hl.animation({ leaf = "workspacesOut", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slidevert" })
+elseif ws_orient == "horizontal" and hl.animation then
+	hl.animation({ leaf = "workspaces", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slide" })
+	hl.animation({ leaf = "workspacesIn", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slide" })
+	hl.animation({ leaf = "workspacesOut", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slide" })
 end

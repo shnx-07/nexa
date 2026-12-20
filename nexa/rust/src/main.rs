@@ -8,6 +8,7 @@ pub mod palette;
 pub mod services;
 pub mod decorations;
 pub mod wallpaper;
+pub mod wallpaper_depth;
 
 // Re-exports so internal code and CLI commands continue to work seamlessly
 pub use core::{state, system};
@@ -73,6 +74,9 @@ fn main() {
         }
         "decoration" | "decorations" => {
             decorations::dispatch(&args[2..]);
+        }
+        "wallpaper-depth" => {
+            wallpaper_depth::dispatch(&args[2..]);
         }
         "wallpaper" => {
             if args.len() < 3 {

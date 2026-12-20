@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC
 import "../../NewNexaUI" as NexaUI
+import "wallpaperDepth" as DepthMod
 
 Item {
     id: root
@@ -286,6 +287,7 @@ Item {
                             { id: "general",     icon: "󰒓", label: "General & Library" },
                             { id: "presets",     icon: "󰕰", label: "Layout & Presets" },
                             { id: "transitions", icon: "auto", glyph: "󰄄", label: "Transitions & Scaling" },
+                            { id: "depth3d",     icon: "󰆧", glyph: "󰆧", label: "Depth & 3D View" },
                             { id: "media",       icon: "󰕧", glyph: "󰕧", label: "Video & Live Media" },
                             { id: "slideshow",   icon: "󰋩", glyph: "󰋩", label: "Slideshow" },
                             { id: "theme",       icon: "󰔎", glyph: "󰔎", label: "Theme & Cache" }
@@ -409,6 +411,7 @@ Item {
                             switch (root.activePage) {
                             case "presets": return "Layout & Presets"
                             case "transitions": return "Transitions & Display Scaling"
+                            case "depth3d": return "Depth Sensing & 3D Parallax"
                             case "media": return "Video & Live Media Controls"
                             case "slideshow": return "Wallpaper Slideshow"
                             case "theme": return "Theme Extraction & Cache"
@@ -1219,6 +1222,14 @@ Item {
                                     }
                                 }
                             }
+                        }
+
+                        // =====================================================
+                        // PAGE 7: DEPTH SENSING & 3D CURSOR PARALLAX
+                        // =====================================================
+                        DepthMod.DepthSettingsPage {
+                            visible: root.activePage === "depth3d"
+                            onToastRequested: msg => root.showToast(msg)
                         }
                     }
                 }

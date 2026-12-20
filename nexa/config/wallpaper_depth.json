@@ -1,0 +1,13 @@
+{
+  "depthEnabled": false,
+  "parallaxEnabled": false,
+  "intensityPreset": "cinema",
+  "hoverTriggerMode": "wallpaper-hover",
+  "tiltEnabled": true,
+  "depthSheenEnabled": true,
+  "subjectOcclusionEnabled": true,
+  "widgetMultiPlaneParallax": true,
+  "showDragDepthGuide": true,
+  "autoAdaptWidgetsOnChange": false,
+  "subjectThresholdOffset": 0
+}

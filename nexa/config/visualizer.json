@@ -63,7 +63,7 @@
     "shape": "rounded",
     "smoothing": 0.5,
     "spin": 0,
-    "style": "dots",
+    "style": "split",
     "thickness": 0.58,
     "tiltX": 0,
     "tiltY": 0,

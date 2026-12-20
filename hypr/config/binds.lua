@@ -138,8 +138,11 @@ hl.bind(MOD .. " + comma", hl.dsp.exec_cmd(nexad .. " qs settings toggleWindow")
 hl.bind("XF86Display", hl.dsp.exec_cmd("qs -p " .. config_home .. "/nexa/quickshell ipc call displayProjection toggle"))
 hl.bind(MOD .. " + ALT + P", hl.dsp.exec_cmd("qs -p " .. config_home .. "/nexa/quickshell ipc call displayProjection toggle"))
 
--- Workspace Manager / Expo Overview (SUPER + TAB / SUPER + SHIFT + W / SUPER + O)
-hl.bind(MOD .. " + TAB", hl.dsp.exec_cmd(nexad .. " qs workspaceManager toggle"))
+-- Workspace Switcher Ribbon (SUPER + TAB / SUPER + SHIFT + TAB — Sideview or Top-to-Down from WM Settings)
+hl.bind(MOD .. " + TAB", hl.dsp.exec_cmd(nexad .. " qs workspaceSwitcher next"))
+hl.bind(MOD .. " + SHIFT + TAB", hl.dsp.exec_cmd(nexad .. " qs workspaceSwitcher prev"))
+
+-- Full Workspace Manager / Expo Overview (SUPER + SHIFT + W / SUPER + O)
 hl.bind(MOD .. " + SHIFT + W", hl.dsp.exec_cmd(nexad .. " qs workspaceManager toggle"))
 hl.bind(MOD .. " + O", hl.dsp.exec_cmd(nexad .. " qs workspaceManager toggle"))
 

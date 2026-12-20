@@ -30,6 +30,9 @@ Item {
     // TAB 1: LAYOUT PROPERTIES
     // ────────────────────────────────────────────────────────────
     property string layoutMode: "dwindle" // "dwindle", "master", "scrolling"
+    property string workspaceSwitcherView: "sideview" // "sideview" | "vertical" (Top-to-Down)
+    property bool workspaceSwitcherActiveOnly: true
+    property bool workspaceSyncSlide: true
     property string settingsWinSize: "full" // "full", "custom"
     property real settingsWinWidth: 0.80
     property real settingsWinHeight: 0.85
@@ -249,6 +252,16 @@ Item {
             lua += "hl.config({ scrolling = { " + scrollProps.join(", ") + " } }); ";
         }
 
+        // 4. Workspace transition direction (Top-to-Down slidevert vs Sideview slide)
+        if (root.workspaceSyncSlide) {
+            var wsStyle = (root.workspaceSwitcherView === "vertical") ? "slidevert" : "slide";
+            lua += "if hl.animation then "
+                + "hl.animation({ leaf = \"workspaces\", enabled = true, speed = 2.8, bezier = \"nexa_snappy\", style = \"" + wsStyle + "\" }); "
+                + "hl.animation({ leaf = \"workspacesIn\", enabled = true, speed = 2.8, bezier = \"nexa_snappy\", style = \"" + wsStyle + "\" }); "
+                + "hl.animation({ leaf = \"workspacesOut\", enabled = true, speed = 2.8, bezier = \"nexa_snappy\", style = \"" + wsStyle + "\" }); "
+                + "end; ";
+        }
+
         // Execute via hyprctl eval safely
         if (detached) {
             Quickshell.execDetached(["hyprctl", "eval", lua]);
@@ -278,6 +291,9 @@ Item {
     function captureSnapshot() {
         return {
             layoutMode: root.layoutMode,
+            workspaceSwitcherView: root.workspaceSwitcherView,
+            workspaceSwitcherActiveOnly: root.workspaceSwitcherActiveOnly,
+            workspaceSyncSlide: root.workspaceSyncSlide,
             settingsWinSize: root.settingsWinSize,
             settingsWinWidth: root.settingsWinWidth,
             settingsWinHeight: root.settingsWinHeight,
@@ -382,6 +398,15 @@ Item {
     function saveConfig() {
         var data = captureSnapshot();
         wmConfigFileView.setText(JSON.stringify(data, null, 2));
+
+        // Sync Hyprland workspace transition leaf into nexad motion.json so reboots keep the chosen direction
+        if (root.workspaceSyncSlide) {
+            var nexadBin = Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad";
+            var wsAnimStyle = (root.workspaceSwitcherView === "vertical") ? "slidevert" : "slide";
+            Quickshell.execDetached([nexadBin, "hypr", "animations", "leaf", "workspaces", "true", "2.8", "nexa_snappy", wsAnimStyle]);
+            Quickshell.execDetached([nexadBin, "hypr", "animations", "leaf", "workspacesIn", "true", "2.8", "nexa_snappy", wsAnimStyle]);
+            Quickshell.execDetached([nexadBin, "hypr", "animations", "leaf", "workspacesOut", "true", "2.8", "nexa_snappy", wsAnimStyle]);
+        }
 
         // Update shapes.json atomically and sync NexaTokens live
         var nexaRoundVal = (typeof shellTabView !== "undefined" && shellTabView) ? shellTabView.shellRadius : NexaUI.NexaTokens.nexaRounding;
@@ -640,6 +665,41 @@ Item {
                                 switchChecked: root.scrollingFollowFocus
                                 divider: true
                                 onToggled: v => { root.scrollingFollowFocus = v; root.notifyChange(); }
+                            }
+                        }
+
+                        // Card: WORKSPACE SWITCHER (SUPER + TAB)
+                        SettingCard {
+                            title: "WORKSPACE SWITCHER (SUPER + TAB)"
+
+                            SettingRow {
+                                label: "SUPER + TAB switcher view"
+                                desc: "Sideview horizontal strip or Top-to-Down vertical column"
+                                controlType: "seg"
+                                banded: true
+                                current: root.workspaceSwitcherView
+                                options: ["sideview", "vertical"]
+                                labels: ({ "sideview": "Sideview", "vertical": "Top to Down" })
+                                divider: false
+                                onChose: k => { root.workspaceSwitcherView = k; root.notifyChange(); }
+                            }
+
+                            SettingRow {
+                                label: "Cycle active workspaces only"
+                                desc: "Only switch across workspaces that currently have windows open (plus focused)"
+                                controlType: "switch"
+                                switchChecked: root.workspaceSwitcherActiveOnly
+                                divider: true
+                                onToggled: v => { root.workspaceSwitcherActiveOnly = v; root.notifyChange(); }
+                            }
+
+                            SettingRow {
+                                label: "Match workspace slide direction"
+                                desc: "Slide Hyprland workspaces vertically in Top-to-Down mode and horizontally in Sideview"
+                                controlType: "switch"
+                                switchChecked: root.workspaceSyncSlide
+                                divider: true
+                                onToggled: v => { root.workspaceSyncSlide = v; root.notifyChange(); }
                             }
                         }
 
@@ -1618,6 +1678,9 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             root.layoutMode = "dwindle";
+                            root.workspaceSwitcherView = "sideview";
+                            root.workspaceSwitcherActiveOnly = true;
+                            root.workspaceSyncSlide = true;
                             root.gapsIn = 5;
                             root.gapsOut = 18;
                             root.gapsWorkspaces = 0;
@@ -2132,6 +2195,7 @@ Item {
                     font.pixelSize: 13
                     font.weight: Font.Medium
                     color: NexaUI.NexaColors.text
+                    elide: Text.ElideRight
                 }
 
                 Text {
@@ -2141,6 +2205,7 @@ Item {
                     font.family: NexaUI.NexaTypography.familyBody
                     font.pixelSize: 11
                     color: NexaUI.NexaColors.mutedText
+                    wrapMode: Text.WordWrap
                 }
             }
 

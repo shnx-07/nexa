@@ -95,7 +95,17 @@ Item {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: "Screen Edge"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text; Layout.fillWidth: true }
+                    ColumnLayout {
+                        Layout.fillWidth: true; spacing: 1
+                        Text { text: "Screen Edge"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 13; color: NexaUI.NexaColors.text }
+                        Text {
+                            visible: Services.DockConfig.effectivePosition !== Services.DockConfig.position
+                            text: "Auto-shifted to " + Services.DockConfig.effectivePosition.toUpperCase() + " (Bar occupies " + Services.BarConfig.position.toUpperCase() + ")"
+                            font.family: NexaUI.NexaTypography.familyMono
+                            font.pixelSize: 10
+                            color: NexaUI.NexaColors.primary
+                        }
+                    }
                     Row {
                         spacing: 6
                         Repeater {

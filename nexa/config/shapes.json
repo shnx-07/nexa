@@ -9,5 +9,7 @@
   "nexa_rounding": 4,
   "gaps_in": 5,
   "gaps_out": 12,
-  "border_size": 2
+  "border_size": 2,
+  "shadow_enabled": true,
+  "dim_strength": 0
 }

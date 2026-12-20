@@ -457,5 +457,11 @@ if hl.plugin and hl.plugin.hyprglass then
 	hg.layer("nexa-launcher", {
 		exclude = true,
 	})
+	hg.layer("nexa-workspace-switcher", {
+		exclude = true,
+	})
+	hg.layer("nexa-desktop-widgets", {
+		exclude = true,
+	})
 end
 

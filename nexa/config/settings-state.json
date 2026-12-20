@@ -1,9 +1,9 @@
 {
-  "volume": 85,
+  "volume": 65,
   "muted": false,
   "input_volume": 100,
   "input_muted": true,
-  "brightness": 100,
+  "brightness": 96,
   "bluetooth_enabled": false,
   "wifi_enabled": true,
   "airplane_enabled": false,
@@ -15,13 +15,13 @@
   "battery_percentage": 100,
   "battery_charging": true,
   "on_battery": false,
-  "battery_power_watts": 9.0,
+  "battery_power_watts": 2.19,
   "battery_health_percentage": 100,
-  "battery_time_to_full": 67,
+  "battery_time_to_full": 279,
   "battery_time_to_empty": 0,
   "wifi_connected": true,
   "wifi_ssid": "Excitel_555 5G",
-  "wifi_signal": 63,
+  "wifi_signal": 82,
   "wifi_has_internet": true,
   "bluetooth_connected": false,
   "bluetooth_device_name": "",
@@ -31,5 +31,5 @@
   "power_saver_active": false,
   "power_profile": "balanced",
   "dynamic_optics_reduction": true,
-  "timestamp": 1797704117
+  "timestamp": 1797788916
 }

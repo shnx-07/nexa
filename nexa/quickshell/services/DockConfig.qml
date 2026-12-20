@@ -16,9 +16,21 @@ Singleton {
     property int magnification: 150
     property bool meltEdge: true
     property bool appsButton: true
-    property bool reserveSpace: false
+    property bool reserveSpace: true
     property bool stayVisibleEmpty: true
     property var pinnedApps: ["kitty", "firefox", "code", "thunar"]
+
+    readonly property string effectivePosition: {
+        const barPos = BarConfig.position || "top";
+        const desired = root.position || "bottom";
+        if (desired === barPos) {
+            if (barPos === "bottom") return "top";
+            if (barPos === "top") return "bottom";
+            if (barPos === "left") return "right";
+            if (barPos === "right") return "left";
+        }
+        return desired;
+    }
 
     readonly property string configPath: Quickshell.env("HOME") + "/.config/nexa/config/dock.json"
 

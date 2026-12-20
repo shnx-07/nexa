@@ -1,5 +1,8 @@
 {
   "layoutMode": "dwindle",
+  "workspaceSwitcherView": "sideview",
+  "workspaceSwitcherActiveOnly": true,
+  "workspaceSyncSlide": true,
   "settingsWinSize": "full",
   "settingsWinWidth": 0.8,
   "settingsWinHeight": 0.85,

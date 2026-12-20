@@ -1,0 +1,5 @@
+singleton DepthService 1.0 DepthService.qml
+SpatialWallpaperLayer 1.0 SpatialWallpaperLayer.qml
+ForegroundSubjectOverlay 1.0 ForegroundSubjectOverlay.qml
+DepthHeatmapOverlay 1.0 DepthHeatmapOverlay.qml
+DepthSettingsPage 1.0 DepthSettingsPage.qml
