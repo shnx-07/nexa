@@ -111,6 +111,7 @@ PanelWindow {
         color: NexaUI.NexaColors.surface
         border.width: NexaUI.NexaTokens.borderThin
         border.color: dash.accent
+        clip: true
 
         x: Services.BarConfig.position === "left"
             ? (Services.BarConfig.height + Services.BarConfig.gapLeft + 8)
@@ -138,6 +139,11 @@ PanelWindow {
             targetItem: card
             elevation: 3
             spread: 0.14
+        }
+
+        NexaUI.NexaShaderSubstrate {
+            anchors.fill: parent
+            radius: parent.radius
         }
 
         Keys.onPressed: function(event) {

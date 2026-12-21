@@ -712,3 +712,253 @@ pub fn print_user_override_status() {
         }
     }
 }
+
+fn clean_font_family(raw: &str, fallback: &str) -> String {
+    let primary = raw
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'');
+    if primary.is_empty()
+        || primary.eq_ignore_ascii_case("sans-serif")
+        || primary.eq_ignore_ascii_case("serif")
+        || primary.eq_ignore_ascii_case("monospace")
+    {
+        fallback.to_string()
+    } else {
+        primary.to_string()
+    }
+}
+
+fn replace_qt_font_line(line: &str, key: &str, family: &str, pt_size: i32, fallback_tail: &str) -> String {
+    let prefix = format!("{key}=");
+    if !line.starts_with(&prefix) {
+        return line.to_string();
+    }
+    let val = line[prefix.len()..].trim().trim_matches('"');
+    let mut parts: Vec<&str> = val.split(',').collect();
+    if parts.len() >= 2 {
+        let tail = parts[2..].join(",");
+        format!("{key}=\"{family},{pt_size},{tail}\"")
+    } else {
+        format!("{key}=\"{family},{pt_size},{fallback_tail}\"")
+    }
+}
+
+pub fn sync_system_fonts(body: &str, mono: &str, font_scale: f64) {
+    let body_font = clean_font_family(body, "Inter");
+    let mono_font = clean_font_family(mono, "JetBrains Mono");
+    let scale = if font_scale.is_finite() {
+        font_scale.clamp(0.7, 1.6)
+    } else {
+        1.0
+    };
+    let gtk_pt = (11.0 * scale).round().clamp(8.0, 18.0) as i32;
+    let qt_general_pt = (10.0 * scale).round().clamp(8.0, 16.0) as i32;
+    let qt_fixed_pt = (9.0 * scale).round().clamp(7.0, 15.0) as i32;
+
+    let home = env::var("HOME").unwrap_or_else(|_| String::from("."));
+    let config_dir = PathBuf::from(&home).join(".config");
+
+    // 1. fontconfig (~/.config/fontconfig/fonts.conf)
+    let fc_path = config_dir.join("fontconfig").join("fonts.conf");
+    let mut sans_fallbacks = vec![body_font.clone()];
+    for fb in ["Space Grotesk", "Inter", "DejaVu Sans"] {
+        if !sans_fallbacks.iter().any(|f| f.eq_ignore_ascii_case(fb)) {
+            sans_fallbacks.push(fb.to_string());
+        }
+    }
+    let sans_xml = sans_fallbacks
+        .iter()
+        .map(|f| format!("      <family>{f}</family>"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut mono_fallbacks = vec![mono_font.clone()];
+    for fb in ["JetBrains Mono", "DejaVu Sans Mono"] {
+        if !mono_fallbacks.iter().any(|f| f.eq_ignore_ascii_case(fb)) {
+            mono_fallbacks.push(fb.to_string());
+        }
+    }
+    let mono_xml = mono_fallbacks
+        .iter()
+        .map(|f| format!("      <family>{f}</family>"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let fc_content = format!(
+        r#"<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <!-- Synced automatically by NEXA (nexad theme sync-fonts) -->
+  <alias>
+    <family>sans-serif</family>
+    <prefer>
+{sans_xml}
+    </prefer>
+  </alias>
+
+  <alias>
+    <family>system-ui</family>
+    <prefer>
+{sans_xml}
+    </prefer>
+  </alias>
+
+  <alias>
+    <family>ui-sans-serif</family>
+    <prefer>
+{sans_xml}
+    </prefer>
+  </alias>
+
+  <alias>
+    <family>monospace</family>
+    <prefer>
+{mono_xml}
+    </prefer>
+  </alias>
+</fontconfig>
+"#
+    );
+
+    let fc_changed = fs::read_to_string(&fc_path)
+        .map(|existing| existing != fc_content)
+        .unwrap_or(true);
+    if fc_changed {
+        if let Some(parent) = fc_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&fc_path, fc_content);
+        let _ = Command::new("fc-cache").arg("-f").status();
+    }
+
+    // 2. GTK 3 & GTK 4 settings.ini
+    let gtk_font_value = format!("{body_font} {gtk_pt}");
+    for dir in &["gtk-3.0", "gtk-4.0"] {
+        let settings_path = config_dir.join(dir).join("settings.ini");
+        if settings_path.exists() {
+            if let Ok(text) = fs::read_to_string(&settings_path) {
+                let mut found = false;
+                let mut lines: Vec<String> = text
+                    .lines()
+                    .map(|line| {
+                        if line.starts_with("gtk-font-name=") {
+                            found = true;
+                            format!("gtk-font-name={gtk_font_value}")
+                        } else {
+                            line.to_string()
+                        }
+                    })
+                    .collect();
+                if !found {
+                    lines.push(format!("gtk-font-name={gtk_font_value}"));
+                }
+                let updated = format!("{}\n", lines.join("\n"));
+                if updated != text {
+                    let _ = fs::write(&settings_path, updated);
+                }
+            }
+        }
+    }
+
+    // 3. Live gsettings & dconf for GTK/GNOME apps
+    let mono_gtk_value = format!("{mono_font} {gtk_pt}");
+    let _ = Command::new("gsettings")
+        .args(["set", "org.gnome.desktop.interface", "font-name", &gtk_font_value])
+        .status();
+    let _ = Command::new("gsettings")
+        .args(["set", "org.gnome.desktop.interface", "monospace-font-name", &mono_gtk_value])
+        .status();
+    let _ = Command::new("dconf")
+        .args([
+            "write",
+            "/org/gnome/desktop/interface/font-name",
+            &format!("'{gtk_font_value}'"),
+        ])
+        .status();
+    let _ = Command::new("dconf")
+        .args([
+            "write",
+            "/org/gnome/desktop/interface/monospace-font-name",
+            &format!("'{mono_gtk_value}'"),
+        ])
+        .status();
+
+    // 4. Qt5ct & Qt6ct
+    for (dir, file) in &[("qt5ct", "qt5ct.conf"), ("qt6ct", "qt6ct.conf")] {
+        let qt_path = config_dir.join(dir).join(file);
+        if qt_path.exists() {
+            if let Ok(text) = fs::read_to_string(&qt_path) {
+                let mut in_fonts = false;
+                let lines: Vec<String> = text
+                    .lines()
+                    .map(|line| {
+                        let trimmed = line.trim();
+                        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                            in_fonts = trimmed == "[Fonts]";
+                            return line.to_string();
+                        }
+                        if in_fonts && line.starts_with("general=") {
+                            replace_qt_font_line(
+                                line,
+                                "general",
+                                &body_font,
+                                qt_general_pt,
+                                "-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0",
+                            )
+                        } else if in_fonts && line.starts_with("fixed=") {
+                            replace_qt_font_line(
+                                line,
+                                "fixed",
+                                &mono_font,
+                                qt_fixed_pt,
+                                "-1,2,400,0,0,0,0,0,0,0,0,0,0,1,,0,0",
+                            )
+                        } else {
+                            line.to_string()
+                        }
+                    })
+                    .collect();
+                let updated = format!("{}\n", lines.join("\n"));
+                if updated != text {
+                    let _ = fs::write(&qt_path, updated);
+                }
+            }
+        }
+    }
+
+    println!(
+        "[OK] Synced system fonts -> body: '{body_font}' (GTK {gtk_pt}pt / Qt {qt_general_pt}pt), mono: '{mono_font}' (GTK {gtk_pt}pt / Qt {qt_fixed_pt}pt)"
+    );
+}
+
+pub fn sync_system_fonts_from_ui_json() {
+    let home = env::var("HOME").unwrap_or_else(|_| String::from("."));
+    let ui_path = PathBuf::from(&home)
+        .join(".config")
+        .join("nexa")
+        .join("config")
+        .join("ui.json");
+    let mut body = String::from("Inter");
+    let mut mono = String::from("JetBrains Mono");
+    let mut scale = 1.0_f64;
+
+    if let Ok(raw) = fs::read_to_string(&ui_path) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(b) = v.get("family_body").and_then(|x| x.as_str()) {
+                body = b.to_string();
+            }
+            if let Some(m) = v.get("family_mono").and_then(|x| x.as_str()) {
+                mono = m.to_string();
+            }
+            if let Some(s) = v.get("font_scale").and_then(|x| x.as_f64()) {
+                scale = s;
+            }
+        }
+    }
+
+    sync_system_fonts(&body, &mono, scale);
+}

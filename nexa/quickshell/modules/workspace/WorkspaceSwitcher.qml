@@ -491,11 +491,17 @@ PanelWindow {
         color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surface, 0.95)
         border.width: 1
         border.color: NexaUI.NexaColors.border
+        clip: true
 
         opacity: switcherRoot.switcherVisible ? 1.0 : 0.0
         scale: switcherRoot.switcherVisible ? 1.0 : 0.97
         Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
         Behavior on scale { NumberAnimation { duration: 125; easing.type: Easing.OutCubic } }
+
+        NexaUI.NexaShaderSubstrate {
+            anchors.fill: parent
+            radius: parent.radius
+        }
 
         // Absorb background clicks inside the shell
         MouseArea {

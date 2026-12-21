@@ -45,14 +45,14 @@
     "bloom": 0.6,
     "color": "",
     "color2": "",
-    "enabled": false,
+    "enabled": true,
     "extras": [
     ],
     "fps": 60,
     "gain": 1,
     "gradient": false,
     "grow": "up",
-    "h": 0.42,
+    "h": 0.25388310185185187,
     "idleWave": false,
     "instanceId": "viz-1",
     "mirror": false,
@@ -63,11 +63,11 @@
     "shape": "rounded",
     "smoothing": 0.5,
     "spin": 0,
-    "style": "split",
+    "style": "aura",
     "thickness": 0.58,
     "tiltX": 0,
     "tiltY": 0,
-    "w": 1,
-    "x": 0,
-    "y": 0.58
+    "w": 0.996722412109375,
+    "x": -0.0005737304687500333,
+    "y": 0.710468749999998
 }

@@ -508,6 +508,8 @@ Item {
                 policy: ScrollBar.AlwaysOff
             }
 
+            NexaUI.NexaSmoothScroll {}
+
             delegate: Rectangle {
                 id: resultRow
                 required property var modelData

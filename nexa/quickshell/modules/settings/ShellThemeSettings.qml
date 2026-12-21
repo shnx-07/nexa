@@ -176,6 +176,16 @@ Item {
         };
         uiFileView.setText(JSON.stringify(uiData, null, 2));
 
+        // Sync system-wide app fonts (fontconfig, GTK 3/4, gsettings, Qt5ct/Qt6ct)
+        Quickshell.execDetached([
+            Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad",
+            "theme",
+            "sync-fonts",
+            uiData.family_body,
+            uiData.family_mono,
+            String(uiData.font_scale)
+        ]);
+
         // 2. Atomically update shapes.json (.nexa_rounding only — never overwrite app window .border_size!)
         if (!skipShapes) {
             var shapesObj = {};

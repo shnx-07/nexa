@@ -97,6 +97,7 @@ PanelWindow {
         color: NexaUI.NexaColors.surface
         border.width: NexaUI.NexaTokens.borderThin
         border.color: NexaUI.NexaColors.activeBorder
+        clip: true
         opacity: root.open ? 1.0 : 0.0
         focus: root.open
 
@@ -125,6 +126,7 @@ PanelWindow {
         }
 
         NexaUI.NexaShadow { targetItem: card; elevation: 3; spread: 0.12 }
+        NexaUI.NexaShaderSubstrate { anchors.fill: parent; radius: parent.radius }
         Keys.onEscapePressed: root.close()
         MouseArea { anchors.fill: parent; onClicked: {} }
 

@@ -234,6 +234,11 @@ PanelWindow {
             border.width: 1
             clip: true
 
+            NexaUI.NexaShaderSubstrate {
+                anchors.fill: parent
+                radius: parent.radius
+            }
+
             MouseArea {
                 anchors.fill: parent
                 onClicked: {} // Catch clicks inside card

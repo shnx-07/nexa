@@ -67,6 +67,7 @@ PanelWindow {
         color: NexaUI.NexaColors.surface
         border.width: NexaUI.NexaTokens.borderThin
         border.color: NexaUI.NexaColors.activeBorder
+        clip: true
         opacity: root.open ? 1.0 : 0.0
         focus: root.open
 
@@ -95,6 +96,8 @@ PanelWindow {
             enabled: NexaUI.NexaMotion.enabled
             NumberAnimation { duration: NexaUI.NexaMotion.durationInstant }
         }
+
+        NexaUI.NexaShaderSubstrate { anchors.fill: parent; radius: parent.radius }
 
         MouseArea { anchors.fill: parent }
 

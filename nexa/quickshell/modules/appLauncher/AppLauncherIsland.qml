@@ -37,9 +37,16 @@ Item {
     readonly property string nexadPath:
         Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
 
-    // Crisp opaque Matugen tokens so launcher never bleeds background blur
-    readonly property color canvasBg: NexaUI.MatugenColors.surface
-    readonly property color railBg: NexaUI.MatugenColors.surfaceContainerLow
+    readonly property bool shaderOn: !NexaUI.NexaOptics.powerSavingSuppressed
+        && NexaUI.NexaOptics.activeShader !== "off"
+        && NexaUI.NexaOptics.activeShader !== "none"
+        && NexaUI.NexaOptics.activeShaderFile !== ""
+
+    // Crisp opaque Matugen tokens when shader is off; translucent when Shaders & Glass is active
+    readonly property color canvasBg: shaderOn ? "transparent" : NexaUI.MatugenColors.surface
+    readonly property color railBg: shaderOn
+        ? NexaUI.NexaColors.alpha(NexaUI.MatugenColors.surfaceContainerLow, 0.35)
+        : NexaUI.MatugenColors.surfaceContainerLow
     readonly property color pedestalBg: NexaUI.MatugenColors.surfaceContainer
     readonly property color fgText: NexaUI.MatugenColors.on_surface
     readonly property color fgMuted: NexaUI.MatugenColors.on_surface_variant

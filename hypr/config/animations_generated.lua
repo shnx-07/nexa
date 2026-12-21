@@ -40,4 +40,4 @@ hl.curve("nexa_slidefade", { type = "bezier", points = { { 0.340, 1.500 }, { 0.6
 -- Granular Per-Leaf Overrides
 hl.animation({ leaf = "workspaces", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slide" })
 hl.animation({ leaf = "workspacesIn", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slide" })
-hl.animation({ leaf = "workspacesOut", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slidevert" })
+hl.animation({ leaf = "workspacesOut", enabled = true, speed = 2.8, bezier = "nexa_snappy", style = "slide" })

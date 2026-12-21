@@ -135,6 +135,12 @@ PanelWindow {
             color: Qt.rgba(NexaUI.NexaColors.surface.r, NexaUI.NexaColors.surface.g, NexaUI.NexaColors.surface.b, 0.96)
             border.width: 1
             border.color: NexaUI.NexaColors.border
+            clip: true
+
+            NexaUI.NexaShaderSubstrate {
+                anchors.fill: parent
+                radius: parent.radius
+            }
 
             MouseArea {
                 anchors.fill: parent

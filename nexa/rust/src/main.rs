@@ -376,6 +376,19 @@ fn main() {
                     let accent = args.get(3).map(String::as_str);
                     palette::theme::sync_folder_icons(accent);
                 }
+                "sync-fonts" | "fonts" => {
+                    if args.len() >= 5 {
+                        let body = &args[3];
+                        let mono = &args[4];
+                        let scale = args
+                            .get(5)
+                            .and_then(|s| s.parse::<f64>().ok())
+                            .unwrap_or(1.0);
+                        palette::theme::sync_system_fonts(body, mono, scale);
+                    } else {
+                        palette::theme::sync_system_fonts_from_ui_json();
+                    }
+                }
                 _ => eprintln!("Unknown theme command: {}", args[2]),
             }
         }

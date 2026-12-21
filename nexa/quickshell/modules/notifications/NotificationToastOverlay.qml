@@ -132,6 +132,12 @@ PanelWindow {
                 color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.surface, 0.96)
                 border.width: NexaUI.NexaTokens.borderThin
                 border.color: NexaUI.NexaColors.activeBorder
+                clip: true
+
+                NexaUI.NexaShaderSubstrate {
+                    anchors.fill: parent
+                    radius: parent.radius
+                }
 
                 Timer {
                     interval: (card.modelData.expireTimeout && card.modelData.expireTimeout > 0)

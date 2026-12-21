@@ -1044,6 +1044,11 @@ PanelWindow {
         border.color: root.hairlineStrong
         clip: true
 
+        NexaUI.NexaShaderSubstrate {
+            anchors.fill: parent
+            radius: parent.radius
+        }
+
         MouseArea {
             anchors.fill: parent
             onClicked: {}

@@ -78,6 +78,11 @@ PanelWindow {
         opacity: root.reveal
         scale: 0.96 + 0.04 * root.reveal
 
+        NexaUI.NexaShaderSubstrate {
+            anchors.fill: parent
+            radius: parent.radius
+        }
+
         // Prevent clicks inside card from propagating to click-outside catcher
         MouseArea {
             anchors.fill: parent

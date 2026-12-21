@@ -141,6 +141,7 @@ PanelWindow {
         color: root.bg
         border.width: NexaUI.NexaTokens.borderThin
         border.color: root.cardBorder
+        clip: true
 
         x: Services.BarConfig.position === "left"
             ? (Services.BarConfig.height + Services.BarConfig.gapLeft + 8)
@@ -169,6 +170,8 @@ PanelWindow {
 
         focus: true
         Keys.onEscapePressed: root.close()
+
+        NexaUI.NexaShaderSubstrate { anchors.fill: parent; radius: parent.radius }
 
         MouseArea { anchors.fill: parent }
 

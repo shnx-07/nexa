@@ -243,10 +243,21 @@ PanelWindow {
                 : NexaUI.NexaColors.alpha(NexaUI.NexaColors.surface, 0.92))
         border.width: root.design === "ryoku" ? 0 : NexaUI.NexaTokens.borderThin
         border.color: NexaUI.NexaColors.border
+        clip: root.design !== "ryoku"
 
         visible: root.shown
         opacity: root.shown ? 1.0 : 0.0
         Behavior on opacity { NumberAnimation { duration: NexaUI.NexaMotion.durationFast } }
+
+        Item {
+            anchors.fill: parent
+            z: 0
+            visible: root.design !== "ryoku"
+            NexaUI.NexaShaderSubstrate {
+                anchors.fill: parent
+                radius: dockCard.radius
+            }
+        }
 
         Grid {
             id: dockLayout
