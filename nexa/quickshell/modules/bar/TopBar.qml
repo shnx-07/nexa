@@ -234,6 +234,17 @@ PanelWindow {
     }
     IpcHandler {
         enabled: root.isPrimaryBarInstance
+        target: "musicPopup"
+        function toggle() { musicPopup.toggle(-1, -1); }
+        function open() {
+            if (!musicPopupLoader.active || (musicPopupLoader.item && !musicPopupLoader.item.open))
+                musicPopup.toggle(-1, -1);
+        }
+        function close() { if (musicPopupLoader.item) musicPopupLoader.item.close(); }
+    }
+
+    IpcHandler {
+        enabled: root.isPrimaryBarInstance
         target: "performancePopup"
         function toggle() { performancePopup.toggle(-1, -1); }
         function open() { performancePopup.toggle(-1, -1); }

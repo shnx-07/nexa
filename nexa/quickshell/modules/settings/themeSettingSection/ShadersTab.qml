@@ -393,8 +393,8 @@ RowLayout {
 
                         NexaUI.NexaToggle {
                             checked: NexaUI.NexaOptics.shaderPauseWhenHidden
-                            onToggled: {
-                                NexaUI.NexaOptics.shaderPauseWhenHidden = checked;
+                            onToggled: function(val) {
+                                NexaUI.NexaOptics.shaderPauseWhenHidden = val;
                                 NexaUI.NexaOptics.saveShaderConfig();
                             }
                         }

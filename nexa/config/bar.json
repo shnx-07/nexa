@@ -6,7 +6,7 @@
   "bar_scale": 1,
   "motion": "off",
   "drift_when_silent": false,
-  "form": "full",
+  "form": "notch",
   "bar_border": true,
   "corner_radius": 10,
   "panel_tooltip_border": true,

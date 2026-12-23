@@ -1,6 +1,6 @@
 {
   "enabled": false,
-  "design": "python",
+  "design": "shima",
   "position": "bottom",
   "iconSize": 42,
   "edgeGap": 0,

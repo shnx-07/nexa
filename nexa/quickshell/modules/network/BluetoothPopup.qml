@@ -100,13 +100,16 @@ PanelWindow {
     }
 
     function togglePower() {
-        if (!adapter) return
-        adapter.enabled = !adapter.enabled
+        const next = !btOn
+        if (adapter) adapter.enabled = next
+        Quickshell.execDetached([root.nexad, "network", "bluetooth", next ? "on" : "off"])
     }
 
     function toggleScan() {
-        if (!btOn || !adapter) return
-        adapter.discovering = !adapter.discovering
+        if (!btOn) return
+        const next = !scanning
+        if (adapter) adapter.discovering = next
+        Quickshell.execDetached([root.nexad, "network", "bluetooth", "scan", next ? "on" : "off"])
     }
 
     function activateDevice(device) {

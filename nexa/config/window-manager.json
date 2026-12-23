@@ -29,7 +29,7 @@
   "masterNewOnTop": false,
   "masterOrientation": "left",
   "masterSmartResizing": false,
-  "rounding": 4,
+  "rounding": 0,
   "roundingPower": 2,
   "blurEnabled": true,
   "blurSize": 4,

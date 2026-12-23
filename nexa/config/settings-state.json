@@ -1,15 +1,15 @@
 {
-  "volume": 60,
+  "volume": 75,
   "muted": false,
   "input_volume": 100,
   "input_muted": true,
-  "brightness": 96,
+  "brightness": 100,
   "bluetooth_enabled": false,
   "wifi_enabled": true,
   "airplane_enabled": false,
-  "nightlight_enabled": false,
+  "nightlight_enabled": true,
   "nightlight_mode": "manual",
-  "nightlight_temperature": 6500,
+  "nightlight_temperature": 3000,
   "screen_filter": "off",
   "dnd": false,
   "battery_percentage": 100,
@@ -20,8 +20,8 @@
   "battery_time_to_full": 0,
   "battery_time_to_empty": 0,
   "wifi_connected": true,
-  "wifi_ssid": "Excitel_555 5G",
-  "wifi_signal": 62,
+  "wifi_ssid": "Airtel_8218378774_5G",
+  "wifi_signal": 70,
   "wifi_has_internet": true,
   "bluetooth_connected": false,
   "bluetooth_device_name": "",
@@ -31,5 +31,5 @@
   "power_saver_active": false,
   "power_profile": "balanced",
   "dynamic_optics_reduction": true,
-  "timestamp": 1797822809
+  "timestamp": 1798031175
 }

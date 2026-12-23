@@ -228,11 +228,53 @@ PanelWindow {
     property real volumeValue: Math.max(0, Math.min(100, Services.SystemState.volume !== undefined ? Services.SystemState.volume : 80)) / 100.0
     property bool isMuted: Services.SystemState.muted || false
     property bool isMicMuted: Services.SystemState.inputMuted || false
+    property bool volDragging: false
+    property bool brightDragging: false
+    property int _pendingVolInt: -1
+    property int _lastSentVolInt: -1
+    property int _pendingBrightInt: -1
+    property int _lastSentBrightInt: -1
+
+    Timer {
+        id: volCommitTimer
+        interval: 45
+        repeat: false
+        onTriggered: {
+            const intVal = root._pendingVolInt
+            if (intVal < 0 || intVal === root._lastSentVolInt) return
+            root._lastSentVolInt = intVal
+            Services.SystemState.volume = intVal
+            if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("audio.set", { volume: intVal }, null, () => {
+                Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "set", intVal.toString()])
+            })) {
+                Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "set", intVal.toString()])
+            }
+        }
+    }
+
+    Timer {
+        id: brightCommitTimer
+        interval: 45
+        repeat: false
+        onTriggered: {
+            const clamped = root._pendingBrightInt
+            if (clamped < 1 || clamped === root._lastSentBrightInt) return
+            root._lastSentBrightInt = clamped
+            Services.SystemState.brightness = clamped
+            if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("brightness.set", { brightness: clamped }, null, () => {
+                Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "brightness", "set", clamped.toString()])
+            })) {
+                Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "brightness", "set", clamped.toString()])
+            }
+        }
+    }
 
     Connections {
         target: Services.SystemState
         function onVolumeChanged() {
-            root.volumeValue = Math.max(0, Math.min(100, Services.SystemState.volume)) / 100.0
+            if (!root.volDragging && !volCommitTimer.running) {
+                root.volumeValue = Math.max(0, Math.min(100, Services.SystemState.volume)) / 100.0
+            }
         }
         function onMutedChanged() {
             root.isMuted = Services.SystemState.muted
@@ -241,7 +283,9 @@ PanelWindow {
             root.isMicMuted = Services.SystemState.inputMuted
         }
         function onBrightnessChanged() {
-            root.brightnessLevel = Services.SystemState.brightness
+            if (!root.brightDragging && !brightCommitTimer.running) {
+                root.brightnessLevel = Services.SystemState.brightness
+            }
         }
         function onNightlightEnabledChanged() {
             root.nightlightActive = Services.SystemState.nightlightEnabled
@@ -296,20 +340,20 @@ PanelWindow {
     function setVolume(v) {
         let clamped = Math.max(0.0, Math.min(1.0, v))
         root.volumeValue = clamped
+        if (pwSink && pwSink.ready && pwSink.audio) {
+            pwSink.audio.volume = clamped
+        }
         let intVal = Math.round(clamped * 100)
-        Services.SystemState.volume = intVal
-        if (pwSink && pwSink.audio) pwSink.audio.volume = clamped
-        if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("audio.set", { volume: intVal }, null, () => {
-            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "set", intVal.toString()])
-        })) {
-            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "set", intVal.toString()])
+        root._pendingVolInt = intVal
+        if (!volCommitTimer.running) {
+            volCommitTimer.start()
         }
     }
 
     function toggleMute() {
         root.isMuted = !root.isMuted
         Services.SystemState.muted = root.isMuted
-        if (pwSink && pwSink.audio) pwSink.audio.muted = root.isMuted
+        if (pwSink && pwSink.ready && pwSink.audio) pwSink.audio.muted = root.isMuted
         if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("audio.toggleMute", null, null, () => {
             Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "audio", "toggle-mute"])
         })) {
@@ -345,11 +389,9 @@ PanelWindow {
     function setBrightness(pct) {
         let clamped = Math.max(1, Math.min(100, Math.round(pct)))
         root.brightnessLevel = clamped
-        Services.SystemState.brightness = clamped
-        if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("brightness.set", { brightness: clamped }, null, () => {
-            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "brightness", "set", clamped.toString()])
-        })) {
-            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "brightness", "set", clamped.toString()])
+        root._pendingBrightInt = clamped
+        if (!brightCommitTimer.running) {
+            brightCommitTimer.start()
         }
     }
 
@@ -495,9 +537,9 @@ PanelWindow {
         const next = !btOn
         if (root.btAdapter) root.btAdapter.enabled = next
         if (!Services.NexaDaemon.connected || !Services.NexaDaemon.call("network.btSetEnabled", { enabled: next }, null, () => {
-            Quickshell.execDetached(["bluetoothctl", "power", next ? "on" : "off"])
+            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "network", "bluetooth", next ? "on" : "off"])
         })) {
-            Quickshell.execDetached(["bluetoothctl", "power", next ? "on" : "off"])
+            Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "network", "bluetooth", next ? "on" : "off"])
         }
     }
 
@@ -1074,7 +1116,10 @@ PanelWindow {
             boundsBehavior: Flickable.StopAtBounds
             clip: true
 
-            NexaUI.NexaSmoothScroll {}
+            NexaUI.NexaSmoothScroll {
+                visible: bodyFlick.interactive && root.currentPage === "controls"
+                enabled: visible
+            }
 
             Column {
                 id: cardCol
@@ -1989,12 +2034,22 @@ PanelWindow {
                                         MouseArea {
                                             id: volDragMa
                                             anchors.fill: parent
+                                            preventStealing: true
                                             cursorShape: Qt.PointingHandCursor
                                             function sync(mx) {
                                                 root.setVolume(Math.max(0.0, Math.min(1.0, mx / Math.max(1, width))))
                                             }
-                                            onPressed: mouse => sync(mouse.x)
+                                            onPressed: mouse => {
+                                                root.volDragging = true
+                                                sync(mouse.x)
+                                            }
                                             onPositionChanged: mouse => { if (pressed) sync(mouse.x) }
+                                            onReleased: {
+                                                root.volDragging = false
+                                                volCommitTimer.stop()
+                                                volCommitTimer.triggered()
+                                            }
+                                            onCanceled: root.volDragging = false
                                         }
 
                                         WheelHandler {
@@ -2193,12 +2248,22 @@ PanelWindow {
                                         MouseArea {
                                             id: brightDragMa
                                             anchors.fill: parent
+                                            preventStealing: true
                                             cursorShape: Qt.PointingHandCursor
                                             function sync(mx) {
                                                 root.setBrightness(Math.max(1, Math.min(100, Math.round((mx / Math.max(1, width)) * 100))))
                                             }
-                                            onPressed: mouse => sync(mouse.x)
+                                            onPressed: mouse => {
+                                                root.brightDragging = true
+                                                sync(mouse.x)
+                                            }
                                             onPositionChanged: mouse => { if (pressed) sync(mouse.x) }
+                                            onReleased: {
+                                                root.brightDragging = false
+                                                brightCommitTimer.stop()
+                                                brightCommitTimer.triggered()
+                                            }
+                                            onCanceled: root.brightDragging = false
                                         }
 
                                         WheelHandler {
@@ -2601,102 +2666,130 @@ PanelWindow {
                         color: root.fgMuted
                     }
 
-                    // Capped Scrollable Wi-Fi Networks List (Never stretches window huge)
-                    ListView {
-                        id: wifiListView
+                    // Capped Scrollable Wi-Fi Networks List (Never stretches window huge, scrolls smoothly)
+                    Item {
                         visible: root.wifiRadioOn && root.availableWifiList.length > 0
                         width: parent.width
                         height: Math.min(242, Math.max(52, root.availableWifiList.length * 54))
-                        spacing: 6
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        model: root.availableWifiList
 
-                        NexaUI.NexaSmoothScroll {}
+                        ListView {
+                            id: wifiListView
+                            anchors.fill: parent
+                            spacing: 6
+                            clip: true
+                            interactive: true
+                            flickDeceleration: 1400
+                            maximumFlickVelocity: 3200
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: root.availableWifiList
 
-                        ScrollBar.vertical: ScrollBar {
-                            policy: wifiListView.contentHeight > wifiListView.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-                            contentItem: Rectangle {
-                                implicitWidth: 3
-                                radius: 2
-                                color: NexaUI.NexaColors.alpha(root.fgText, 0.22)
+                            ScrollBar.vertical: ScrollBar {
+                                policy: wifiListView.contentHeight > wifiListView.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                                contentItem: Rectangle {
+                                    implicitWidth: 4
+                                    radius: 2
+                                    color: NexaUI.NexaColors.alpha(root.fgText, 0.28)
+                                }
+                                background: Item {}
                             }
-                            background: Item {}
-                        }
 
-                        delegate: Rectangle {
-                            id: netCard
-                            required property var modelData
-                            width: wifiListView.width - (wifiListView.contentHeight > wifiListView.height ? 8 : 0)
-                            height: 48
-                            radius: root.rad(10)
-                            color: root.cardBg
-                            border.width: 1
-                            border.color: root.hairline
+                            delegate: Rectangle {
+                                id: netCard
+                                required property var modelData
+                                width: wifiListView.width - (wifiListView.contentHeight > wifiListView.height ? 10 : 0)
+                                height: 48
+                                radius: root.rad(10)
+                                color: root.cardBg
+                                border.width: 1
+                                border.color: root.hairline
 
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 12
-                                spacing: 10
-
-                                Text {
-                                    text: "󰤨"
-                                    font.family: NexaUI.NexaTypography.familyIcon
-                                    font.pixelSize: 16
-                                    color: NexaUI.NexaColors.primary
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 10
 
                                     Text {
+                                        text: "󰤨"
+                                        font.family: NexaUI.NexaTypography.familyIcon
+                                        font.pixelSize: 16
+                                        color: NexaUI.NexaColors.primary
+                                    }
+
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                        text: netCard.modelData.name || ""
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 13
-                                        font.weight: Font.Medium
-                                        color: root.fgText
-                                        elide: Text.ElideRight
-                                    }
+                                        spacing: 1
 
-                                    Text {
-                                        text: (netCard.modelData.known ? "Saved · " : "")
-                                            + Math.round((netCard.modelData.signalStrength || 0.7) * 100) + "% signal"
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 10
-                                        color: root.fgMuted
-                                    }
-                                }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: netCard.modelData.name || ""
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 13
+                                            font.weight: Font.Medium
+                                            color: root.fgText
+                                            elide: Text.ElideRight
+                                        }
 
-                                Rectangle {
-                                    Layout.preferredWidth: 74
-                                    Layout.preferredHeight: 28
-                                    radius: root.rad(7)
-                                    color: connMa.containsMouse
-                                        ? NexaUI.NexaColors.primary
-                                        : NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.14)
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "Connect"
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 11
-                                        font.weight: Font.DemiBold
-                                        color: connMa.containsMouse ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.primary
-                                    }
-
-                                    MouseArea {
-                                        id: connMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (netCard.modelData.connect) netCard.modelData.connect()
-                                            else Quickshell.execDetached(["nmcli", "dev", "wifi", "connect", netCard.modelData.name])
+                                        Text {
+                                            text: (netCard.modelData.known ? "Saved · " : "")
+                                                + Math.round((netCard.modelData.signalStrength || 0.7) * 100) + "% signal"
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 10
+                                            color: root.fgMuted
                                         }
                                     }
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 74
+                                        Layout.preferredHeight: 28
+                                        radius: root.rad(7)
+                                        color: connMa.containsMouse
+                                            ? NexaUI.NexaColors.primary
+                                            : NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.14)
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "Connect"
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 11
+                                            font.weight: Font.DemiBold
+                                            color: connMa.containsMouse ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.primary
+                                        }
+
+                                        MouseArea {
+                                            id: connMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (netCard.modelData.known) {
+                                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "network", "wifi", "connect", netCard.modelData.name])
+                                                } else if (netCard.modelData.connect) {
+                                                    netCard.modelData.connect()
+                                                } else {
+                                                    root.openSettingsSection("connections")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        WheelHandler {
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                            onWheel: event => {
+                                const minY = wifiListView.originY
+                                const maxY = Math.max(minY, wifiListView.originY + wifiListView.contentHeight - wifiListView.height)
+                                let dy = 0
+                                if (event.pixelDelta.y !== 0) {
+                                    dy = event.pixelDelta.y * 1.6
+                                } else if (event.angleDelta.y !== 0) {
+                                    dy = (event.angleDelta.y / 120.0) * 64.0
+                                }
+                                if (dy !== 0) {
+                                    wifiListView.contentY = Math.max(minY, Math.min(maxY, wifiListView.contentY - dy))
+                                    event.accepted = true
                                 }
                             }
                         }
@@ -2812,119 +2905,142 @@ PanelWindow {
                         }
                     }
 
-                    ListView {
-                        id: btListView
+                    Item {
                         visible: root.btOn && root.btDevicesList.length > 0
                         width: parent.width
                         height: Math.min(248, Math.max(54, root.btDevicesList.length * 58))
-                        spacing: 6
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        model: root.btDevicesList
 
-                        NexaUI.NexaSmoothScroll {}
+                        ListView {
+                            id: btListView
+                            anchors.fill: parent
+                            spacing: 6
+                            clip: true
+                            interactive: true
+                            flickDeceleration: 1400
+                            maximumFlickVelocity: 3200
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: root.btDevicesList
 
-                        ScrollBar.vertical: ScrollBar {
-                            policy: btListView.contentHeight > btListView.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-                            contentItem: Rectangle {
-                                implicitWidth: 3
-                                radius: 2
-                                color: NexaUI.NexaColors.alpha(root.fgText, 0.22)
+                            ScrollBar.vertical: ScrollBar {
+                                policy: btListView.contentHeight > btListView.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                                contentItem: Rectangle {
+                                    implicitWidth: 4
+                                    radius: 2
+                                    color: NexaUI.NexaColors.alpha(root.fgText, 0.28)
+                                }
+                                background: Item {}
                             }
-                            background: Item {}
-                        }
 
-                        delegate: Rectangle {
-                            id: btCard
-                            required property var modelData
-                            width: btListView.width - (btListView.contentHeight > btListView.height ? 8 : 0)
-                            height: 52
-                            radius: root.rad(10)
-                            color: btCard.modelData.connected
-                                ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.13)
-                                : root.cardBg
-                            border.width: 1
-                            border.color: btCard.modelData.connected
-                                ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.40)
-                                : root.hairline
+                            delegate: Rectangle {
+                                id: btCard
+                                required property var modelData
+                                width: btListView.width - (btListView.contentHeight > btListView.height ? 10 : 0)
+                                height: 52
+                                radius: root.rad(10)
+                                color: btCard.modelData.connected
+                                    ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.13)
+                                    : root.cardBg
+                                border.width: 1
+                                border.color: btCard.modelData.connected
+                                    ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.40)
+                                    : root.hairline
 
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 12
-                                spacing: 12
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 12
 
-                                Rectangle {
-                                    Layout.preferredWidth: 34
-                                    Layout.preferredHeight: 34
-                                    radius: root.rad(9)
-                                    color: btCard.modelData.connected ? NexaUI.NexaColors.primary : root.elevatedBg
+                                    Rectangle {
+                                        Layout.preferredWidth: 34
+                                        Layout.preferredHeight: 34
+                                        radius: root.rad(9)
+                                        color: btCard.modelData.connected ? NexaUI.NexaColors.primary : root.elevatedBg
 
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "󰂯"
-                                        font.family: NexaUI.NexaTypography.familyIcon
-                                        font.pixelSize: 16
-                                        color: btCard.modelData.connected ? NexaUI.NexaColors.onPrimary : root.fgMuted
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰂯"
+                                            font.family: NexaUI.NexaTypography.familyIcon
+                                            font.pixelSize: 16
+                                            color: btCard.modelData.connected ? NexaUI.NexaColors.onPrimary : root.fgMuted
+                                        }
                                     }
-                                }
 
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-
-                                    Text {
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                        text: btCard.modelData.name || btCard.modelData.address || "Bluetooth Device"
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 13
-                                        font.weight: Font.DemiBold
-                                        color: root.fgText
-                                        elide: Text.ElideRight
+                                        spacing: 1
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: btCard.modelData.name || btCard.modelData.address || "Bluetooth Device"
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 13
+                                            font.weight: Font.DemiBold
+                                            color: root.fgText
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Text {
+                                            text: btCard.modelData.connected ? "Connected" : (btCard.modelData.paired ? "Paired" : "Available")
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 11
+                                            color: btCard.modelData.connected ? NexaUI.NexaColors.primary : root.fgMuted
+                                        }
                                     }
 
-                                    Text {
-                                        text: btCard.modelData.connected ? "Connected" : (btCard.modelData.paired ? "Paired" : "Available")
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 11
-                                        color: btCard.modelData.connected ? NexaUI.NexaColors.primary : root.fgMuted
-                                    }
-                                }
-
-                                Rectangle {
-                                    Layout.preferredWidth: 84
-                                    Layout.preferredHeight: 28
-                                    radius: root.rad(7)
-                                    color: btCard.modelData.connected
-                                        ? (btActMa.containsMouse ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.error, 0.16) : root.elevatedBg)
-                                        : NexaUI.NexaColors.primary
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: btCard.modelData.connected ? "Disconnect" : "Connect"
-                                        font.family: NexaUI.NexaTypography.familyBody
-                                        font.pixelSize: 11
-                                        font.weight: Font.DemiBold
+                                    Rectangle {
+                                        Layout.preferredWidth: 84
+                                        Layout.preferredHeight: 28
+                                        radius: root.rad(7)
                                         color: btCard.modelData.connected
-                                            ? (btActMa.containsMouse ? NexaUI.NexaColors.error : root.fgText)
-                                            : NexaUI.NexaColors.onPrimary
-                                    }
+                                            ? (btActMa.containsMouse ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.error, 0.16) : root.elevatedBg)
+                                            : NexaUI.NexaColors.primary
 
-                                    MouseArea {
-                                        id: btActMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (btCard.modelData.connected) {
-                                                if (btCard.modelData.disconnect) btCard.modelData.disconnect()
-                                                else Quickshell.execDetached(["bluetoothctl", "disconnect", btCard.modelData.address])
-                                            } else {
-                                                if (btCard.modelData.connect) btCard.modelData.connect()
-                                                else Quickshell.execDetached(["bluetoothctl", "connect", btCard.modelData.address])
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: btCard.modelData.connected ? "Disconnect" : "Connect"
+                                            font.family: NexaUI.NexaTypography.familyBody
+                                            font.pixelSize: 11
+                                            font.weight: Font.DemiBold
+                                            color: btCard.modelData.connected
+                                                ? (btActMa.containsMouse ? NexaUI.NexaColors.error : root.fgText)
+                                                : NexaUI.NexaColors.onPrimary
+                                        }
+
+                                        MouseArea {
+                                            id: btActMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (btCard.modelData.connected) {
+                                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "network", "bluetooth", "disconnect", btCard.modelData.address])
+                                                } else if (!btCard.modelData.paired && !btCard.modelData.bonded) {
+                                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "network", "bluetooth", "pair", btCard.modelData.address])
+                                                } else {
+                                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "network", "bluetooth", "connect", btCard.modelData.address])
+                                                }
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        WheelHandler {
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                            onWheel: event => {
+                                const minY = btListView.originY
+                                const maxY = Math.max(minY, btListView.originY + btListView.contentHeight - btListView.height)
+                                let dy = 0
+                                if (event.pixelDelta.y !== 0) {
+                                    dy = event.pixelDelta.y * 1.6
+                                } else if (event.angleDelta.y !== 0) {
+                                    dy = (event.angleDelta.y / 120.0) * 64.0
+                                }
+                                if (dy !== 0) {
+                                    btListView.contentY = Math.max(minY, Math.min(maxY, btListView.contentY - dy))
+                                    event.accepted = true
                                 }
                             }
                         }

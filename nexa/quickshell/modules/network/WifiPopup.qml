@@ -52,8 +52,12 @@ PanelWindow {
     }
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
+    focusable: true
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "nexa-network"
+    WlrLayershell.keyboardFocus: (root.visible && root.selectedNetwork !== null)
+        ? WlrKeyboardFocus.OnDemand
+        : WlrKeyboardFocus.None
 
     // ────────────────────────────────────────────────────────────
     // THEME COLORS & FONTS (Matching Ryoku qsbar 1:1)
@@ -131,6 +135,38 @@ PanelWindow {
     property var selectedNetwork: null
     property string passwordText: ""
     property bool passwordError: false
+    property string wifiBusySsid: ""
+    property string wifiBusyLabel: ""
+
+    Process {
+        id: wifiActionProc
+        onExited: function() {
+            root.wifiBusySsid = ""
+            root.wifiBusyLabel = ""
+            if (root.device) root.device.scannerEnabled = true
+            wifiInfoProc.running = false
+            wifiInfoProc.running = true
+        }
+    }
+
+    function disconnectWifi(ssid) {
+        if (wifiActionProc.running) return
+        root.wifiBusySsid = ssid || (root.connectedNetwork ? root.connectedNetwork.name : "")
+        root.wifiBusyLabel = "disconnecting…"
+        root.selectedNetwork = null
+        const iface = root.wifiInterface || (root.device && root.device.name ? root.device.name : "wlan0")
+        wifiActionProc.command = ["nmcli", "device", "disconnect", iface]
+        wifiActionProc.running = true
+    }
+
+    function forgetWifi(ssid) {
+        if (!ssid || wifiActionProc.running) return
+        root.wifiBusySsid = ssid
+        root.wifiBusyLabel = "forgetting…"
+        root.selectedNetwork = null
+        wifiActionProc.command = [root.nexad, "network", "wifi", "forget", ssid]
+        wifiActionProc.running = true
+    }
 
     readonly property var availableList: {
         if (!root.device || !root.wifiEnabled) return []
@@ -216,22 +252,36 @@ PanelWindow {
 
     function connectNetwork(net, psk) {
         if (!net) return
+        const ssidName = net.name || ""
+        if (!ssidName) return
         root.passwordError = false
+        root.wifiBusySsid = ssidName
+        root.wifiBusyLabel = "connecting…"
         const secret = (psk && psk.length > 0) ? psk : ""
         const sent = Services.NexaDaemon.call(
             "network.wifiConnect",
-            secret.length > 0 ? { ssid: net.name, password: secret } : { ssid: net.name },
-            null,
-            function() { root.passwordError = true }
+            secret.length > 0 ? { ssid: ssidName, password: secret } : { ssid: ssidName },
+            function() {
+                root.wifiBusySsid = ""
+                root.wifiBusyLabel = ""
+                wifiInfoProc.running = false
+                wifiInfoProc.running = true
+            },
+            function() {
+                root.wifiBusySsid = ""
+                root.wifiBusyLabel = ""
+                root.passwordError = true
+            }
         )
         if (!sent) {
             if (secret.length > 0) {
                 wifiConnectStdinProc.pendingSecret = secret
                 wifiConnectStdinProc.stdinEnabled = true
-                wifiConnectStdinProc.command = [root.nexad, "network", "wifi", "connect-stdin", net.name]
+                wifiConnectStdinProc.command = [root.nexad, "network", "wifi", "connect-stdin", ssidName]
                 wifiConnectStdinProc.running = true
             } else {
-                Quickshell.execDetached([root.nexad, "network", "wifi", "connect", net.name])
+                wifiActionProc.command = [root.nexad, "network", "wifi", "connect", ssidName]
+                wifiActionProc.running = true
             }
         }
         root.selectedNetwork = null
@@ -746,18 +796,22 @@ PanelWindow {
                                 id: netItem
                                 required property var modelData
 
-                                readonly property bool isCurrent: modelData.connected
-                                readonly property bool isSelected: root.selectedNetwork && root.selectedNetwork.name === modelData.name
+                                readonly property string ssidName: modelData.name || ""
+                                readonly property bool isCurrent: !!modelData.connected
+                                readonly property bool isKnown: !!modelData.known || isCurrent
+                                readonly property bool isBusy: root.wifiBusySsid !== "" && root.wifiBusySsid === ssidName
+                                readonly property bool isSelected: root.selectedNetwork !== null && root.selectedNetwork.name === ssidName
 
                                 width: netListCol.width
-                                height: isSelected ? 80 : 34
+                                height: isSelected ? 68 : 34
                                 radius: 6
-                                color: isCurrent ? root.fillActive : (itemHover.containsMouse ? root.fillHover : root.fillIdle)
-                                border.color: isCurrent ? root.seal : root.sep
+                                color: isCurrent ? root.fillActive : (rowHeaderMouse.containsMouse ? root.fillHover : root.fillIdle)
+                                border.color: (isCurrent || isSelected) ? root.seal : root.sep
                                 border.width: 1
+                                clip: true
 
                                 Behavior on height {
-                                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                    NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
                                 }
 
                                 Column {
@@ -765,72 +819,170 @@ PanelWindow {
                                     anchors.margins: 6
                                     spacing: 6
 
-                                    // Main row
-                                    RowLayout {
+                                    // Main clickable header row (does NOT block buttons/inputs below!)
+                                    Item {
                                         width: parent.width
                                         height: 22
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            spacing: 6
+
+                                            // Lock icon
+                                            Text {
+                                                text: "🔒"
+                                                font.pixelSize: 9
+                                                color: netItem.isCurrent ? root.seal : root.sumi
+                                            }
+
+                                            // SSID Name
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: netItem.ssidName || "Hidden"
+                                                color: netItem.isCurrent ? root.seal : root.ink
+                                                font.family: root.mono
+                                                font.pixelSize: 10
+                                                font.weight: netItem.isCurrent ? Font.Bold : Font.Normal
+                                                elide: Text.ElideRight
+                                            }
+
+                                            // Status badge
+                                            Text {
+                                                visible: netItem.isBusy || netItem.isCurrent || netItem.isKnown
+                                                text: netItem.isBusy
+                                                    ? root.wifiBusyLabel
+                                                    : (netItem.isCurrent ? "· Connected" : "saved")
+                                                color: (netItem.isCurrent || netItem.isBusy) ? root.seal : root.sumi
+                                                font.family: root.mono
+                                                font.pixelSize: 9
+                                            }
+
+                                            // Signal Bars Icon (properly bottom-aligned inside fixed 11px container)
+                                            Row {
+                                                height: 11
+                                                spacing: 1
+                                                Layout.alignment: Qt.AlignVCenter
+                                                Repeater {
+                                                    model: 4
+                                                    delegate: Rectangle {
+                                                        required property int index
+                                                        width: 2
+                                                        height: 3 + index * 2
+                                                        anchors.bottom: parent.bottom
+                                                        radius: 1
+                                                        color: (index / 4.0 <= netItem.modelData.signalStrength)
+                                                            ? (netItem.isCurrent ? root.seal : root.ink)
+                                                            : root.sep
+                                                    }
+                                                }
+                                            }
+
+                                            // Expand chevron
+                                            Text {
+                                                text: netItem.isSelected ? "⌄" : ">"
+                                                font.family: root.mono
+                                                font.pixelSize: 11
+                                                color: (netItem.isCurrent || netItem.isSelected) ? root.seal : root.sumi
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: rowHeaderMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (netItem.isSelected) {
+                                                    root.selectedNetwork = null
+                                                    root.passwordText = ""
+                                                } else {
+                                                    root.selectedNetwork = netItem.modelData
+                                                    root.passwordText = ""
+                                                    if (!netItem.isCurrent && !netItem.isKnown) {
+                                                        Qt.callLater(() => pwdInput.forceActiveFocus())
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // A) Action Drawer for Connected OR Saved Networks (Connect / Disconnect / Forget)
+                                    RowLayout {
+                                        width: parent.width
+                                        height: 26
+                                        visible: netItem.isSelected && (netItem.isCurrent || netItem.isKnown)
                                         spacing: 6
 
-                                        // Lock icon
-                                        Text {
-                                            text: "🔒"
-                                            font.pixelSize: 9
-                                            color: isCurrent ? root.seal : root.sumi
-                                        }
-
-                                        // SSID Name
-                                        Text {
+                                        Rectangle {
                                             Layout.fillWidth: true
-                                            text: netItem.modelData.name || "Hidden"
-                                            color: isCurrent ? root.seal : root.ink
-                                            font.family: root.mono
-                                            font.pixelSize: 10
-                                            font.weight: isCurrent ? Font.Bold : Font.Normal
-                                            elide: Text.ElideRight
-                                        }
+                                            height: 24
+                                            radius: 4
+                                            color: primaryActMa.containsMouse
+                                                ? (netItem.isCurrent ? root.fillHover : Qt.lighter(root.seal, 1.08))
+                                                : (netItem.isCurrent ? root.bg : root.seal)
+                                            border.width: 1
+                                            border.color: netItem.isCurrent ? root.sep : root.seal
 
-                                        // Status badge
-                                        Text {
-                                            visible: isCurrent || netItem.modelData.known
-                                            text: isCurrent ? "· Connected" : "saved"
-                                            color: isCurrent ? root.seal : root.sumi
-                                            font.family: root.mono
-                                            font.pixelSize: 9
-                                        }
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: netItem.isCurrent ? "Disconnect" : "Connect"
+                                                color: netItem.isCurrent ? root.ink : NexaUI.NexaColors.onPrimary
+                                                font.family: root.mono
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                            }
 
-                                        // Signal Bars Icon
-                                        Row {
-                                            spacing: 1
-                                            Layout.alignment: Qt.AlignVCenter
-                                            Repeater {
-                                                model: 4
-                                                delegate: Rectangle {
-                                                    required property int index
-                                                    width: 2
-                                                    height: 3 + index * 2
-                                                    anchors.bottom: parent.bottom
-                                                    radius: 1
-                                                    color: (index / 4.0 <= netItem.modelData.signalStrength)
-                                                        ? (netItem.isCurrent ? root.seal : root.ink)
-                                                        : root.sep
+                                            MouseArea {
+                                                id: primaryActMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    if (netItem.isCurrent) {
+                                                        root.disconnectWifi(netItem.ssidName)
+                                                    } else {
+                                                        root.connectNetwork(netItem.modelData, "")
+                                                    }
                                                 }
                                             }
                                         }
 
-                                        // Expand chevron / button
-                                        Text {
-                                            text: ">"
-                                            font.family: root.mono
-                                            font.pixelSize: 11
-                                            color: netItem.isCurrent ? root.seal : root.sumi
+                                        Rectangle {
+                                            width: 68
+                                            height: 24
+                                            radius: 4
+                                            color: forgetActMa.containsMouse
+                                                ? Qt.rgba(0.9, 0.25, 0.25, 0.22)
+                                                : root.bg
+                                            border.width: 1
+                                            border.color: forgetActMa.containsMouse
+                                                ? NexaUI.NexaColors.error
+                                                : root.sep
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "Forget"
+                                                color: forgetActMa.containsMouse ? NexaUI.NexaColors.error : root.sumi
+                                                font.family: root.mono
+                                                font.pixelSize: 9
+                                                font.weight: Font.Medium
+                                            }
+
+                                            MouseArea {
+                                                id: forgetActMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: root.forgetWifi(netItem.ssidName)
+                                            }
                                         }
                                     }
 
-                                    // Password expansion drawer
+                                    // B) Password Drawer for Unsaved Networks
                                     RowLayout {
                                         width: parent.width
                                         height: 26
-                                        visible: netItem.isSelected && !netItem.isCurrent
+                                        visible: netItem.isSelected && !netItem.isCurrent && !netItem.isKnown
                                         spacing: 4
 
                                         Rectangle {
@@ -838,7 +990,7 @@ PanelWindow {
                                             height: 24
                                             radius: 4
                                             color: root.bg
-                                            border.color: root.sep
+                                            border.color: pwdInput.activeFocus ? root.seal : root.sep
                                             border.width: 1
 
                                             TextInput {
@@ -850,16 +1002,28 @@ PanelWindow {
                                                 color: root.ink
                                                 font.family: root.mono
                                                 font.pixelSize: 9
+                                                clip: true
                                                 onTextEdited: root.passwordText = text
-                                                onAccepted: root.connectNetwork(netItem.modelData, root.passwordText)
+                                                onAccepted: root.connectNetwork(netItem.modelData, pwdInput.text)
+                                            }
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.leftMargin: 6
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                visible: pwdInput.text.length === 0
+                                                text: "Password (blank if open)…"
+                                                color: root.sumi
+                                                font.family: root.mono
+                                                font.pixelSize: 9
                                             }
                                         }
 
                                         Rectangle {
-                                            width: 50
+                                            width: 52
                                             height: 24
                                             radius: 4
-                                            color: root.seal
+                                            color: joinMa.containsMouse ? Qt.lighter(root.seal, 1.08) : root.seal
 
                                             Text {
                                                 anchors.centerIn: parent
@@ -871,29 +1035,11 @@ PanelWindow {
                                             }
 
                                             MouseArea {
+                                                id: joinMa
                                                 anchors.fill: parent
+                                                hoverEnabled: true
                                                 cursorShape: Qt.PointingHandCursor
-                                                onClicked: root.connectNetwork(netItem.modelData, root.passwordText)
-                                            }
-                                        }
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: itemHover
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        if (netItem.isCurrent) return
-                                        if (netItem.modelData.known) {
-                                            root.connectNetwork(netItem.modelData, "")
-                                        } else {
-                                            if (root.selectedNetwork && root.selectedNetwork.name === netItem.modelData.name) {
-                                                root.selectedNetwork = null
-                                            } else {
-                                                root.selectedNetwork = netItem.modelData
-                                                root.passwordText = ""
+                                                onClicked: root.connectNetwork(netItem.modelData, pwdInput.text)
                                             }
                                         }
                                     }

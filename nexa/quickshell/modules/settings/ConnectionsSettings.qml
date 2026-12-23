@@ -45,7 +45,12 @@ Item {
         } else if (activeSubTab === "wifi") {
             wifiInfoProc.running = false
             wifiInfoProc.running = true
+            wifiScanProc.rescanFirst = false
+            wifiScanProc.running = false
+            wifiScanProc.running = true
         } else if (activeSubTab === "bluetooth") {
+            btInfoProc.running = false
+            btInfoProc.running = true
             refreshBtAudioProc.running = false
             refreshBtAudioProc.running = true
         }
@@ -181,12 +186,38 @@ Item {
         }
         return null
     }
+    readonly property bool wifiEnabled: Networking.wifiEnabled && Networking.wifiHardwareEnabled
+
+    readonly property var knownWifiMap: {
+        const out = {}
+        if (root.wifiDevice && root.wifiDevice.networks) {
+            for (let n of root.wifiDevice.networks.values) {
+                if (n && n.name && (n.known || n.connected)) {
+                    out[n.name] = true
+                }
+            }
+        }
+        return out
+    }
 
     property string wifiSsid: ""
     property string wifiIp: ""
     property string wifiFreq: ""
     property string wifiRate: ""
     property int wifiSignal: 0
+    property string wifiBusySsid: ""
+
+    Process {
+        id: wifiActionProc
+        onExited: function() {
+            root.wifiBusySsid = ""
+            wifiInfoProc.running = false
+            wifiInfoProc.running = true
+            wifiScanProc.rescanFirst = false
+            wifiScanProc.running = false
+            wifiScanProc.running = true
+        }
+    }
 
     Process {
         id: wifiInfoProc
@@ -217,19 +248,104 @@ Item {
     }
 
     // ────────────────────────────────────────────────────────────
-    // STATE: BLUETOOTH
+    // STATE: BLUETOOTH (Dual BlueZ + nexad rfkill-aware backend)
     // ────────────────────────────────────────────────────────────
     readonly property var btAdapter: Bluetooth.defaultAdapter
-    readonly property bool btEnabled: btAdapter !== null && btAdapter.enabled
-    readonly property bool btScanning: btEnabled && btAdapter.discovering
+    property bool btBackendEnabled: false
+    property bool btPowerBusy: false
+    property bool btManualScanning: false
+    property var btBackendDevices: []
+
+    readonly property bool btEnabled: root.btPowerBusy
+        ? root.btBackendEnabled
+        : (root.btBackendEnabled || (btAdapter !== null && btAdapter.enabled))
+
+    readonly property bool btScanning: btEnabled && ((btAdapter !== null && btAdapter.discovering) || btManualScanning)
     property string btBusyAddr: ""
     property string btBusyLabel: ""
+
+    Process {
+        id: btInfoProc
+        command: [NexaUI.NexaTokens.nexadBin, "network", "bluetooth", "info"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const raw = (this.text || "").trim()
+                if (!raw) return
+                try {
+                    const parsed = JSON.parse(raw)
+                    if (parsed.enabled !== undefined) root.btBackendEnabled = !!parsed.enabled
+                    if (Array.isArray(parsed.devices)) root.btBackendDevices = parsed.devices
+                } catch (_) {}
+            }
+        }
+    }
+
+    Process {
+        id: btPowerProc
+        onExited: function() {
+            root.btPowerBusy = false
+            btInfoProc.running = false
+            btInfoProc.running = true
+            refreshBtAudioProc.running = false
+            refreshBtAudioProc.running = true
+        }
+    }
+
+    Process {
+        id: btScanCmdProc
+        onExited: function() {
+            btInfoProc.running = false
+            btInfoProc.running = true
+        }
+    }
+
+    Timer {
+        id: btScanPollTimer
+        interval: 2800
+        repeat: true
+        running: root.visible && root.activeSubTab === "bluetooth" && root.btScanning
+        onTriggered: {
+            if (!btInfoProc.running) btInfoProc.running = true
+        }
+    }
+
+    Timer {
+        id: btScanStopTimer
+        interval: 16000
+        repeat: false
+        onTriggered: root.btManualScanning = false
+    }
+
+    function setBluetoothPower(nextOn) {
+        if (btPowerProc.running) return
+        root.btPowerBusy = true
+        root.btBackendEnabled = nextOn
+        if (!nextOn) root.btManualScanning = false
+        if (root.btAdapter) root.btAdapter.enabled = nextOn
+        btPowerProc.command = [NexaUI.NexaTokens.nexadBin, "network", "bluetooth", nextOn ? "on" : "off"]
+        btPowerProc.running = true
+    }
+
+    function toggleBluetoothScan() {
+        if (!root.btEnabled) return
+        const nextScan = !root.btScanning
+        root.btManualScanning = nextScan
+        if (nextScan) btScanStopTimer.restart()
+        else btScanStopTimer.stop()
+        if (root.btAdapter) root.btAdapter.discovering = nextScan
+        if (!btScanCmdProc.running) {
+            btScanCmdProc.command = [NexaUI.NexaTokens.nexadBin, "network", "bluetooth", "scan", nextScan ? "on" : "off"]
+            btScanCmdProc.running = true
+        }
+    }
 
     Process {
         id: btActionProc
         onExited: function(code) {
             root.btBusyAddr = ""
             root.btBusyLabel = ""
+            btInfoProc.running = false
+            btInfoProc.running = true
             refreshBtAudioProc.running = false
             refreshBtAudioProc.running = true
         }
@@ -237,6 +353,9 @@ Item {
 
     function btDeviceBatteryPercent(dev) {
         if (!dev || !dev.connected) return -1
+        if (dev.battery_percentage !== undefined && dev.battery_percentage !== null && dev.battery_percentage >= 0) {
+            return Math.round(Number(dev.battery_percentage))
+        }
         if (dev.batteryAvailable && dev.battery !== undefined && dev.battery !== null && dev.battery >= 0) {
             return dev.battery <= 1.0 ? Math.round(dev.battery * 100) : Math.round(dev.battery)
         }
@@ -256,12 +375,25 @@ Item {
     }
 
     readonly property var btDevicesList: {
-        var out = []
-        if (btEnabled && Bluetooth.devices) {
+        if (!btEnabled) return []
+        const byAddr = {}
+        const out = []
+
+        if (Bluetooth.devices) {
             for (let d of Bluetooth.devices.values) {
-                if (d && d.address) out.push(d)
+                if (d && d.address) {
+                    byAddr[d.address.toUpperCase()] = d
+                    out.push(d)
+                }
             }
         }
+        for (let i = 0; i < root.btBackendDevices.length; ++i) {
+            const bd = root.btBackendDevices[i]
+            if (bd && bd.address && !byAddr[bd.address.toUpperCase()]) {
+                out.push(bd)
+            }
+        }
+
         out.sort(function(a, b) {
             const rank = function(x) {
                 if (x.connected) return 0
@@ -282,6 +414,7 @@ Item {
         killStatusProc.running = true
         dnsGetProc.running = true
         wifiInfoProc.running = true
+        btInfoProc.running = true
         refreshBtAudioProc.running = true
     }
 
@@ -290,6 +423,7 @@ Item {
             killStatusProc.running = true
             dnsGetProc.running = true
             wifiInfoProc.running = true
+            btInfoProc.running = true
             refreshBtAudioProc.running = true
         }
     }
@@ -495,9 +629,10 @@ Item {
                             }
 
                             NexaUI.NexaToggle {
-                                checked: Networking.wifiEnabled && Networking.wifiHardwareEnabled
+                                checked: root.wifiEnabled
                                 onToggled: function(val) {
                                     Networking.wifiEnabled = val
+                                    Quickshell.execDetached([NexaUI.NexaTokens.nexadBin, "network", "wifi", val ? "on" : "off"])
                                 }
                             }
                         }
@@ -774,33 +909,44 @@ Item {
                                 id: wifiScanProc
                                 property bool rescanFirst: false
                                 command: [
-                                    "bash", "-c",
-                                    (rescanFirst ? "nmcli device wifi rescan 2>/dev/null; " : "") +
-                                    "nmcli -t -f SSID,SIGNAL,SECURITY dev wifi list 2>/dev/null"
+                                    NexaUI.NexaTokens.nexadBin,
+                                    "network",
+                                    "wifi",
+                                    rescanFirst ? "refresh" : "scan"
                                 ]
                                 stdout: StdioCollector {
                                     onStreamFinished: {
                                         wifiScanProc.rescanFirst = false;
-                                        const lines = text.trim().split("\n");
-                                        const seen = {};
-                                        const out = [];
-                                        for (let i = 0; i < lines.length; i++) {
-                                            const parts = lines[i].split(":");
-                                            if (parts.length < 3) continue;
-                                            const ssid = parts[0].trim();
-                                            const sig = parseInt(parts[1], 10) || 0;
-                                            const sec = parts.slice(2).join(":").trim();
-                                            if (!ssid || seen[ssid]) continue;
-                                            seen[ssid] = true;
-                                            out.push({
-                                                ssid: ssid,
-                                                strength: sig,
-                                                signalStrength: sig / 100.0,
-                                                secured: sec !== "" && sec !== "--"
+                                        const raw = (this.text || "").trim();
+                                        if (!raw) return;
+                                        try {
+                                            const arr = JSON.parse(raw);
+                                            if (!Array.isArray(arr)) return;
+                                            const seen = {};
+                                            const out = [];
+                                            for (let i = 0; i < arr.length; i++) {
+                                                const item = arr[i];
+                                                if (!item || !item.ssid || seen[item.ssid]) continue;
+                                                seen[item.ssid] = true;
+                                                const sig = parseInt(item.signal, 10) || 0;
+                                                const sec = String(item.security || "").trim();
+                                                out.push({
+                                                    ssid: item.ssid,
+                                                    strength: sig,
+                                                    signalStrength: sig / 100.0,
+                                                    secured: sec !== "" && sec !== "--" && sec.toLowerCase() !== "open" && sec.toLowerCase() !== "none",
+                                                    known: !!item.known,
+                                                    connected: !!item.connected,
+                                                    band: item.band || ""
+                                                });
+                                            }
+                                            out.sort((a, b) => {
+                                                if (a.known && !b.known) return -1;
+                                                if (!a.known && b.known) return 1;
+                                                return b.signalStrength - a.signalStrength;
                                             });
-                                        }
-                                        out.sort((a, b) => b.signalStrength - a.signalStrength);
-                                        if (out.length > 0) wifiApRepeater.scannedList = out;
+                                            wifiApRepeater.scannedList = out;
+                                        } catch (_) {}
                                     }
                                 }
                             }
@@ -868,11 +1014,10 @@ Item {
                                     border.color: NexaUI.NexaColors.borderSubtle
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        if (root.wifiDevice) {
-                                            Quickshell.execDetached(["nmcli", "device", "disconnect", root.wifiDevice.name || "wlan0"])
-                                            wifiInfoProc.running = false
-                                            wifiInfoProc.running = true
-                                        }
+                                        const iface = (root.wifiDevice && root.wifiDevice.name) ? root.wifiDevice.name : "wlan0"
+                                        root.wifiSsid = ""
+                                        wifiActionProc.command = ["nmcli", "device", "disconnect", iface]
+                                        wifiActionProc.running = true
                                     }
 
                                     StyledText {
@@ -898,13 +1043,22 @@ Item {
                                 id: apCard
                                 required property var modelData
                                 property bool showPw: false
+                                readonly property string apSsid: modelData ? (modelData.ssid || modelData.name || "") : ""
+                                readonly property bool isKnown: !!(modelData && modelData.known) || !!root.knownWifiMap[apSsid]
+                                readonly property bool isSecured: !!(modelData && (modelData.secured !== undefined ? modelData.secured : true))
+                                readonly property int sigPct: modelData
+                                    ? (modelData.strength !== undefined
+                                        ? Number(modelData.strength)
+                                        : Math.round((Number(modelData.signalStrength) || 0) * 100))
+                                    : 0
+
                                 width: parent.width
                                 height: showPw ? 92 : 48
                                 radius: root.rad(6)
                                 color: apMouse.containsMouse ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh
                                 border.width: 1
                                 border.color: NexaUI.NexaColors.borderSubtle
-                                visible: apCard.modelData && apCard.modelData.ssid !== "" && apCard.modelData.ssid !== root.wifiSsid
+                                visible: apSsid !== "" && apSsid !== root.wifiSsid
 
                                 Column {
                                     anchors.fill: parent
@@ -921,23 +1075,47 @@ Item {
                                             id: apLockIcon
                                             anchors.left: parent.left
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: apCard.modelData.secured ? "󰌾" : "󰌿"
+                                            text: apCard.isSecured ? "󰌾" : "󰌿"
                                             font.family: NexaUI.NexaTypography.familyIcon
                                             font.pixelSize: 14
                                             color: NexaUI.NexaColors.mutedText
                                         }
 
-                                        StyledText {
+                                        Row {
                                             anchors.left: apLockIcon.right
                                             anchors.leftMargin: 12
                                             anchors.right: apRightRow.left
                                             anchors.rightMargin: 12
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: apCard.modelData.ssid
-                                            font.pixelSize: 12
-                                            font.weight: Font.Medium
-                                            color: NexaUI.NexaColors.text
-                                            elide: Text.ElideRight
+                                            spacing: 8
+
+                                            StyledText {
+                                                text: apCard.apSsid
+                                                font.pixelSize: 12
+                                                font.weight: Font.Medium
+                                                color: NexaUI.NexaColors.text
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Rectangle {
+                                                visible: apCard.isKnown
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: savedTag.implicitWidth + 10
+                                                height: 18
+                                                radius: root.rad(4)
+                                                color: Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.14)
+                                                border.width: 1
+                                                border.color: Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.38)
+
+                                                StyledText {
+                                                    id: savedTag
+                                                    anchors.centerIn: parent
+                                                    text: "Saved"
+                                                    font.pixelSize: 9
+                                                    font.family: NexaUI.NexaTypography.familyMono
+                                                    color: NexaUI.NexaColors.primary
+                                                }
+                                            }
                                         }
 
                                         Row {
@@ -946,8 +1124,9 @@ Item {
                                             anchors.verticalCenter: parent.verticalCenter
                                             spacing: 10
 
-                                            // Signal bars indicator
+                                            // Upright bottom-aligned Signal Bars indicator (grows upward cleanly from baseline!)
                                             Row {
+                                                height: 14
                                                 spacing: 2
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 Repeater {
@@ -956,29 +1135,37 @@ Item {
                                                         required property int index
                                                         width: 3
                                                         height: 4 + index * 3
+                                                        anchors.bottom: parent.bottom
                                                         radius: 1
-                                                        color: ((apCard.modelData.strength || 0) / 25 > index)
+                                                        color: (apCard.sigPct >= (index + 1) * 20)
                                                             ? NexaUI.NexaColors.text
                                                             : NexaUI.NexaColors.borderSubtle
                                                     }
                                                 }
                                             }
 
+                                            // Forget button ONLY shown for previously connected / saved networks!
                                             ClickableRect {
+                                                visible: apCard.isKnown
                                                 width: 64
                                                 height: 26
                                                 radius: root.rad(4)
-                                                color: NexaUI.NexaColors.surfaceContainer
+                                                color: hovered ? Qt.rgba(0.9, 0.25, 0.25, 0.18) : NexaUI.NexaColors.surfaceContainer
                                                 border.width: 1
-                                                border.color: NexaUI.NexaColors.borderSubtle
+                                                border.color: hovered ? NexaUI.NexaColors.error : NexaUI.NexaColors.borderSubtle
                                                 cursorShape: Qt.PointingHandCursor
-                                                onClicked: Quickshell.execDetached(["nmcli", "connection", "delete", "id", apCard.modelData.ssid])
+                                                onClicked: {
+                                                    if (wifiActionProc.running) return
+                                                    root.wifiBusySsid = apCard.apSsid
+                                                    wifiActionProc.command = [NexaUI.NexaTokens.nexadBin, "network", "wifi", "forget", apCard.apSsid]
+                                                    wifiActionProc.running = true
+                                                }
 
                                                 StyledText {
                                                     anchors.centerIn: parent
-                                                    text: "Forget"
+                                                    text: root.wifiBusySsid === apCard.apSsid ? "…" : "Forget"
                                                     font.pixelSize: 10
-                                                    color: NexaUI.NexaColors.mutedText
+                                                    color: parent.hovered ? NexaUI.NexaColors.error : NexaUI.NexaColors.mutedText
                                                 }
                                             }
 
@@ -989,19 +1176,21 @@ Item {
                                                 color: NexaUI.NexaColors.primary
                                                 cursorShape: Qt.PointingHandCursor
                                                 onClicked: {
-                                                    if (apCard.modelData.secured && !apCard.showPw) {
+                                                    if (apCard.isKnown || !apCard.isSecured) {
+                                                        root.wifiBusySsid = apCard.apSsid;
+                                                        wifiActionProc.command = [NexaUI.NexaTokens.nexadBin, "network", "wifi", "connect", apCard.apSsid];
+                                                        wifiActionProc.running = true;
+                                                    } else if (!apCard.showPw) {
                                                         apCard.showPw = true;
                                                         pwInput.forceActiveFocus();
                                                     } else {
-                                                        Quickshell.execDetached(["nmcli", "device", "wifi", "connect", apCard.modelData.ssid]);
-                                                        wifiInfoProc.running = false;
-                                                        wifiInfoProc.running = true;
+                                                        apCard.showPw = false;
                                                     }
                                                 }
 
                                                 StyledText {
                                                     anchors.centerIn: parent
-                                                    text: "Connect"
+                                                    text: root.wifiBusySsid === apCard.apSsid ? "Joining…" : "Connect"
                                                     font.pixelSize: 10
                                                     font.weight: Font.DemiBold
                                                     color: NexaUI.NexaColors.onPrimary
@@ -1057,7 +1246,7 @@ Item {
                                             color: NexaUI.NexaColors.primary
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
-                                                const ssidTarget = apCard.modelData.ssid;
+                                                const ssidTarget = apCard.apSsid;
                                                 const secret = pwInput.text;
                                                 const sent = Services.NexaDaemon.call(
                                                     "network.wifiConnect",
@@ -1384,7 +1573,9 @@ Item {
                                 }
 
                                 StyledText {
-                                    text: root.btEnabled ? "Bluetooth radio is active" : "Bluetooth radio is disabled"
+                                    text: root.btPowerBusy
+                                        ? (root.btBackendEnabled ? "Enabling Bluetooth radio…" : "Disabling Bluetooth radio…")
+                                        : (root.btEnabled ? "Bluetooth radio is active" : "Bluetooth radio is disabled")
                                     font.pixelSize: 11
                                     color: root.btEnabled ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
                                 }
@@ -1394,9 +1585,10 @@ Item {
                                 id: btAdapterToggle
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
+                                enabled: !root.btPowerBusy
                                 checked: root.btEnabled
                                 onToggled: function(val) {
-                                    if (root.btAdapter) root.btAdapter.enabled = val
+                                    root.setBluetoothPower(val)
                                 }
                             }
                         }
@@ -1407,17 +1599,15 @@ Item {
                             width: parent.width
                             height: 38
                             radius: root.rad(6)
+                            opacity: root.btEnabled ? 1.0 : 0.45
+                            enabled: root.btEnabled
                             color: root.btScanning
                                 ? NexaUI.NexaColors.primaryContainer
-                                : (scanBtBtn.hovered ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
+                                : (scanBtBtn.hovered && root.btEnabled ? NexaUI.NexaColors.surfaceContainerHighest : NexaUI.NexaColors.surfaceContainerHigh)
                             border.width: 1
                             border.color: root.btScanning ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (root.btAdapter && root.btEnabled) {
-                                    root.btAdapter.discovering = !root.btAdapter.discovering
-                                }
-                            }
+                            cursorShape: root.btEnabled ? Qt.PointingHandCursor : Qt.ForbiddenCursor
+                            onClicked: root.toggleBluetoothScan()
 
                             StyledText {
                                 anchors.centerIn: parent

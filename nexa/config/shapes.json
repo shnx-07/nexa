@@ -5,7 +5,7 @@
   "gradient_intensity": 0,
   "contact_shadow": false,
   "shadow_blur": 0,
-  "rounding": 4,
+  "rounding": 0,
   "nexa_rounding": 4,
   "gaps_in": 5,
   "gaps_out": 12,
