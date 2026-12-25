@@ -37,14 +37,14 @@ Item {
     AuraMotion {
         id: auraMotion
         cfg: root.cfg
-        active: root.visible && Config.enabled && root.aura
+        active: root.visible && root.aura
     }
 
     Motion {
         id: motion
         cfg: root.cfg
         style: root.style
-        active: root.visible && Config.enabled && !root.aura
+        active: root.visible && !root.aura
     }
 
     // The active instance owns the settings-popup "capped" readout: publish the

@@ -42,7 +42,7 @@ PanelWindow {
         open = false;
     }
 
-    visible: root.open || card.opacity > 0.001
+    visible: root.open
 
     onVisibleChanged: {
         Services.AudioVisualizer.activeRequest = (root.visible && root.isPlaying);

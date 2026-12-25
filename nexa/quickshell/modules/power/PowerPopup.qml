@@ -48,7 +48,7 @@ PanelWindow {
         root.close();
     }
 
-    visible: root.open || card.opacity > 0.001
+    visible: root.open
 
     MouseArea { anchors.fill: parent; onClicked: root.close() }
 

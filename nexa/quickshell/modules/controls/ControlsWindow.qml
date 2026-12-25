@@ -27,14 +27,7 @@ PanelWindow {
     property bool dockStatusIsAlert: false
     property bool anySessionHolding: false
 
-    Behavior on reveal {
-        NumberAnimation {
-            duration: root.openState ? NexaUI.NexaMotion.durationNormal : NexaUI.NexaMotion.durationFast
-            easing.type: root.openState ? NexaUI.NexaMotion.emphasizedEasing : NexaUI.NexaMotion.accelerationEasing
-        }
-    }
-
-    visible: openState || reveal > 0.005
+    visible: openState
 
     // Crisp opaque Matugen palette tokens (harmonizes across all Light & Dark themes)
     readonly property color panelBg: NexaUI.MatugenColors.surface
@@ -51,6 +44,13 @@ PanelWindow {
         return Math.max(0, Math.round(n * (NexaUI.NexaTokens.nexaRounding / 10.0)))
     }
 
+    Timer {
+        id: refreshDeferTimer
+        interval: 200
+        repeat: false
+        onTriggered: if (root.openState) root.refreshData()
+    }
+
     function open() {
         root.currentPage = "controls"
         root.sinksExpanded = false
@@ -59,11 +59,12 @@ PanelWindow {
         root.dockStatusHint = ""
         root.dockStatusIsAlert = false
         root.openState = true
-        refreshData()
+        refreshDeferTimer.restart()
         Qt.callLater(() => card.forceActiveFocus())
     }
 
     function close() {
+        refreshDeferTimer.stop()
         root.anySessionHolding = false
         root.openState = false
     }
@@ -1050,12 +1051,6 @@ PanelWindow {
         onClicked: root.close()
     }
 
-    NexaUI.NexaShadow {
-        targetItem: card
-        elevation: 3
-        spread: 0.14
-    }
-
     // ────────────────────────────────────────────────────────────
     // MAIN FLOATING CONTROLS PANEL (COMPACT CAPPED HEIGHT ON ALL PAGES)
     // ────────────────────────────────────────────────────────────
@@ -1074,11 +1069,21 @@ PanelWindow {
             bodyFlick.contentHeight + 36
         )
 
-        x: Math.round(root.targetCardX + root.slideOffsetX)
-        y: Math.round(root.targetCardY + root.slideOffsetY)
+        x: root.targetCardX
+        y: Services.BarConfig.position === "bottom"
+            ? (root.targetCardY + (root.openState ? 0 : 8))
+            : (root.targetCardY - (root.openState ? 0 : 8))
 
-        opacity: root.reveal
-        scale: 0.97 + 0.03 * root.reveal
+        opacity: root.openState ? 1.0 : 0.0
+
+        Behavior on y {
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationFast; easing.type: NexaUI.NexaMotion.decelerateEasing }
+        }
+        Behavior on opacity {
+            enabled: NexaUI.NexaMotion.enabled
+            NumberAnimation { duration: NexaUI.NexaMotion.durationInstant }
+        }
 
         radius: root.rad(18)
         color: root.panelBg
@@ -1094,16 +1099,6 @@ PanelWindow {
         MouseArea {
             anchors.fill: parent
             onClicked: {}
-        }
-
-        Rectangle {
-            anchors.fill: parent
-            radius: card.radius
-            color: "transparent"
-            border.width: 1
-            border.color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.22)
-            enabled: false
-            z: 40
         }
 
         Flickable {

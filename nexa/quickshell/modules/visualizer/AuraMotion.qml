@@ -69,7 +69,7 @@ Item {
     Timer {
         id: ticker
         interval: Math.round(1000 / (motion.sourceSounding ? motion.fps : Math.max(20, motion.fps / 2)))
-        running: motion.active && Config.enabled && motion.animating
+        running: motion.active && motion.animating
         repeat: true
         property real last: 0
         // A stop leaves `last` stale: the first tick after a hard freeze or
@@ -178,11 +178,15 @@ Item {
     // A stopped Timer must leave a resting field behind, not the last frame of
     // the music.
     onAnimatingChanged: if (!motion.animating) {
-        motion.energy = 0;
-        motion.pulse = 0;
-        motion.onset = 0;
-        motion.peaks = [];
-        motion.held = [];
+        Qt.callLater(function() {
+            if (!motion.animating) {
+                motion.energy = 0;
+                motion.pulse = 0;
+                motion.onset = 0;
+                motion.peaks = [];
+                motion.held = [];
+            }
+        });
     }
 
     onHardFrozenChanged: if (motion.hardFrozen) {

@@ -219,21 +219,35 @@ Item {
         return Qt.vector4d(c.r, c.g, c.b, 1);
     }
 
-    // Sixteen levels to a mat4, in the row-major order the shader unpacks.
-    function chunk(src, base) {
-        var v = new Array(16);
-        for (var i = 0; i < 16; i++) {
-            var x = (src && base + i < src.length) ? src[base + i] : 0;
-            v[i] = (typeof x === "number" && x === x) ? x : 0;
+    // Zero-alloc direct matrix uploads (matches ShaderVisualizer.qml)
+    function _setMat(target, idx, v, b) {
+        const m = Qt.matrix4x4(
+            v[b] || 0, v[b+1] || 0, v[b+2] || 0, v[b+3] || 0,
+            v[b+4] || 0, v[b+5] || 0, v[b+6] || 0, v[b+7] || 0,
+            v[b+8] || 0, v[b+9] || 0, v[b+10] || 0, v[b+11] || 0,
+            v[b+12] || 0, v[b+13] || 0, v[b+14] || 0, v[b+15] || 0
+        );
+        if (target === 0) {
+            if (idx === 0) fx.lv0 = m;
+            else if (idx === 1) fx.lv1 = m;
+            else if (idx === 2) fx.lv2 = m;
+            else if (idx === 3) fx.lv3 = m;
+            else if (idx === 4) fx.lv4 = m;
+            else if (idx === 5) fx.lv5 = m;
+            else if (idx === 6) fx.lv6 = m;
+            else if (idx === 7) fx.lv7 = m;
+        } else {
+            if (idx === 0) fx.pk0 = m;
+            else if (idx === 1) fx.pk1 = m;
+            else if (idx === 2) fx.pk2 = m;
+            else if (idx === 3) fx.pk3 = m;
+            else if (idx === 4) fx.pk4 = m;
+            else if (idx === 5) fx.pk5 = m;
+            else if (idx === 6) fx.pk6 = m;
+            else if (idx === 7) fx.pk7 = m;
         }
-        return Qt.matrix4x4(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7],
-                            v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
     }
 
-    // Only the matrices the band count reaches are written, so 64 bands cost
-    // four assignments a frame rather than sixty-four. A folded ring averages
-    // its groups first, so quiet bands still pull their bar down instead of
-    // being dropped.
     function push() {
         var lv = root.levels;
         var pk = root.peaks;
@@ -243,11 +257,14 @@ Item {
                 pk = SpectrumMath.resample(pk, root.drawBands);
         }
         var n = Math.ceil(root.drawBands / 16);
-        for (var i = 0; i < n; i++)
-            fx["lv" + i] = root.chunk(lv, i * 16);
-        if (root.peakCaps)
+        if (lv) {
+            for (var i = 0; i < n; i++)
+                root._setMat(0, i, lv, i * 16);
+        }
+        if (root.peakCaps && pk) {
             for (var j = 0; j < n; j++)
-                fx["pk" + j] = root.chunk(pk, j * 16);
+                root._setMat(1, j, pk, j * 16);
+        }
     }
 
     onLevelsChanged: root.push()

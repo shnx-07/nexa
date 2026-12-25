@@ -32,7 +32,7 @@ PanelWindow {
     }
     Timer {
         id: stopDelayTimer
-        interval: 60000
+        interval: 6000
         repeat: false
         onTriggered: root.waveformActive = false
     }
@@ -42,8 +42,8 @@ PanelWindow {
     property real reveal: waveformActive ? 1.0 : 0.0
     Behavior on reveal {
         NumberAnimation {
-            duration: NexaUI.NexaMotion.durationNormal
-            easing.type: NexaUI.NexaMotion.decelerateEasing
+            duration: root.waveformActive ? NexaUI.NexaMotion.durationSlow : NexaUI.NexaMotion.durationNormal
+            easing.type: root.waveformActive ? NexaUI.NexaMotion.decelerateEasing : Easing.InOutCubic
         }
     }
 
@@ -58,6 +58,7 @@ PanelWindow {
         height: parent.height * 0.65
         opacity: root.reveal * 0.88
         active: root.isPlaying
+        rustShaped: true
         continuous: true
         mirrored: false
         curve: 1.0
@@ -72,10 +73,12 @@ PanelWindow {
         anchors.fill: mainWave
         source: mainWave
         z: -1
+        visible: root.reveal > 0.01
         opacity: root.reveal * 0.55
         blurEnabled: true
         blur: 0.75
         blurMax: 24
+        autoPaddingEnabled: false
         brightness: 0.2
     }
 
@@ -89,6 +92,7 @@ PanelWindow {
         height: 32
         opacity: root.reveal * 0.16
         active: root.isPlaying
+        rustShaped: true
         continuous: true
         mirrored: false
         curve: 1.0

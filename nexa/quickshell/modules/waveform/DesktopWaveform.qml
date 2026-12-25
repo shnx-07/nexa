@@ -4,6 +4,7 @@ import "../../services" as Services
 Loader {
     id: root
     active: Services.WidgetsConfig.waveformEnabled
+    asynchronous: true
     source: {
         switch (Services.WidgetsConfig.waveformStyle) {
         case "bars":

@@ -6,6 +6,7 @@ Item {
     id: root
 
     property bool active: false
+    property bool rustShaped: false
     property bool continuous: false
     property bool vertical: false
     property string alignment: "end" // "start" | "center" | "end"
@@ -36,6 +37,7 @@ Item {
 
     readonly property int levelCount: Math.max(2, Math.min(128, count))
     readonly property var sourceBars: Services.AudioVisualizer.bars || []
+    readonly property int _srcLen: Math.max(1, root.sourceBars.length || 48)
 
     // Pre-allocated reusable buffers (zero per-frame GC allocations)
     property var _mappedBuf: new Array(128).fill(0.0)
@@ -45,7 +47,7 @@ Item {
 
     readonly property var sourceMap: {
         const n = root.levelCount;
-        const srcLen = Math.max(1, root.sourceBars.length || 48);
+        const srcLen = root._srcLen;
         const half = (n - 1) / 2;
         const ring = root.continuous && root.ringRadius > 0;
         const map = new Array(n);
@@ -93,6 +95,31 @@ Item {
         const gam = root.gamma;
         const gainVal = root.gain;
         const invThr = 1.0 / (1.0 - thr);
+        const preShaped = root.rustShaped;
+
+        if (preShaped) {
+            // Fast path: threshold, gamma, and spatial smoothing already computed in Rust
+            for (let i = 0; i < n; i++) {
+                const m = map[i];
+                const v0 = src[m.idx0] || 0.0;
+                const v1 = src[m.idx1] || 0.0;
+                const v = (v0 + (v1 - v0) * m.frac) * gainVal;
+                mapped[i] = v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
+            }
+            if (root.continuous) {
+                const edges = root.waveEdge;
+                const ring = root.ringRadius > 0;
+                for (let i = 0; i < n; i++) {
+                    target[i] = mapped[i] * (ring ? 1.0 : edges[i]);
+                }
+            } else {
+                for (let i = 0; i < n; i++) {
+                    target[i] = mapped[i];
+                }
+            }
+            root.settling = true;
+            return;
+        }
 
         for (let i = 0; i < n; i++) {
             const m = map[i];

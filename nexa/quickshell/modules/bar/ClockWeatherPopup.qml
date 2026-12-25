@@ -33,7 +33,7 @@ PanelWindow {
         open = false;
     }
 
-    visible: dash.open || card.opacity > 0.001
+    visible: dash.open
 
     readonly property int barOffset: (Services.BarConfig.height || 44) + Services.BarConfig.gapTop + 8
     readonly property color accent: {

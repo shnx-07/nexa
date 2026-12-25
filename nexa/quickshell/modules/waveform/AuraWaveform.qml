@@ -31,7 +31,7 @@ PanelWindow {
     }
     Timer {
         id: stopDelayTimer
-        interval: 60000
+        interval: 6000
         repeat: false
         onTriggered: root.waveformActive = false
     }
@@ -41,29 +41,13 @@ PanelWindow {
     property real reveal: waveformActive ? 1.0 : 0.0
     Behavior on reveal {
         NumberAnimation {
-            duration: NexaUI.NexaMotion.durationNormal
-            easing.type: NexaUI.NexaMotion.decelerateEasing
+            duration: root.waveformActive ? NexaUI.NexaMotion.durationSlow : NexaUI.NexaMotion.durationNormal
+            easing.type: root.waveformActive ? NexaUI.NexaMotion.decelerateEasing : Easing.InOutCubic
         }
     }
 
-    readonly property real bassEnergy: {
-        if (!root.isPlaying) return 0.0;
-        const bars = Services.AudioVisualizer.bars || [];
-        if (bars.length === 0) return 0.08;
-        let sum = 0;
-        const n = Math.min(8, bars.length);
-        for (let i = 0; i < n; i++) sum += (bars[i] || 0);
-        return Math.min(1.0, (sum / n) * 1.45);
-    }
-
-    property real smoothEnergy: 0.0
-    Behavior on smoothEnergy {
-        NumberAnimation {
-            duration: root.isPlaying ? 90 : 500
-            easing.type: Easing.OutCubic
-        }
-    }
-    onBassEnergyChanged: smoothEnergy = bassEnergy
+    // Pre-computed smoothed bass energy from Rust (nexad visualizer stream)
+    readonly property real smoothEnergy: root.isPlaying ? Services.AudioVisualizer.auraEnergy : 0.0
 
     // Left Edge Glow
     Rectangle {

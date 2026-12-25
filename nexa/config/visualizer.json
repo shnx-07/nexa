@@ -1,6 +1,6 @@
 {
     "activeId": "viz-1",
-    "adaptive": true,
+    "adaptive": false,
     "angle": 0,
     "auraAccent": 0.7,
     "auraAttack": 1.05,
@@ -63,7 +63,7 @@
     "shape": "rounded",
     "smoothing": 0.5,
     "spin": 0,
-    "style": "bars",
+    "style": "split",
     "thickness": 0.58,
     "tiltX": 0,
     "tiltY": 0,

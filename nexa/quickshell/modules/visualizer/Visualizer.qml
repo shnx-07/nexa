@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import "../../NewNexaUI" as NexaUI
 import "Singletons"
 
 // desktop audio visualiser module entry. click-through, palette-tinted cava
@@ -29,6 +30,15 @@ Item {
 
     readonly property bool active: root.mode !== "off"
     readonly property bool raised: root.mode === "overlay"
+    readonly property bool shouldShow: root.active && !root.suppressed
+
+    property real reveal: root.shouldShow ? 1.0 : 0.0
+    Behavior on reveal {
+        NumberAnimation {
+            duration: root.shouldShow ? NexaUI.NexaMotion.durationSlow : NexaUI.NexaMotion.durationNormal
+            easing.type: root.shouldShow ? NexaUI.NexaMotion.decelerateEasing : Easing.InOutCubic
+        }
+    }
 
     function setting(data, key, fallback) {
         return data && data[key] !== undefined && data[key] !== null
@@ -142,8 +152,22 @@ Item {
         id: win
 
         screen: root.screen
-        visible: root.active && !root.suppressed
+        visible: root.reveal > 0.005
         color: "transparent"
+
+        property bool _registeredSpectrum: false
+        function _syncSpectrum(v) {
+            if (v && !_registeredSpectrum) {
+                _registeredSpectrum = true;
+                Spectrum.visibleViews += 1;
+            } else if (!v && _registeredSpectrum) {
+                _registeredSpectrum = false;
+                Spectrum.visibleViews = Math.max(0, Spectrum.visibleViews - 1);
+            }
+        }
+        onVisibleChanged: _syncSpectrum(visible)
+        Component.onCompleted: _syncSpectrum(visible)
+        Component.onDestruction: _syncSpectrum(false)
 
         // The curtain hangs off the bar, so its surface honours the bar's
         // exclusive zone and starts where the bar ends. Every other look owns
@@ -175,6 +199,7 @@ Item {
             y: root.compactSurface ? -root.drawRect.y : 0
             width: Math.max(1, root.screen ? root.screen.width : win.width)
             height: Math.max(1, root.screen ? root.screen.height : win.height)
+            opacity: root.reveal
             Repeater {
                 id: rep
                 model: Config.count

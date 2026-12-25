@@ -117,7 +117,7 @@ PanelWindow {
         onTriggered: historyFile.reload()
     }
 
-    visible: root.open || card.opacity > 0.001
+    visible: root.open
 
     readonly property int barOffset: (Services.BarConfig.height || 44) + Services.BarConfig.gapTop + 8
 

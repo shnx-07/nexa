@@ -66,11 +66,21 @@ Item {
     readonly property bool animating: motion.sourceSounding || motion.activity > 0.02
         || (motion.wantIdleWave ? !motion.idleSettled : motion.maxLevel > 0.004)
 
+    // --- ping-pong reusable buffers (zero per-frame GC allocations) --------
+    property var _outA: []
+    property var _outB: []
+    property var _velA: []
+    property var _velB: []
+    property var _pkA: []
+    property var _pkB: []
+    property bool _flip: false
+
     function rawLevel(i) {
         var l = Spectrum.levels;
         var s = SpectrumMath.srcIndex(i, motion.bands, motion.cfg.mirror);
         var v = (l && s < l.length) ? l[s] : 0;
-        return Math.min(1, Math.pow(v, 0.72) * motion.cfg.gain);
+        // Bars are already threshold/gamma curved in Rust (nexad visualizer stream)
+        return Math.min(1, v * motion.cfg.gain);
     }
     function idleLevel(i) {
         return 0.012 + 0.02 * (0.5 + 0.5 * Math.sin(
@@ -79,16 +89,14 @@ Item {
 
     FrameAnimation {
         id: ticker
-        running: motion.active && Config.enabled && motion.animating
+        running: motion.active && motion.animating
         property real accum: 0
         readonly property real targetFps: motion.sourceSounding ? motion.fps : Math.max(20, motion.fps / 2)
         onRunningChanged: if (!ticker.running) ticker.accum = 0;
         onTriggered: {
             var dt = Math.min(0.05, Math.max(0.001, frameTime));
-            // When user picks >= 60 fps and audio is active, step every VSync frame for silk-smooth motion
-            if (ticker.targetFps >= 60 && motion.sourceSounding) {
-                if (motion.govOn)
-                    motion.governor(dt, 1 / ticker.targetFps);
+            // Always run every VSync frame when fps >= 60 and audio is sounding
+            if (Config.fps >= 60 && motion.sourceSounding) {
                 motion.tick(dt);
                 return;
             }
@@ -145,47 +153,50 @@ Item {
         var prev = motion.levels;
         var velPrev = motion.velocities;
         var idleAmt = motion.wantIdleWave ? (1 - motion.activity) : 0;
-        var sdt = Math.min(dt, 0.033);
         var sm = Math.max(0, Math.min(1, motion.cfg.smoothing));
-        var attackStiff = 440 - 160 * sm;
-        var decayStiff = 260 - 110 * sm;
-        var damping = 15.5 + 10.5 * sm;
-        var out = new Array(n);
-        var vOut = new Array(n);
+        // Silky exponential glide matching BarsWaveform/ShaderVisualizer (no bounce/overshoot jitter)
+        var dtRatio = Math.min(3.0, Math.max(0.1, dt / 0.016667));
+        var riseBase = 0.56 - 0.24 * sm;   // ~0.44 at default smoothing 0.5
+        var fallBase = 0.26 - 0.14 * sm;   // ~0.19 at default smoothing 0.5
+        var r = 1.0 - Math.pow(1.0 - riseBase, dtRatio);
+        var f = 1.0 - Math.pow(1.0 - fallBase, dtRatio);
+        motion._flip = !motion._flip;
+        var out = motion._flip ? motion._outA : motion._outB;
+        if (!out || out.length !== n) {
+            out = new Array(n).fill(0);
+            if (motion._flip) motion._outA = out;
+            else motion._outB = out;
+        }
         var mx = 0;
         var maxDelta = 0;
         for (var i = 0; i < n; i++) {
             var target = motion.activity * motion.rawLevel(i) + idleAmt * motion.idleLevel(i);
             var cur = (prev && i < prev.length) ? prev[i] : 0;
-            var v = (velPrev && i < velPrev.length) ? velPrev[i] : 0;
-            var stiff = target > cur ? attackStiff : decayStiff;
-            v += (target - cur) * stiff * sdt;
-            v *= Math.exp(-damping * sdt);
-            var next = cur + v * sdt;
-            if (next < 0) {
-                next = 0;
-                if (v < 0) v = -v * 0.28;
-            } else if (next > 1.15) {
-                next = 1.15;
-                if (v > 0) v = 0;
+            var diff = target - cur;
+            var next;
+            if (diff > 0.0002 || diff < -0.0002) {
+                next = cur + diff * (diff > 0 ? r : f);
+            } else {
+                next = target;
             }
-            if (next <= 0.0005 && target <= 0.0005) {
-                next = 0;
-                v = 0;
-            }
+            if (next < 0) next = 0;
+            else if (next > 1) next = 1;
             out[i] = next;
-            vOut[i] = v;
-            maxDelta = Math.max(maxDelta, Math.abs(next - target));
-            if (next > mx)
-                mx = next;
+            var ad = Math.abs(next - target);
+            if (ad > maxDelta) maxDelta = ad;
+            if (next > mx) mx = next;
         }
-        motion.velocities = vOut;
         motion.levels = out;
         motion.maxLevel = mx;
 
         if (motion.wantPeaks) {
             var pk = motion.peaks;
-            var np = new Array(n);
+            var np = motion._flip ? motion._pkA : motion._pkB;
+            if (!np || np.length !== n) {
+                np = new Array(n).fill(0);
+                if (motion._flip) motion._pkA = np;
+                else motion._pkB = np;
+            }
             for (var p = 0; p < n; p++) {
                 var pc = (pk && p < pk.length) ? pk[p] - dt * 0.5 : 0;
                 np[p] = out[p] > pc ? out[p] : Math.max(0, pc);

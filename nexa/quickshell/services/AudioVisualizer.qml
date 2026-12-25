@@ -21,6 +21,7 @@ Singleton {
     property real mid: 0.0
     property real treble: 0.0
     property bool isBeat: false
+    property real auraEnergy: 0.0
 
     // Category 2: Waveform / Rail (for Top Bar Horizon Rail & Simple Line)
     property real waveAmplitude: 0.0
@@ -37,7 +38,7 @@ Singleton {
     // Signal emitted on every audio frame tick
     signal frameTick()
 
-    // Active state: stream runs continuously with 0% CPU idle management handled in visualizer.rs
+    // Active state: stream runs continuously while playing with 1500ms track-switch grace period
     property bool activeRequest: false
     readonly property bool isMediaPlaying: Services.Media.isPlaying || activeRequest
 
@@ -54,12 +55,25 @@ Singleton {
         }
     }
 
+    Timer {
+        id: stopGraceTimer
+        interval: 1500
+        repeat: false
+        onTriggered: {
+            if (!root.isMediaPlaying) {
+                if (streamProcess.running) streamProcess.running = false;
+                root.reset();
+            }
+        }
+    }
+
     function reset() {
         root.energy = 0.0;
         root.bass = 0.0;
         root.mid = 0.0;
         root.treble = 0.0;
         root.isBeat = false;
+        root.auraEnergy = 0.0;
         root.waveAmplitude = 0.0;
         root.speedMultiplier = 1.0;
         root.bars = [
@@ -73,10 +87,10 @@ Singleton {
 
     onIsMediaPlayingChanged: {
         if (root.isMediaPlaying) {
+            stopGraceTimer.stop();
             if (!streamProcess.running) streamProcess.running = true;
         } else {
-            if (streamProcess.running) streamProcess.running = false;
-            root.reset();
+            stopGraceTimer.restart();
         }
     }
 
@@ -103,6 +117,7 @@ Singleton {
                     root.mid = frame.mid !== undefined ? Number(frame.mid) : 0.0;
                     root.treble = frame.treble !== undefined ? Number(frame.treble) : 0.0;
                     root.isBeat = !!frame.is_beat;
+                    root.auraEnergy = frame.aura_energy !== undefined ? Number(frame.aura_energy) : root.bass;
                     root.waveAmplitude = frame.amp !== undefined ? Number(frame.amp) : 0.0;
                     root.speedMultiplier = frame.speed !== undefined ? Number(frame.speed) : 1.0;
                     if (frame.bars && Array.isArray(frame.bars)) {
