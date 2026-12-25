@@ -11,6 +11,11 @@ Singleton {
     property string location: ""
     property var current: null
     property var hourly: []
+    property var daily: []
+    property string sunrise: "06:30"
+    property string sunset: "18:00"
+    property int sunriseMins: 6 * 60 + 30
+    property int sunsetMins: 18 * 60
 
     readonly property bool available: status === "loaded" && current !== null
     readonly property string condition: current ? Model.labelFor(current.code) : ""
@@ -37,8 +42,8 @@ Singleton {
             "bash", "-c",
             "cfg=\"$HOME/.config/nexa/config/weather.json\"; " +
             "if [ -f \"$cfg\" ]; then " +
-            "  lat=$(jq -r '.lat // empty' \"$cfg\" 2>/dev/null); " +
-            "  lon=$(jq -r '.lon // empty' \"$cfg\" 2>/dev/null); " +
+            "  lat=$(jq -r '.lat // .latitude // empty' \"$cfg\" 2>/dev/null); " +
+            "  lon=$(jq -r '.lon // .longitude // empty' \"$cfg\" 2>/dev/null); " +
             "  city=$(jq -r '.city // empty' \"$cfg\" 2>/dev/null); " +
             "fi; " +
             "if [ -z \"$lat\" ] || [ -z \"$lon\" ]; then " +
@@ -50,7 +55,7 @@ Singleton {
             "  fi; " +
             "fi; " +
             "[ -z \"$lat\" ] && lat='28.6139' && lon='77.2090' && city='Delhi'; " +
-            "wx=$(curl -fsSL --max-time 8 \"https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability&forecast_days=2&timezone=auto\" 2>/dev/null); " +
+            "wx=$(curl -fsSL --max-time 8 \"https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,precipitation_probability,wind_speed_10m,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max&forecast_days=5&timezone=auto\" 2>/dev/null); " +
             "printf '%s\\n%s' \"$city\" \"$wx\""
         ]
         stdout: StdioCollector {
@@ -70,6 +75,11 @@ Singleton {
                         root.location = res.location;
                         root.current = res.current;
                         root.hourly = res.hourly;
+                        root.daily = res.daily;
+                        root.sunrise = res.sunrise;
+                        root.sunset = res.sunset;
+                        root.sunriseMins = res.sunriseMins;
+                        root.sunsetMins = res.sunsetMins;
                         root.status = "loaded";
                     } else {
                         root.status = "error";
