@@ -27,7 +27,7 @@ Column {
 
     readonly property string shownProvider: pendingProvider !== "" ? pendingProvider : currentProvider
 
-    readonly property string dnsScript: Quickshell.env("HOME") + "/.config/nexa/scripts/nexa-dns"
+    readonly property string nexadBin: Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
 
     function refresh() {
         dnsGetProc.running = false
@@ -46,7 +46,7 @@ Column {
         currentProvider = provider
         busy = true
 
-        let cmd = [dnsScript, "set", provider]
+        let cmd = [nexadBin, "network", "dns", "set", provider]
         if (servers && servers.length > 0) {
             cmd.push(servers.join(","))
         }
@@ -67,7 +67,7 @@ Column {
 
     Process {
         id: dnsGetProc
-        command: [section.dnsScript, "get"]
+        command: [section.nexadBin, "network", "dns", "get"]
         running: true
         stdout: StdioCollector {
             onStreamFinished: {

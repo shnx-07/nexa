@@ -17,7 +17,7 @@ Item {
 
     signal requestClose()
 
-    readonly property string nexaDnsScript: Quickshell.env("HOME") + "/.config/nexa/scripts/nexa-dns"
+    readonly property string nexadBin: Quickshell.env("HOME") + "/.config/nexa/rust/target/release/nexad"
     readonly property string nexaKillScript: Quickshell.env("HOME") + "/.config/nexa/scripts/nexa-kill"
 
     function rad(n) {
@@ -122,7 +122,7 @@ Item {
 
     Process {
         id: dnsGetProc
-        command: [root.nexaDnsScript, "get"]
+        command: [root.nexadBin, "network", "dns", "get"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const raw = this.text.trim()
@@ -168,7 +168,7 @@ Item {
         root.dnsBusy = true
         root.dnsError = ""
         root.dnsProvider = provider
-        let args = [root.nexaDnsScript, "set", provider.toLowerCase()]
+        let args = [root.nexadBin, "network", "dns", "set", provider.toLowerCase()]
         if (provider.toLowerCase() === "custom" && customIp) {
             args.push(customIp)
         }
@@ -648,7 +648,6 @@ Item {
 
                             CloudflareSpeedTest {
                                 id: speedTester
-                                online: Networking.wifiEnabled
                             }
 
                             Column {
@@ -679,11 +678,17 @@ Item {
                                         StyledText {
                                             text: speedTester.running 
                                                 ? "Measuring throughput across Cloudflare Edge (" + speedTester.phase.toUpperCase() + ")…"
-                                                : (speedTester.edgeCode !== "" 
-                                                    ? "Connected to Cloudflare Edge · " + speedTester.edgeCode + " " + speedTester.countryCode
-                                                    : "Benchmark latency, download and upload throughput directly via Cloudflare Edge")
+                                                : (speedTester.phase === "error" || speedTester.phase === "timeout" || speedTester.phase === "offline"
+                                                    ? (speedTester.errorText !== "" ? speedTester.errorText : "Speed test failed")
+                                                    : (speedTester.edgeCode !== "" 
+                                                        ? "Connected to Cloudflare Edge · " + speedTester.edgeCode + " " + speedTester.countryCode
+                                                        : "Benchmark latency, download and upload throughput directly via Cloudflare Edge"))
                                             font.pixelSize: 11
-                                            color: speedTester.running ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                            color: speedTester.running
+                                                ? NexaUI.NexaColors.primary
+                                                : ((speedTester.phase === "error" || speedTester.phase === "timeout" || speedTester.phase === "offline")
+                                                    ? NexaUI.NexaColors.error
+                                                    : NexaUI.NexaColors.mutedText)
                                         }
                                     }
 

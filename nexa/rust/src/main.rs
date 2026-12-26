@@ -494,6 +494,20 @@ fn main() {
                 }
                 return;
             }
+            if args[2] == "dns" {
+                if let Err(e) = hardware::dns::handle(&args[3..]) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+                return;
+            }
+            if args[2] == "speedtest" {
+                if let Err(e) = hardware::speedtest::handle(&args[3..]) {
+                    println!("{}", serde_json::json!({ "phase": "error", "error": e }));
+                    std::process::exit(1);
+                }
+                return;
+            }
             if args.len() < 4 {
                 print_usage();
                 return;
@@ -642,28 +656,6 @@ fn main() {
                     }
                     _ => print_usage(),
                 },
-                "dns" => {
-                    let script = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
-                        .join(".config").join("nexa").join("scripts").join("nexa-dns");
-                    let mut cmd = std::process::Command::new(script);
-                    if args.len() > 3 {
-                        cmd.args(&args[3..]);
-                    }
-                    if let Ok(output) = cmd.output() {
-                        print!("{}", String::from_utf8_lossy(&output.stdout));
-                    }
-                }
-                "speedtest" => {
-                    let script = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
-                        .join(".config").join("nexa").join("scripts").join("nexa-speedtest");
-                    let mut cmd = std::process::Command::new(script);
-                    if args.len() > 3 {
-                        cmd.args(&args[3..]);
-                    }
-                    if let Ok(output) = cmd.output() {
-                        print!("{}", String::from_utf8_lossy(&output.stdout));
-                    }
-                }
                 "isolate" => {
                     let sub = args.get(3).map(|s| s.as_str()).unwrap_or("status");
                     match sub {

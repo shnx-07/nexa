@@ -436,10 +436,24 @@ if hl.plugin and hl.plugin.hyprglass then
 			preset = user_nexa_preset,
 			mask_threshold = 0.03,
 		})
+		hg.layer("nexa-launcher", {
+			preset = user_nexa_preset,
+			mask_threshold = 0.03,
+		})
+		hg.layer("nexa-controls", {
+			preset = user_nexa_preset,
+			mask_threshold = 0.03,
+		})
 	else
 		-- In solid color mode, exclude Quickshell from HyprGlass refraction
 		-- so corner anti-aliasing does not refract or reflect light from windows below
 		hg.layer("quickshell", {
+			exclude = true,
+		})
+		hg.layer("nexa-launcher", {
+			exclude = true,
+		})
+		hg.layer("nexa-controls", {
 			exclude = true,
 		})
 	end
@@ -452,9 +466,6 @@ if hl.plugin and hl.plugin.hyprglass then
 		exclude = true,
 	})
 	hg.layer("nexa-visualizer", {
-		exclude = true,
-	})
-	hg.layer("nexa-launcher", {
 		exclude = true,
 	})
 	hg.layer("nexa-workspace-switcher", {

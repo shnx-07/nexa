@@ -29,15 +29,15 @@ PanelWindow {
 
     visible: openState
 
-    // Crisp opaque Matugen palette tokens (harmonizes across all Light & Dark themes)
-    readonly property color panelBg: NexaUI.MatugenColors.surface
-    readonly property color cardBg: NexaUI.MatugenColors.surfaceContainerLow
-    readonly property color elevatedBg: NexaUI.MatugenColors.surfaceContainer
-    readonly property color highestBg: NexaUI.MatugenColors.surfaceContainerHigh
+    // Dynamic Matugen palette tokens (opaque in solid mode, translucent in Glass Transparency mode)
+    readonly property color panelBg: NexaUI.NexaColors.surface
+    readonly property color cardBg: NexaUI.NexaColors.surfaceContainerLow
+    readonly property color elevatedBg: NexaUI.NexaColors.surfaceContainer
+    readonly property color highestBg: NexaUI.NexaColors.surfaceContainerHigh
     readonly property color fgText: NexaUI.MatugenColors.on_surface
     readonly property color fgMuted: NexaUI.MatugenColors.on_surface_variant
-    readonly property color hairline: NexaUI.NexaColors.alpha(NexaUI.MatugenColors.on_surface, 0.08)
-    readonly property color hairlineStrong: NexaUI.NexaColors.alpha(NexaUI.MatugenColors.on_surface, 0.14)
+    readonly property color hairline: NexaUI.NexaColors.borderSubtle
+    readonly property color hairlineStrong: NexaUI.NexaColors.border
 
     function rad(n) {
         if (!NexaUI || !NexaUI.NexaTokens || NexaUI.NexaTokens.nexaRounding === 0) return 0
@@ -1087,8 +1087,8 @@ PanelWindow {
 
         radius: root.rad(18)
         color: root.panelBg
-        border.width: 1
-        border.color: root.hairlineStrong
+        border.width: NexaUI.NexaTokens.borderThin
+        border.color: NexaUI.NexaColors.activeBorder
         clip: true
 
         NexaUI.NexaShaderSubstrate {

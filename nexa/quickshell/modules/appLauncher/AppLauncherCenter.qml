@@ -68,19 +68,20 @@ PanelWindow {
         anchors.centerIn: parent
         width: Math.min(860, parent.width - 48)
         height: Math.min(580, parent.height - 80)
-        radius: NexaUI.NexaTokens.nexaRounding > 0
-            ? Math.max(16, NexaUI.NexaTokens.nexaRounding)
-            : 0
-        color: NexaUI.MatugenColors.surface
-        border.width: 1
-        border.color: NexaUI.NexaColors.alpha(NexaUI.MatugenColors.on_surface, 0.14)
+        radius: NexaUI.NexaTokens.nexaRounding === 0
+            ? 0
+            : Math.max(0, Math.round(18 * (NexaUI.NexaTokens.nexaRounding / 10.0)))
+        color: NexaUI.NexaColors.surface
+        border.width: NexaUI.NexaTokens.borderThin
+        border.color: NexaUI.NexaColors.activeBorder
         clip: true
         opacity: root.reveal
         scale: 0.96 + 0.04 * root.reveal
 
         NexaUI.NexaShaderSubstrate {
             anchors.fill: parent
-            radius: parent.radius
+            anchors.margins: launcherFrame.border.width
+            radius: Math.max(0, launcherFrame.radius - launcherFrame.border.width)
         }
 
         // Prevent clicks inside card from propagating to click-outside catcher
@@ -92,19 +93,11 @@ PanelWindow {
         AppLauncherIsland {
             id: launcherView
             anchors.fill: parent
+            anchors.margins: launcherFrame.border.width
+            framed: true
+            frameRadius: Math.max(0, launcherFrame.radius - launcherFrame.border.width)
             visible: root.visible
             onRequestClose: root.closeLauncher()
-        }
-
-        // Subtle outer specular rim
-        Rectangle {
-            anchors.fill: parent
-            radius: launcherFrame.radius
-            color: "transparent"
-            border.width: 1
-            border.color: NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.22)
-            enabled: false
-            z: 50
         }
     }
 }

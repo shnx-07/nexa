@@ -15,6 +15,8 @@ Item {
     signal requestOpen()
 
     property bool loading: false
+    property bool framed: false
+    property int frameRadius: 0
 
     // "grid" (4-column modern vertical tiles) | "list" (2-column sleek Raycast rows)
     property string viewMode: "grid"
@@ -42,18 +44,20 @@ Item {
         && NexaUI.NexaOptics.activeShader !== "none"
         && NexaUI.NexaOptics.activeShaderFile !== ""
 
-    // Crisp opaque Matugen tokens when shader is off; translucent when Shaders & Glass is active
-    readonly property color canvasBg: shaderOn ? "transparent" : NexaUI.MatugenColors.surface
+    // Dynamic Matugen tokens: translucent in Glass Transparency / Shader mode, opaque otherwise
+    readonly property bool glassOn: NexaUI.NexaOptics.glassMode
+    readonly property color canvasBg: (shaderOn || glassOn || framed) ? "transparent" : NexaUI.NexaColors.surface
     readonly property color railBg: shaderOn
         ? NexaUI.NexaColors.alpha(NexaUI.MatugenColors.surfaceContainerLow, 0.35)
-        : NexaUI.MatugenColors.surfaceContainerLow
-    readonly property color pedestalBg: NexaUI.MatugenColors.surfaceContainer
+        : NexaUI.NexaColors.surfaceContainerLow
+    readonly property color pedestalBg: NexaUI.NexaColors.surfaceContainer
     readonly property color fgText: NexaUI.MatugenColors.on_surface
     readonly property color fgMuted: NexaUI.MatugenColors.on_surface_variant
-    readonly property color hairline: NexaUI.NexaColors.alpha(NexaUI.MatugenColors.on_surface, 0.08)
+    readonly property color hairline: NexaUI.NexaColors.borderSubtle
 
     function rad(px) {
-        return NexaUI.NexaTokens.nexaRounding === 0 ? 0 : px
+        if (!NexaUI || !NexaUI.NexaTokens || NexaUI.NexaTokens.nexaRounding === 0) return 0
+        return Math.max(0, Math.round(px * (NexaUI.NexaTokens.nexaRounding / 10.0)))
     }
 
     Timer {
@@ -372,6 +376,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
+        radius: root.frameRadius
         color: root.canvasBg
 
         ColumnLayout {
@@ -900,7 +905,7 @@ Item {
                                     visible: root.viewMode === "grid" && appItem.isPinned
                                     width: 18
                                     height: 18
-                                    radius: 9
+                                    radius: root.rad(9)
                                     anchors.top: parent.top
                                     anchors.right: parent.right
                                     anchors.topMargin: 6
@@ -1060,6 +1065,8 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 38
+                bottomLeftRadius: root.frameRadius
+                bottomRightRadius: root.frameRadius
                 color: root.railBg
 
                 RowLayout {

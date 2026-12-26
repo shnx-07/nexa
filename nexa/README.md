@@ -224,7 +224,7 @@ nexad wallpaper slideshow next
 │       ├── services/        # search.rs (Omnibar + Frecency), appLauncher.rs, clipboard.rs, notifications, weather
 │       ├── decorations/     # constellation_rail backend state & config
 │       └── wallpaper/       # list, preview/thumbnail worker, layout, transition, apply & slideshow
-├── scripts/                 # Helper utilities (nexa-eq, nexa-dns, nexa-speedtest, nexa-bt-audio, nexa-avatar.sh, etc.)
+├── scripts/                 # Helper utilities (nexa-eq, nexa-bt-audio, nexa-avatar.sh, etc.)
 └── sddm/                    # SDDM QML shim & bundled login themes
 ```
 

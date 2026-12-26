@@ -528,7 +528,7 @@ PanelWindow {
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: speedTester.running || speedTester.phase === "success"
+                            visible: speedTester.running || speedTester.phase === "success" || speedTester.phase === "error" || speedTester.phase === "timeout"
                             text: {
                                 if (speedTester.running) {
                                     return speedTester.phase + "…"
@@ -536,9 +536,15 @@ PanelWindow {
                                 if (speedTester.phase === "success") {
                                     return Math.round(speedTester.downloadMbps) + "M ↓  " + Math.round(speedTester.uploadMbps) + "M ↑"
                                 }
+                                if (speedTester.phase === "timeout") {
+                                    return "timeout"
+                                }
+                                if (speedTester.phase === "error") {
+                                    return "failed"
+                                }
                                 return ""
                             }
-                            color: root.seal
+                            color: (speedTester.phase === "error" || speedTester.phase === "timeout") ? NexaUI.NexaColors.error : root.seal
                             font.family: root.mono
                             font.pixelSize: 9
                         }
