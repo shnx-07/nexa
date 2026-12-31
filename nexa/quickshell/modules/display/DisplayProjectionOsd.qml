@@ -140,18 +140,26 @@ PanelWindow {
         }
 
         Rectangle {
+            id: osdCard
             anchors.centerIn: parent
-            width: 390
+            width: 396
             height: cardCol.implicitHeight + 36
-            radius: 16
-            color: Qt.rgba(NexaUI.NexaColors.surface.r, NexaUI.NexaColors.surface.g, NexaUI.NexaColors.surface.b, 0.96)
-            border.width: 1
-            border.color: NexaUI.NexaColors.border
+            radius: NexaUI.NexaTokens.radiusLg
+            color: NexaUI.NexaColors.surface
+            border.width: NexaUI.NexaTokens.borderThin
+            border.color: NexaUI.NexaColors.activeBorder
             clip: true
+
+            NexaUI.NexaShadow {
+                targetItem: osdCard
+                elevation: 3
+                spread: 0.14
+            }
 
             NexaUI.NexaShaderSubstrate {
                 anchors.fill: parent
-                radius: parent.radius
+                anchors.margins: osdCard.border.width
+                radius: Math.max(0, osdCard.radius - osdCard.border.width)
             }
 
             MouseArea {
@@ -197,12 +205,14 @@ PanelWindow {
 
                         width: cardCol.width
                         height: 58
-                        radius: 10
+                        radius: NexaUI.NexaTokens.radiusMd
                         color: isSel
-                            ? Qt.rgba(NexaUI.NexaColors.primary.r, NexaUI.NexaColors.primary.g, NexaUI.NexaColors.primary.b, 0.16)
-                            : (rowHov.containsMouse ? NexaUI.NexaColors.hover : "transparent")
+                            ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16)
+                            : (rowHov.containsMouse ? NexaUI.NexaColors.surfaceContainerHigh : NexaUI.NexaColors.surfaceContainer)
                         border.width: 1
                         border.color: isSel ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+                        Behavior on color { ColorAnimation { duration: NexaUI.NexaMotion.durationInstant } }
+                        Behavior on border.color { ColorAnimation { duration: NexaUI.NexaMotion.durationInstant } }
 
                         RowLayout {
                             anchors.fill: parent
