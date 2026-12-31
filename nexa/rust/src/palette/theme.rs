@@ -738,7 +738,7 @@ fn replace_qt_font_line(line: &str, key: &str, family: &str, pt_size: i32, fallb
         return line.to_string();
     }
     let val = line[prefix.len()..].trim().trim_matches('"');
-    let mut parts: Vec<&str> = val.split(',').collect();
+    let parts: Vec<&str> = val.split(',').collect();
     if parts.len() >= 2 {
         let tail = parts[2..].join(",");
         format!("{key}=\"{family},{pt_size},{tail}\"")

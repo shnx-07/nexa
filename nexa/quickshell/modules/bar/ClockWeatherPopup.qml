@@ -803,6 +803,7 @@ PanelWindow {
                             var cx = width / 2;
                             var cy = height - 28;
                             var r = arcBox.arcRadius;
+                            if (width <= 0 || height <= 0 || r <= 2) return;
                             var startA = Math.PI;
                             var endA = 2 * Math.PI;
                             var prog = dash.sunProgress;
