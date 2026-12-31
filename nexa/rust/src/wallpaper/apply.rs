@@ -265,7 +265,7 @@ pub fn apply_desktop(
     opt_restore: bool,
     opt_no_theme: bool,
 ) -> Result<(), String> {
-    apply_desktop_inner(path, monitor, opt_restore, opt_no_theme, false)
+    apply_desktop_inner(path, monitor, opt_restore, opt_no_theme, false, None)
 }
 
 pub fn apply_desktop_force(
@@ -274,7 +274,7 @@ pub fn apply_desktop_force(
     opt_restore: bool,
     opt_no_theme: bool,
 ) -> Result<(), String> {
-    apply_desktop_inner(path, monitor, opt_restore, opt_no_theme, true)
+    apply_desktop_inner(path, monitor, opt_restore, opt_no_theme, true, None)
 }
 
 fn apply_desktop_inner(
@@ -283,6 +283,7 @@ fn apply_desktop_inner(
     opt_restore: bool,
     opt_no_theme: bool,
     force_reapply: bool,
+    replace_all_override: Option<bool>,
 ) -> Result<(), String> {
     let resolved_path = if path == "next" || path == "shuffle" || path == "random" {
         resolve_shuffle(None).ok_or_else(|| "No wallpapers found for shuffle/next".to_string())?
@@ -350,7 +351,7 @@ fn apply_desktop_inner(
         kind
     };
 
-    super::transition::apply_with_handshake(
+    super::transition::apply_with_handshake_opts(
         &engine_path,
         engine_kind,
         monitor_target,
@@ -358,6 +359,7 @@ fn apply_desktop_inner(
         prev_thumb.as_deref(),
         target_thumb.as_deref(),
         opt_restore,
+        replace_all_override,
     )?;
 
     // Persist per-monitor EDID wallpaper memory in `~/.config/nexa/display.json`
@@ -622,8 +624,15 @@ pub fn restore_desktop() -> Result<(), String> {
                 }
 
                 let mut last_err = None;
-                for (out_name, wp_path, _) in assignments {
-                    if let Err(e) = apply_desktop(&wp_path, Some(out_name), true, true) {
+                for (idx, (out_name, wp_path, _)) in assignments.into_iter().enumerate() {
+                    if let Err(e) = apply_desktop_inner(
+                        &wp_path,
+                        Some(out_name),
+                        true,
+                        true,
+                        false,
+                        Some(idx == 0),
+                    ) {
                         last_err = Some(e);
                     }
                 }

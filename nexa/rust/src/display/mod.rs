@@ -472,7 +472,7 @@ pub fn run_cli(args: &[String]) -> i32 {
             let home = std::env::var("HOME").unwrap_or_else(|_| "/home/shnx".to_string());
             let qs_path = format!("{home}/.config/nexa/quickshell");
             let status = std::process::Command::new("qs")
-                .args(["-p", &qs_path, "ipc", "call", "displayIdentify", "show"])
+                .args(["-p", &qs_path, "ipc", "call", "displayIdentify", "toggle"])
                 .status();
             match status {
                 Ok(s) if s.success() => 0,
@@ -631,7 +631,28 @@ where
 fn capture_info(config_path: &std::path::Path) -> Result<Value, DisplayError> {
     let store = DisplayConfigStore::load_from_path(config_path).unwrap_or_default();
     let snapshot = backend::capture_snapshot_auto()?;
-    let (current_mode, direction) = store.resolve_desired_mode(&snapshot);
+    let (saved_mode, direction) = store.resolve_desired_mode(&snapshot);
+    let any_mirror_live = snapshot
+        .monitors
+        .iter()
+        .any(|m| m.enabled_in_compositor && m.mirror_of.is_some());
+    let has_int_live = snapshot.monitors.iter().any(|m| {
+        m.enabled_in_compositor && m.connector_type == ConnectorType::Internal
+    });
+    let has_ext_live = snapshot.monitors.iter().any(|m| {
+        m.enabled_in_compositor && m.connector_type == ConnectorType::External
+    });
+    let current_mode = if any_mirror_live {
+        ProjectionMode::Mirror
+    } else if has_int_live && has_ext_live {
+        ProjectionMode::Extend
+    } else if has_ext_live {
+        ProjectionMode::ExternalOnly
+    } else if has_int_live {
+        ProjectionMode::InternalOnly
+    } else {
+        saved_mode
+    };
     let topo_key = DisplayConfigStore::compute_topology_key(&snapshot);
     let saved_profile = store.topology_profiles.get(&topo_key);
     let wallpaper_cfg = crate::wallpaper::settings::load_settings();

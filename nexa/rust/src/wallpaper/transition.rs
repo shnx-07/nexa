@@ -125,9 +125,53 @@ fn inspect_rotation_state(target: &str) -> (bool, Vec<(String, bool)>) {
     }
 }
 
-/// Orchestrates wallpaper transitions via `skwd-paper-v2` with per-output isolation
-/// and rotated (`90°`/`270°`) monitor crash protection.
+/// Inspects `skwd-paper-v2 status` to see if an active wildcard (`"*"`) assignment
+/// is blocking per-monitor `apply` calls. Returns `Some((path, kind))` if found.
+fn active_wildcard_source() -> Option<(String, String)> {
+    let out = Command::new("skwd-paper-v2").arg("status").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let assignments = val.get("result")?.get("assignments")?.as_array()?;
+    for a in assignments {
+        let outputs = a.get("outputs")?.as_array()?;
+        let is_wild = outputs.iter().any(|o| o.as_str() == Some("*"));
+        if is_wild {
+            let src = a.get("source")?;
+            let path = src.get("path")?.as_str()?.to_string();
+            let kind = src.get("kind").and_then(|k| k.as_str()).unwrap_or("static").to_string();
+            return Some((path, kind));
+        }
+    }
+    None
+}
+
+/// Orchestrates wallpaper transitions via `skwd-paper-v2` with per-output isolation,
+/// wildcard-to-per-monitor auto-split, and rotated (`90°`/`270°`) monitor crash protection.
 pub fn apply_with_handshake(
+    target_path: &Path,
+    target_kind: &str,
+    monitor_target: &str,
+    prev_kind: &str,
+    prev_thumb: Option<&Path>,
+    target_thumb: Option<&Path>,
+    is_restore: bool,
+) -> Result<(), String> {
+    apply_with_handshake_opts(
+        target_path,
+        target_kind,
+        monitor_target,
+        prev_kind,
+        prev_thumb,
+        target_thumb,
+        is_restore,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn apply_with_handshake_opts(
     target_path: &Path,
     target_kind: &str,
     monitor_target: &str,
@@ -135,6 +179,7 @@ pub fn apply_with_handshake(
     _prev_thumb: Option<&Path>,
     target_thumb: Option<&Path>,
     is_restore: bool,
+    replace_all_override: Option<bool>,
 ) -> Result<(), String> {
     let _ = Command::new("pkill").arg("-x").arg("mpvpaper").status();
     let _ = Command::new("pkill").arg("-x").arg("awww-daemon").status();
@@ -157,7 +202,7 @@ pub fn apply_with_handshake(
     // dispatch per-output so landscape monitors enjoy GPU shader transitions while rotated
     // portrait monitors use the safe `wl_shm` static/direct path without Vulkan extent crashes!
     if target == "*" && target_has_rotated && active_outputs.len() > 1 {
-        for (out_name, is_rot) in &active_outputs {
+        for (idx, (out_name, is_rot)) in active_outputs.iter().enumerate() {
             apply_single_target(
                 out_name,
                 target_path,
@@ -165,11 +210,48 @@ pub fn apply_with_handshake(
                 target_thumb,
                 is_restore || *is_rot,
                 *is_rot,
-                false,
+                idx == 0,
                 &cfg,
             )?;
         }
         return Ok(());
+    }
+
+    // CRITICAL SKWD-PAPER-V2 FIX:
+    // `skwd-paper-v2` rejects per-monitor `apply` when an active wildcard (`*`) assignment exists
+    // (`apply_rejected: an active wildcard assignment requires replace_all`).
+    // Split the wildcard cleanly into explicit per-monitor assignments first so the other
+    // monitor keeps its wallpaper untouched while `target` receives the new wallpaper!
+    let mut replace_all = replace_all_override.unwrap_or(target == "*");
+    if target != "*" && replace_all_override.is_none() {
+        if let Some((wild_path, wild_kind)) = active_wildcard_source() {
+            let others: Vec<&(String, bool)> = active_outputs
+                .iter()
+                .filter(|(name, _)| name != target)
+                .collect();
+            if others.is_empty() {
+                replace_all = true;
+            } else {
+                let wild_skwd_kind = match wild_kind.as_str() {
+                    "video" => "video",
+                    "we" => "we",
+                    _ => "image",
+                };
+                for (idx, (other_name, other_rot)) in others.iter().enumerate() {
+                    let _ = apply_single_target(
+                        other_name,
+                        Path::new(&wild_path),
+                        wild_skwd_kind,
+                        None,
+                        true,
+                        *other_rot,
+                        idx == 0,
+                        &cfg,
+                    );
+                }
+                replace_all = false;
+            }
+        }
     }
 
     apply_single_target(
@@ -179,9 +261,36 @@ pub fn apply_with_handshake(
         target_thumb,
         is_restore || target_has_rotated,
         target_has_rotated,
-        target == "*",
+        replace_all,
         &cfg,
     )
+}
+
+fn run_skwd_with_busy_retry(args: &[String]) -> Result<bool, String> {
+    for attempt in 0..8 {
+        let out = Command::new("skwd-paper-v2")
+            .args(args)
+            .output()
+            .map_err(|e| format!("Failed to run skwd-paper-v2: {e}"))?;
+
+        if out.status.success() {
+            return Ok(true);
+        }
+
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let is_busy = stdout.contains("Paper apply is in progress")
+            || stderr.contains("Paper apply is in progress")
+            || stdout.contains("\"code\": \"busy\"")
+            || stdout.contains("\"code\":\"busy\"");
+
+        if is_busy && attempt < 7 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            continue;
+        }
+        return Ok(false);
+    }
+    Ok(false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -203,47 +312,30 @@ fn apply_single_target(
     let vol_norm = cfg.video_volume.min(100).to_string();
     let idle_str = cfg.idle_pause_seconds.to_string();
 
-    let mut cmd = Command::new("skwd-paper-v2");
-    cmd.arg("apply");
-    cmd.arg(target);
-    cmd.arg(target_path);
+    let mut args = vec![
+        "apply".to_string(),
+        target.to_string(),
+        target_path.to_string_lossy().to_string(),
+    ];
 
     match target_kind {
-        "image" => {
-            cmd.args(["--kind", "static"]);
-        }
-        "gif" | "video" => {
-            cmd.args(["--kind", "video"]);
-        }
-        "we" => {
-            cmd.args(["--kind", "we"]);
-        }
+        "image" => args.extend(["--kind".to_string(), "static".to_string()]),
+        "gif" | "video" => args.extend(["--kind".to_string(), "video".to_string()]),
+        "we" => args.extend(["--kind".to_string(), "we".to_string()]),
         _ => {}
     }
 
     // CRITICAL MULTIMONITOR FIX:
-    // Only pass `--replace-all` when targeting `*` (all screens)!
-    // Passing `--replace-all` on a single output (e.g. `HDMI-A-1`) stops all other monitors' wallpapers!
+    // Only pass `--replace-all` when targeting `*` (all screens) or splitting an active wildcard!
     if replace_all {
-        cmd.arg("--replace-all");
+        args.push("--replace-all".to_string());
     }
 
     let no_transition = skip_shader_transition
         || cfg.transition_duration_ms == 0
         || cfg.transition_effect.eq_ignore_ascii_case("none");
 
-    if no_transition {
-        cmd.args([
-            "--fill-mode",
-            fill_mode,
-            "--mute",
-            mute_str,
-            "--volume",
-            &vol_norm,
-            "--idle-seconds",
-            &idle_str,
-        ]);
-    } else {
+    if !no_transition {
         let engine = TransitionEngine::new();
         let chosen_effect = if cfg.transition_effect.eq_ignore_ascii_case("random")
             || cfg.transition_effect.is_empty()
@@ -253,28 +345,26 @@ fn apply_single_target(
             engine.build_effect(&cfg.transition_effect, 0).name
         };
         let dur_str = cfg.transition_duration_ms.clamp(50, 10_000).to_string();
-
-        cmd.args([
-            "--effect",
-            chosen_effect,
-            "--duration-ms",
-            &dur_str,
-            "--fill-mode",
-            fill_mode,
-            "--mute",
-            mute_str,
-            "--volume",
-            &vol_norm,
-            "--idle-seconds",
-            &idle_str,
+        args.extend([
+            "--effect".to_string(),
+            chosen_effect.to_string(),
+            "--duration-ms".to_string(),
+            dur_str,
         ]);
     }
 
-    let status = cmd
-        .status()
-        .map_err(|e| format!("Failed to run skwd-paper-v2: {e}"))?;
+    args.extend([
+        "--fill-mode".to_string(),
+        fill_mode.to_string(),
+        "--mute".to_string(),
+        mute_str.to_string(),
+        "--volume".to_string(),
+        vol_norm,
+        "--idle-seconds".to_string(),
+        idle_str,
+    ]);
 
-    if !status.success() {
+    if !run_skwd_with_busy_retry(&args)? {
         // Safe fallback: if a video/shader wallpaper failed on a rotated 90°/270° monitor,
         // fall back to rendering its static frame via `skwd-wall-still` (`wl_shm`) so it never crashes!
         let (fb_path, fb_kind) = if is_rotated_portrait && target_kind != "image" {
@@ -294,13 +384,21 @@ fn apply_single_target(
             )
         };
 
-        let mut fallback = Command::new("skwd-paper-v2");
-        fallback
-            .arg("apply")
-            .arg(target)
-            .arg(fb_path)
-            .args(["--kind", fb_kind, "--fill-mode", fill_mode, "--mute", mute_str]);
-        let _ = fallback.status();
+        let mut fb_args = vec![
+            "apply".to_string(),
+            target.to_string(),
+            fb_path.to_string_lossy().to_string(),
+            "--kind".to_string(),
+            fb_kind.to_string(),
+            "--fill-mode".to_string(),
+            fill_mode.to_string(),
+            "--mute".to_string(),
+            mute_str.to_string(),
+        ];
+        if replace_all {
+            fb_args.push("--replace-all".to_string());
+        }
+        let _ = run_skwd_with_busy_retry(&fb_args);
     }
 
     Ok(())

@@ -67,6 +67,26 @@ Item {
         return root.monCount > 0 && JSON.stringify(root.specsAll()) !== root.committed;
     }
 
+    function _cloneObj(src) {
+        var copy = {};
+        if (!src) return copy;
+        for (var k in src) {
+            if (Object.prototype.hasOwnProperty.call(src, k)) copy[k] = src[k];
+        }
+        return copy;
+    }
+
+    // Rebuilds draft array with fresh object identities so QML always emits selChanged()
+    // and every button, toggle, highlight, chip, and readout updates instantly.
+    function commitDraft() {
+        var next = [];
+        for (var i = 0; i < root.draft.length; i++) {
+            next.push(root._cloneObj(root.draft[i]));
+        }
+        root.draft = next;
+        root.tick++;
+    }
+
     function rad(n) {
         if (!NexaUI || !NexaUI.NexaTokens || NexaUI.NexaTokens.nexaRounding === 0) return 0;
         return Math.max(0, Math.round(n * (NexaUI.NexaTokens.nexaRounding / 10.0)));
@@ -128,7 +148,7 @@ Item {
     }
 
     function identifyDisplays() {
-        Quickshell.execDetached(["qs", "-p", root.qsRoot, "ipc", "call", "displayIdentify", "show"]);
+        Quickshell.execDetached(["qs", "-p", root.qsRoot, "ipc", "call", "displayIdentify", "toggle"]);
     }
 
     function openProjectionOsd() {
@@ -207,7 +227,7 @@ Item {
         root.sel.mode = chosen.spec;
         root.sel.isCustomMode = false;
         if (root.tidyGaps()) root.normalize();
-        root.tick++;
+        root.commitDraft();
     }
 
     function applyMaxHz() {
@@ -220,7 +240,7 @@ Item {
                 root.sel.height = pm.h;
                 root.sel.refresh = pm.rate;
                 root.sel.isCustomMode = false;
-                root.tick++;
+                root.commitDraft();
                 showToast("Selected maximum refresh rate: " + pm.w + "×" + pm.h + " @ " + Math.round(pm.rate) + "Hz");
                 return;
             }
@@ -230,7 +250,7 @@ Item {
             root.sel.mode = rates[0].spec;
             root.sel.refresh = rates[0].rate;
             root.sel.isCustomMode = false;
-            root.tick++;
+            root.commitDraft();
         }
     }
 
@@ -250,7 +270,7 @@ Item {
         root.sel.isCustomMode = true;
         root.showCustomModeDialog = false;
         if (root.tidyGaps()) root.normalize();
-        root.tick++;
+        root.commitDraft();
         showToast("Staged custom mode " + cw + "×" + ch + "@" + Math.round(chz) + "Hz (15s safety guard active)");
     }
 
@@ -292,16 +312,93 @@ Item {
         return (m.transform & 1) ? lw : lh;
     }
 
+    function displayPos(idx) {
+        if (idx < 0 || idx >= root.draft.length) return { "x": 0, "y": 0 };
+        var m = root.draft[idx];
+        if (!m.disabled) return { "x": m.x, "y": m.y };
+        // Place disabled monitors neatly to the right of active monitors so they never stack on (0,0)
+        var rightEdge = 0;
+        var anyEnabled = false;
+        for (var i = 0; i < root.draft.length; i++) {
+            var o = root.draft[i];
+            if (o.disabled) continue;
+            anyEnabled = true;
+            rightEdge = Math.max(rightEdge, o.x + root.footW(o));
+        }
+        var gap = anyEnabled ? 180 : 0;
+        var offX = rightEdge + gap;
+        var offY = 0;
+        for (var j = 0; j < idx; j++) {
+            if (root.draft[j].disabled) {
+                offX += root.footW(root.draft[j]) + 140;
+            }
+        }
+        return { "x": offX, "y": offY };
+    }
+
+    function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+        return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+    }
+
+    function ensureNoOverlap(targetIdx) {
+        if (targetIdx < 0 || targetIdx >= root.draft.length) return;
+        var m = root.draft[targetIdx];
+        if (m.disabled || (m.mirror && m.mirror !== "")) return;
+        var mw = root.footW(m), mh = root.footH(m);
+        var collides = false;
+        var rightEdge = 0;
+        for (var i = 0; i < root.draft.length; i++) {
+            if (i === targetIdx) continue;
+            var o = root.draft[i];
+            if (o.disabled || (o.mirror && o.mirror !== "")) continue;
+            var ow = root.footW(o), oh = root.footH(o);
+            rightEdge = Math.max(rightEdge, o.x + ow);
+            if (root.rectsOverlap(m.x, m.y, mw, mh, o.x, o.y, ow, oh)) {
+                collides = true;
+            }
+        }
+        if (collides) {
+            m.x = rightEdge;
+            m.y = 0;
+        }
+    }
+
+    function resolveAllOverlaps() {
+        var placed = [];
+        var anyMoved = false;
+        for (var i = 0; i < root.draft.length; i++) {
+            var m = root.draft[i];
+            if (m.disabled || (m.mirror && m.mirror !== "")) continue;
+            var mw = root.footW(m), mh = root.footH(m);
+            var collides = false;
+            var rightEdge = 0;
+            for (var p = 0; p < placed.length; p++) {
+                var o = placed[p];
+                rightEdge = Math.max(rightEdge, o.x + o.w);
+                if (root.rectsOverlap(m.x, m.y, mw, mh, o.x, o.y, o.w, o.h)) {
+                    collides = true;
+                }
+            }
+            if (collides) {
+                m.x = rightEdge;
+                m.y = 0;
+                anyMoved = true;
+            }
+            placed.push({ x: m.x, y: m.y, w: mw, h: mh });
+        }
+        return anyMoved;
+    }
+
     function bbox() {
         var minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9, any = false;
         for (var i = 0; i < root.draft.length; i++) {
             var m = root.draft[i];
-            if (m.disabled) continue;
+            var dp = root.displayPos(i);
             any = true;
-            minX = Math.min(minX, m.x);
-            minY = Math.min(minY, m.y);
-            maxX = Math.max(maxX, m.x + root.footW(m));
-            maxY = Math.max(maxY, m.y + root.footH(m));
+            minX = Math.min(minX, dp.x);
+            minY = Math.min(minY, dp.y);
+            maxX = Math.max(maxX, dp.x + root.footW(m));
+            maxY = Math.max(maxY, dp.y + root.footH(m));
         }
         if (!any) return { "x": 0, "y": 0, "w": 1920, "h": 1080 };
         return { "x": minX, "y": minY, "w": Math.max(1, maxX - minX), "h": Math.max(1, maxY - minY) };
@@ -396,7 +493,7 @@ Item {
         }
         root.normalize();
         root.dragging = false;
-        root.tick++;
+        root.commitDraft();
     }
 
     function tidyGaps() {
@@ -414,7 +511,7 @@ Item {
         if (i < 0 || i >= root.draft.length || root.draft[i].disabled) return;
         root.mainName = root.draft[i].name;
         root.normalize();
-        root.tick++;
+        root.commitDraft();
     }
 
     function normalize() {
@@ -499,7 +596,7 @@ Item {
                     }
                 }
                 root.mainName = restoredMain || root.deriveMain();
-                root.tick++;
+                root.commitDraft();
                 showToast("Discarded pending changes");
             }
         } catch (_) {}
@@ -510,6 +607,8 @@ Item {
     // ============================================================
     function applyChanges() {
         if (root.busy) return;
+        // Guarantee non-mirrored active monitors never overlap at (0,0)
+        if (root.resolveAllOverlaps()) root.normalize();
         var prev = root.committed;
         var nextSpecs = root.specsAll();
         var next = JSON.stringify(nextSpecs);
@@ -549,7 +648,8 @@ Item {
         }
 
         root.committed = next;
-        root.tick++;
+        root.commitDraft();
+        refreshTimer.interval = 1200;
         refreshTimer.restart();
     }
 
@@ -567,7 +667,7 @@ Item {
             curX += root.footW(m);
         }
         root.mainName = root.deriveMain();
-        root.tick++;
+        root.commitDraft();
         showToast("Arranged in continuous row (Click Apply to confirm)");
     }
 
@@ -598,7 +698,7 @@ Item {
             }
         }
         if (root.tidyGaps()) root.normalize();
-        root.tick++;
+        root.commitDraft();
         showToast("Auto DPI calculated for all monitors (Click Apply to confirm)");
     }
 
@@ -615,7 +715,7 @@ Item {
             if (m.disabled) continue;
             m.mirror = (m.name === src) ? "" : src;
         }
-        root.tick++;
+        root.commitDraft();
         showToast("Cloned displays to " + src + " (Click Apply to confirm)");
     }
 
@@ -735,7 +835,7 @@ Item {
         anchors.margins: 20
         spacing: 16
 
-        // ── TOP HEADER & QUICK ACTIONS ──────────────────────────────
+        // ── TOP HEADER (clean, no colliding buttons) ────────────────
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
@@ -750,24 +850,27 @@ Item {
                     font.pixelSize: 18
                     font.weight: Font.Bold
                     color: NexaUI.NexaColors.text
+                    elide: Text.ElideRight
+                    width: parent.width
                 }
 
                 Text {
                     text: root.monCount === 1
-                        ? "1 Display detected \u00b7 Drag screens to arrange topology"
-                        : root.monCount + " Displays detected \u00b7 Drag screens to arrange topology without coordinate math"
+                        ? "1 display detected \u00b7 Drag screen to configure"
+                        : root.monCount + " displays detected \u00b7 Pick a screen below or drag to extend"
                     font.family: NexaUI.NexaTypography.familyBody
                     font.pixelSize: 12
                     color: NexaUI.NexaColors.mutedText
+                    elide: Text.ElideRight
+                    width: parent.width
                 }
             }
 
-            // Quick Actions Bar
+            // Primary header actions (compact, never overlaps title)
             Row {
                 spacing: 8
                 Layout.alignment: Qt.AlignVCenter
 
-                // Identify Physical Screens
                 Rectangle {
                     width: idRow.implicitWidth + 14
                     height: 32
@@ -792,7 +895,6 @@ Item {
                     }
                 }
 
-                // Project Mode OSD
                 Rectangle {
                     visible: root.monCount > 1
                     width: projRow.implicitWidth + 14
@@ -818,108 +920,6 @@ Item {
                     }
                 }
 
-                // Extend Row
-                Rectangle {
-                    width: extRow.implicitWidth + 14
-                    height: 32
-                    radius: root.rad(6)
-                    color: extHov.containsMouse ? NexaUI.NexaColors.hoverStrong : NexaUI.NexaColors.hover
-                    border.width: 1
-                    border.color: NexaUI.NexaColors.borderSubtle
-
-                    Row {
-                        id: extRow
-                        anchors.centerIn: parent
-                        spacing: 6
-                        Text { text: "󰍺"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
-                        Text { text: "Extend Row"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 12; font.weight: Font.Medium; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
-                    }
-                    MouseArea {
-                        id: extHov
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.extendAutoRow()
-                    }
-                }
-
-                // Auto DPI All
-                Rectangle {
-                    width: dpiRow.implicitWidth + 14
-                    height: 32
-                    radius: root.rad(6)
-                    color: dpiHov.containsMouse ? NexaUI.NexaColors.hoverStrong : NexaUI.NexaColors.hover
-                    border.width: 1
-                    border.color: NexaUI.NexaColors.borderSubtle
-
-                    Row {
-                        id: dpiRow
-                        anchors.centerIn: parent
-                        spacing: 6
-                        Text { text: "󰹑"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
-                        Text { text: "Auto DPI All"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 12; font.weight: Font.Medium; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
-                    }
-                    MouseArea {
-                        id: dpiHov
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.autoDpiAll()
-                    }
-                }
-
-                // Mirror All
-                Rectangle {
-                    visible: root.monCount > 1
-                    width: mirRow.implicitWidth + 14
-                    height: 32
-                    radius: root.rad(6)
-                    color: mirHov.containsMouse ? NexaUI.NexaColors.hoverStrong : NexaUI.NexaColors.hover
-                    border.width: 1
-                    border.color: NexaUI.NexaColors.borderSubtle
-
-                    Row {
-                        id: mirRow
-                        anchors.centerIn: parent
-                        spacing: 6
-                        Text { text: "󰍹"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
-                        Text { text: "Mirror All"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 12; font.weight: Font.Medium; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
-                    }
-                    MouseArea {
-                        id: mirHov
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.mirrorAllToMain()
-                    }
-                }
-
-                // Settle Link
-                Rectangle {
-                    width: setRow.implicitWidth + 14
-                    height: 32
-                    radius: root.rad(6)
-                    color: setHov.containsMouse ? NexaUI.NexaColors.hoverStrong : NexaUI.NexaColors.hover
-                    border.width: 1
-                    border.color: NexaUI.NexaColors.borderSubtle
-
-                    Row {
-                        id: setRow
-                        anchors.centerIn: parent
-                        spacing: 6
-                        Text { text: "󰢮"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 13; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
-                        Text { text: "Settle Link"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 12; font.weight: Font.Medium; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
-                    }
-                    MouseArea {
-                        id: setHov
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.settleModes()
-                    }
-                }
-
-                // Refresh
                 Rectangle {
                     width: 32
                     height: 32
@@ -946,64 +946,213 @@ Item {
             }
         }
 
-        // ── SPLIT WORKSPACE: CANVAS (LEFT) & CONTROLS (RIGHT) ──────
+        // ── SPLIT WORKSPACE: SELECTOR + CANVAS (LEFT) & INSPECTOR (RIGHT) ──
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 16
 
-            // ── 1. INTERACTIVE DRAG-ARRANGE CANVAS ──────────────────
-            Rectangle {
-                id: canvasArea
+            // Left column: monitor selector pills + layout toolbar + canvas
+            ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: root.rad(8)
-                color: Qt.rgba(0, 0, 0, 0.22)
-                border.width: 1
-                border.color: NexaUI.NexaColors.borderSubtle
-                clip: true
+                spacing: 10
 
-                // Subtle grid guidelines
-                Repeater {
-                    model: 5
-                    Rectangle {
-                        x: 0
-                        y: index * (canvasArea.height / 5)
-                        width: canvasArea.width
-                        height: 1
-                        color: Qt.rgba(1, 1, 1, 0.03)
+                // Monitor selector chips (easy click selection even when disabled/stacked)
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Repeater {
+                        model: root.monCount
+                        delegate: Rectangle {
+                            required property int index
+                            readonly property var m: (index >= 0 && index < root.draft.length) ? root.draft[index] : null
+                            readonly property bool active: root.selected === index
+                            readonly property bool live: m ? !m.disabled : false
+                            readonly property bool isMain: m ? (m.name === root.mainName && !m.disabled) : false
+
+                            height: 34
+                            width: chipRow.implicitWidth + 20
+                            radius: root.rad(8)
+                            color: active
+                                ? NexaUI.NexaColors.alpha(NexaUI.NexaColors.primary, 0.16)
+                                : (chipMa.containsMouse ? NexaUI.NexaColors.hoverStrong : NexaUI.NexaColors.surfaceContainer)
+                            border.width: active ? 1.5 : 1
+                            border.color: active ? NexaUI.NexaColors.primary : NexaUI.NexaColors.borderSubtle
+
+                            Row {
+                                id: chipRow
+                                anchors.centerIn: parent
+                                spacing: 7
+
+                                Rectangle {
+                                    width: 18; height: 18; radius: root.rad(4)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: active ? NexaUI.NexaColors.primary : NexaUI.NexaColors.surfaceContainerHighest
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: String(index + 1)
+                                        font.family: NexaUI.NexaTypography.familyMono
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                        color: active ? NexaUI.NexaColors.onPrimary : NexaUI.NexaColors.text
+                                    }
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: m ? m.name : ""
+                                    font.family: NexaUI.NexaTypography.familyMono
+                                    font.pixelSize: 11
+                                    font.weight: Font.Bold
+                                    color: live ? NexaUI.NexaColors.text : NexaUI.NexaColors.mutedText
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: live
+                                        ? (isMain ? "MAIN" : (Math.round(m.refresh) + "Hz"))
+                                        : "OFF"
+                                    font.family: NexaUI.NexaTypography.familyMono
+                                    font.pixelSize: 9
+                                    font.weight: Font.Bold
+                                    color: isMain ? NexaUI.NexaColors.primary : NexaUI.NexaColors.mutedText
+                                }
+                            }
+
+                            MouseArea {
+                                id: chipMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.selected = index
+                            }
+                        }
                     }
                 }
 
-                // Canvas instructions hint
-                Text {
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.margins: 14
-                    text: "DRAG SCREENS TO ARRANGE \u00b7 EDGES SNAP AUTOMATICALLY"
-                    font.family: NexaUI.NexaTypography.familyMono
-                    font.pixelSize: 10
-                    font.letterSpacing: 1.2
-                    color: Qt.rgba(NexaUI.NexaColors.text.r, NexaUI.NexaColors.text.g, NexaUI.NexaColors.text.b, 0.40)
+                // Compact quick-layout toolbar
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Rectangle {
+                        width: extRow.implicitWidth + 14
+                        height: 28
+                        radius: root.rad(6)
+                        color: extHov.containsMouse ? NexaUI.NexaColors.hoverStrong : NexaUI.NexaColors.hover
+                        border.width: 1
+                        border.color: NexaUI.NexaColors.borderSubtle
+                        Row {
+                            id: extRow; anchors.centerIn: parent; spacing: 5
+                            Text { text: "󰍺"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 12; color: NexaUI.NexaColors.primary; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: "Extend Row"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; font.weight: Font.Medium; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
+                        }
+                        MouseArea { id: extHov; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.extendAutoRow() }
+                    }
+
+                    Rectangle {
+                        width: dpiRow.implicitWidth + 14
+                        height: 28
+                        radius: root.rad(6)
+                        color: dpiHov.containsMouse ? NexaUI.NexaColors.hoverStrong : NexaUI.NexaColors.hover
+                        border.width: 1
+                        border.color: NexaUI.NexaColors.borderSubtle
+                        Row {
+                            id: dpiRow; anchors.centerIn: parent; spacing: 5
+                            Text { text: "󰹑"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 12; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: "Auto DPI"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; font.weight: Font.Medium; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
+                        }
+                        MouseArea { id: dpiHov; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.autoDpiAll() }
+                    }
+
+                    Rectangle {
+                        visible: root.monCount > 1
+                        width: mirRow.implicitWidth + 14
+                        height: 28
+                        radius: root.rad(6)
+                        color: mirHov.containsMouse ? NexaUI.NexaColors.hoverStrong : NexaUI.NexaColors.hover
+                        border.width: 1
+                        border.color: NexaUI.NexaColors.borderSubtle
+                        Row {
+                            id: mirRow; anchors.centerIn: parent; spacing: 5
+                            Text { text: "󰍹"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 12; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: "Mirror All"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; font.weight: Font.Medium; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
+                        }
+                        MouseArea { id: mirHov; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.mirrorAllToMain() }
+                    }
+
+                    Rectangle {
+                        width: setRow.implicitWidth + 14
+                        height: 28
+                        radius: root.rad(6)
+                        color: setHov.containsMouse ? NexaUI.NexaColors.hoverStrong : NexaUI.NexaColors.hover
+                        border.width: 1
+                        border.color: NexaUI.NexaColors.borderSubtle
+                        Row {
+                            id: setRow; anchors.centerIn: parent; spacing: 5
+                            Text { text: "󰢮"; font.family: NexaUI.NexaTypography.familyIcon; font.pixelSize: 12; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: "Settle Link"; font.family: NexaUI.NexaTypography.familyBody; font.pixelSize: 11; font.weight: Font.Medium; color: NexaUI.NexaColors.text; anchors.verticalCenter: parent.verticalCenter }
+                        }
+                        MouseArea { id: setHov; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.settleModes() }
+                    }
                 }
 
-                // Drag Tiles Repeater
-                Repeater {
-                    model: root.monCount
+                // ── 1. INTERACTIVE DRAG-ARRANGE CANVAS ──────────────────
+                Rectangle {
+                    id: canvasArea
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: root.rad(8)
+                    color: Qt.rgba(0, 0, 0, 0.22)
+                    border.width: 1
+                    border.color: NexaUI.NexaColors.borderSubtle
+                    clip: true
 
-                    delegate: Rectangle {
-                        id: tile
-                        required property int index
-                        readonly property var m: (index >= 0 && index < root.draft.length) ? root.draft[index] : null
-                        readonly property var v: root.view()
-                        readonly property real k: tile.v.k
-                        readonly property bool on: root.selected === index
-                        readonly property bool live: tile.m ? !tile.m.disabled : true
-                        readonly property bool isMain: tile.m ? (tile.m.name === root.mainName && !tile.m.disabled) : false
+                    // Subtle grid guidelines
+                    Repeater {
+                        model: 5
+                        Rectangle {
+                            x: 0
+                            y: index * (canvasArea.height / 5)
+                            width: canvasArea.width
+                            height: 1
+                            color: Qt.rgba(1, 1, 1, 0.03)
+                        }
+                    }
 
-                        visible: !!tile.m
-                        x: { void root.tick; return tile.m ? (tile.m.x * tile.v.k + tile.v.ox) : 0; }
-                        y: { void root.tick; return tile.m ? (tile.m.y * tile.v.k + tile.v.oy) : 0; }
+                    // Canvas instructions hint
+                    Text {
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.margins: 14
+                        text: "DRAG ACTIVE SCREENS TO ARRANGE \u00b7 EDGES SNAP AUTOMATICALLY"
+                        font.family: NexaUI.NexaTypography.familyMono
+                        font.pixelSize: 10
+                        font.letterSpacing: 1.2
+                        color: Qt.rgba(NexaUI.NexaColors.text.r, NexaUI.NexaColors.text.g, NexaUI.NexaColors.text.b, 0.40)
+                    }
+
+                    // Drag Tiles Repeater
+                    Repeater {
+                        model: root.monCount
+
+                        delegate: Rectangle {
+                            id: tile
+                            required property int index
+                            readonly property var m: (index >= 0 && index < root.draft.length) ? root.draft[index] : null
+                            readonly property var v: root.view()
+                            readonly property real k: tile.v.k
+                            readonly property bool on: root.selected === index
+                            readonly property bool live: tile.m ? !tile.m.disabled : true
+                            readonly property bool isMain: tile.m ? (tile.m.name === root.mainName && !tile.m.disabled) : false
+                            readonly property var dp: { void root.tick; return root.displayPos(tile.index); }
+
+                            visible: !!tile.m
+                            z: tile.on ? 10 : (tile.live ? 5 : 1)
+                            x: { void root.tick; return tile.m ? (tile.dp.x * tile.v.k + tile.v.ox) : 0; }
+                            y: { void root.tick; return tile.m ? (tile.dp.y * tile.v.k + tile.v.oy) : 0; }
                         width: { void root.tick; return tile.m ? Math.max(54, root.footW(tile.m) * tile.v.k) : 54; }
                         height: { void root.tick; return tile.m ? Math.max(40, root.footH(tile.m) * tile.v.k) : 40; }
                         radius: root.rad(6)
@@ -1097,11 +1246,12 @@ Item {
                                     lastX = 0;
                                     lastY = 0;
                                     root.selected = tile.index;
-                                } else {
+                                } else if (tile.live) {
                                     root.endDrag(tile.index);
                                 }
                             }
                             onTranslationChanged: {
+                                if (!tile.live) return;
                                 var dx = translation.x - lastX;
                                 var dy = translation.y - lastY;
                                 lastX = translation.x;
@@ -1119,6 +1269,7 @@ Item {
                         }
                     }
                 }
+            }
             }
 
             // ── 2. SELECTED MONITOR INSPECTOR PANEL ─────────────────
@@ -1280,11 +1431,14 @@ Item {
                                     onClicked: {
                                         if (!root.sel) return;
                                         root.sel.disabled = !root.sel.disabled;
-                                        if (root.sel.disabled && root.sel.name === root.mainName) {
+                                        if (!root.sel.disabled) {
+                                            // Auto-extend beside active monitor(s) instead of overlapping at (0,0)
+                                            root.ensureNoOverlap(root.selected);
+                                        } else if (root.sel.name === root.mainName) {
                                             root.mainName = root.deriveMain();
                                         }
                                         root.normalize();
-                                        root.tick++;
+                                        root.commitDraft();
                                     }
                                 }
                             }
@@ -1483,7 +1637,7 @@ Item {
                                                 root.sel.mode = rateChip.modelData.spec;
                                                 root.sel.refresh = rateChip.modelData.rate;
                                                 root.sel.isCustomMode = false;
-                                                root.tick++;
+                                                root.commitDraft();
                                             }
                                         }
                                     }
@@ -1556,7 +1710,7 @@ Item {
                                             onClicked: {
                                                 if (!root.sel) return;
                                                 root.sel.scale = scaleChip.sVal;
-                                                root.tick++;
+                                                root.commitDraft();
                                             }
                                         }
                                     }
@@ -1621,7 +1775,7 @@ Item {
                                                 if (!root.sel) return;
                                                 root.sel.transform = rotChip.rItem.rot;
                                                 root.normalize();
-                                                root.tick++;
+                                                root.commitDraft();
                                             }
                                         }
                                     }
@@ -1684,7 +1838,7 @@ Item {
                                                 if (!root.sel) return;
                                                 root.sel.vrrMode = vrrChip.modelData.val;
                                                 root.sel.vrr = vrrChip.modelData.val > 0;
-                                                root.tick++;
+                                                root.commitDraft();
                                             }
                                         }
                                     }
@@ -1736,7 +1890,7 @@ Item {
                                                 onClicked: {
                                                     if (!root.sel) return;
                                                     root.sel.bitdepth = bdChip.modelData;
-                                                    root.tick++;
+                                                    root.commitDraft();
                                                 }
                                             }
                                         }
@@ -1788,7 +1942,7 @@ Item {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
                                             root.xwaylandZeroScaling = !root.xwaylandZeroScaling;
-                                            root.tick++;
+                                            root.commitDraft();
                                         }
                                     }
                                 }
@@ -1952,7 +2106,7 @@ Item {
                                         onClicked: {
                                             if (!root.sel) return;
                                             root.sel.mirror = "";
-                                            root.tick++;
+                                            root.commitDraft();
                                         }
                                     }
                                 }
@@ -1998,7 +2152,7 @@ Item {
                                             onClicked: {
                                                 if (!root.sel) return;
                                                 root.sel.mirror = mirChip.tgtName;
-                                                root.tick++;
+                                                root.commitDraft();
                                             }
                                         }
                                     }

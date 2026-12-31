@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import "../../NewNexaUI" as NexaUI
@@ -15,6 +16,17 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+    // Always attach to the currently focused active monitor (never stay stuck on a disabled panel)
+    screen: {
+        const fm = Hyprland.focusedMonitor;
+        if (fm && fm.name) {
+            for (let i = 0; i < Quickshell.screens.length; ++i) {
+                if (Quickshell.screens[i].name === fm.name) return Quickshell.screens[i];
+            }
+        }
+        return Quickshell.screens.length > 0 ? Quickshell.screens[0] : null;
+    }
 
     anchors {
         top: true
@@ -38,7 +50,7 @@ PanelWindow {
         statusProc.running = false;
         statusProc.running = true;
         root.visible = true;
-        keyScope.forceActiveFocus();
+        Qt.callLater(() => keyScope.forceActiveFocus());
         autoCloseTimer.restart();
     }
 

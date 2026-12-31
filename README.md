@@ -67,6 +67,7 @@ NEXA is split into three tightly integrated layers so UI stays silky-smooth whil
 
 - **State & Theming:** Settings live in `~/.config/nexa/config/*.json`. Changing a wallpaper runs `nexad` + Matugen to regenerate palettes for Quickshell, Hyprland (`colors.lua`), GTK, Qt/KDE, terminals, and browsers.
 - **Unified Motion (`NexaMotion`):** Bar popups, island transitions, and controls read `motion.json` (`enabled`, `reduceMotion`, `motionScale`, `preset`, custom cubic-bezier curves) for consistent speed and easing across the shell.
+- **Native Display Engine (`nexad display daemon`):** Connects directly to Hyprland's `.socket2.sock` for zero-shell hotplug, EDID-keyed 2D topology memory, workspace evacuation/affinity restore, native `zbus` clamshell lid inhibition, lock-screen hotplug/unplug failsafe, and a 15-second Rust auto-revert watchdog.
 - **Spatial Depth Wallpapers:** `wallpaperDepth/` and `rust/src/wallpaper_depth/` support parallax depth maps and foreground subject occlusion using precompiled `.frag.qsb` GPU shaders.
 - **Zero-Lag Scratchpads:** Terminal (`Super + Shift + Return`), File Manager (`Super + E`), and Music (`Super + M`) are managed by a Rust state machine with focus memory and mutual exclusion.
 
@@ -114,7 +115,7 @@ nexa status       # Check status of all Nexa processes
 
 ## ✨ Key Features
 
-- **TopBar & Unified Popups:** Configurable bar (`top`, `bottom`, `left`, `right`) with Notification, Music, Clock/Weather, Brightness, Volume, Performance, Power, Wi-Fi, Bluetooth, and Battery popups—all synced to `NexaMotion`.
+- **TopBar & Unified Popups:** Multi-monitor bar (`top`, `bottom`, `left`, `right`) with Notification, Music, redesigned Clock/Weather (3-column Day/Night sun-moon arc + 5-day forecast), Brightness, Volume, Performance, Power, Wi-Fi (native Rust DNS & Cloudflare speed test), Bluetooth, and Battery popups—all synced to `NexaMotion`.
 - **Dynamic Island & OSDs:** Interactive notch for quick status, search palette (`Super + Space`), and zero-latency volume, mic, brightness, lock-key, and airplane-mode OSDs.
 - **Controls Window (`Super + C` / ``Super + ` ``):** Compact quick-control dashboard with live CPU/MEM/GPU telemetry graph, Wi-Fi, Bluetooth, power profiles, volume/brightness sliders, and hold-to-confirm session actions.
 - **Dock & Settings Hub (`Super + ,`):** Dedicated settings for Profile, Connections, Performance, Sound & Audio, Display, Power & Sleep, Recording, Bars, Dock, Widgets, Decorations, Motion & Physics, Lock Screen, Window Manager, and System Themes.
@@ -124,7 +125,7 @@ nexa status       # Check status of all Nexa processes
 - **Desktop Widgets & GPU Waveforms:** Desktop clock, calendar, notes, day progress ring, configurable audio visualizer, and 4 GPU waveforms (`Classic`, `Bars`, `Ribbon`, `Edge Aura`).
 - **Workspace Switcher & Overview:** Fast switcher ribbon (`Super + Tab` / `Super + Shift + Tab`) and full visual Workspace Manager (`Super + Shift + W` / `Super + O`).
 - **Live Keybinds Cheat-Sheet (`Super + /`):** Built-in overlay reading directly from your active keybinds.
-- **Display Projection (`Super + Alt + P` / `XF86Display`):** Switch between PC only, Duplicate, Extend, and Second screen only.
+- **Multi-Monitor Display Subsystem & Projection (`Super + Alt + P` / `XF86Display`):** Scales to any number of monitors with per-EDID 2D layout memory, monitor selector chips, auto-extend overlap prevention, `Identify` overlay, 15s auto-revert watchdog, clamshell & lock-screen unplug failsafe, 3-state VRR, 8/10-bit depth, Gaming Native XWayland, per-monitor wallpapers (with `skwd-paper-v2` wildcard auto-split & busy retry), configurable Matugen source policy, and monitor-wise screenshot/recording.
 - **Zero-Latency Game Mode (`Super + Alt + G`):** Toggle performance mode for gaming.
 - **Custom Lock Screen & Avatars:** Animated lock screen with circular profile avatar (`nexa-avatar.sh`).
 
@@ -214,15 +215,15 @@ All bindings live in `~/.config/hypr/config/binds.lua` and reload instantly on s
 │   ├── decorations/           # Window & rail decorations
 │   ├── island/                # Dynamic Island, OSDs & Control Center
 │   ├── modules/               # appLauncher, bar, battery, clipboard, controls, desktopWidgets,
-│   │                          # dock, keybinds, lockthemes, network, power, search, settings,
-│   │                          # wallpaper (+ wallpaperDepth/), waveform, workspace
+│   │                          # display, dock, keybinds, lockthemes, network, power, search,
+│   │                          # settings, wallpaper (+ wallpaperDepth/), waveform, workspace
 │   ├── NewNexaUI/             # Core tokens (NexaColors, NexaMotion, NexaOptics, NexaTypography)
 │   ├── services/              # Daemon IPC, theming, dock, bar, weather & system state
 │   └── shell.qml              # Main shell entry point
 ├── rust/                      # `nexad` Rust backend daemon & CLI
-│   └── src/                   # core, desktop, hardware, hyprland, palette, services,
-│                              # wallpaper, wallpaper_depth
-└── scripts/                   # Management scripts (nexa.sh, nexa-avatar.sh, nexa-dns, etc.)
+│   └── src/                   # core, desktop, display, hardware (incl. dns, speedtest),
+│                              # hyprland, media_tools, palette, services, wallpaper, wallpaper_depth
+└── scripts/                   # Management scripts (nexa.sh, nexa-avatar.sh, nexa-eq, etc.)
 ```
 
 ---

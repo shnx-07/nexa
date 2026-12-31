@@ -483,9 +483,13 @@ impl TargetMonitorConfig {
             parts.push("bitdepth = 10".to_string());
         }
 
-        if let Some(ref src) = self.mirror_source {
-            if !src.is_empty() {
+        match self.mirror_source {
+            Some(ref src) if !src.is_empty() => {
                 parts.push(format!(r#"mirror = "{}""#, src));
+            }
+            _ => {
+                // Explicitly clear any prior mirror assignment when switching back to Extend/ExternalOnly
+                parts.push(r#"mirror = """#.to_string());
             }
         }
 
