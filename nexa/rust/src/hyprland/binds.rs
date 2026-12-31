@@ -43,6 +43,10 @@ pub struct CursorPosRef {
     pub y: i32,
 }
 
+fn default_scale() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Deserialize, Default, Clone)]
 pub struct MonitorRef {
     pub id: i32,
@@ -55,6 +59,10 @@ pub struct MonitorRef {
     pub width: i32,
     #[serde(default)]
     pub height: i32,
+    #[serde(default = "default_scale")]
+    pub scale: f64,
+    #[serde(default)]
+    pub transform: u8,
     #[serde(default)]
     pub focused: bool,
     #[serde(rename = "specialWorkspace", default)]
@@ -62,6 +70,25 @@ pub struct MonitorRef {
     /// The regular workspace underneath any visible special workspace.
     #[serde(rename = "activeWorkspace", default)]
     pub active_workspace: Option<WorkspaceRef>,
+}
+
+impl MonitorRef {
+    /// Returns logical dimensions after dividing by display scale and
+    /// swapping axes for 90°/270° rotated (including flipped) transforms.
+    pub fn logical_size(&self) -> (i32, i32) {
+        let safe_scale = if self.scale.is_finite() && self.scale > 0.0 {
+            self.scale
+        } else {
+            1.0
+        };
+        let lw = (self.width as f64 / safe_scale).round() as i32;
+        let lh = (self.height as f64 / safe_scale).round() as i32;
+        if self.transform & 1 != 0 {
+            (lh.max(1), lw.max(1))
+        } else {
+            (lw.max(1), lh.max(1))
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]
@@ -80,6 +107,10 @@ struct ScratchpadState {
     window_terminal: Option<String>,
     window_files: Option<String>,
     window_music: Option<String>,
+    /// Last focused monitor logical (width, height) each scratchpad was fitted to.
+    last_size_terminal: Option<(i32, i32)>,
+    last_size_files: Option<(i32, i32)>,
+    last_size_music: Option<(i32, i32)>,
 }
 
 fn runtime_file(name: &str) -> PathBuf {
@@ -175,6 +206,19 @@ fn window_slot<'a>(s: &'a mut ScratchpadState, kind: &str) -> Option<&'a mut Opt
     }
 }
 
+/// Mutable access to the last fitted monitor logical size for one scratchpad kind.
+fn last_size_slot<'a>(
+    s: &'a mut ScratchpadState,
+    kind: &str,
+) -> Option<&'a mut Option<(i32, i32)>> {
+    match kind {
+        "terminal" => Some(&mut s.last_size_terminal),
+        "files" => Some(&mut s.last_size_files),
+        "music" => Some(&mut s.last_size_music),
+        _ => None,
+    }
+}
+
 /// Makes sure the state knows which window owns the scratchpad `kind`.
 /// Keeps the recorded owner if it is still alive in the special workspace,
 /// otherwise adopts the first window found there.
@@ -259,32 +303,57 @@ fn get_hypr_app_var(var_name: &str, default: &str) -> String {
     default.to_string()
 }
 
-fn get_target_dimensions(kind: &str) -> (i32, i32) {
-    let (mon_w, mon_h) = focused_monitor()
-        .map(|m| (m.width, m.height))
-        .filter(|&(w, h)| w > 0 && h > 0)
-        .unwrap_or((1920, 1080));
+fn focused_logical_size() -> (i32, i32) {
+    focused_monitor()
+        .filter(|m| m.width > 0 && m.height > 0)
+        .map(|m| m.logical_size())
+        .unwrap_or((1920, 1080))
+}
 
-    match kind {
-        "terminal" => (
-            (mon_w as f64 * 0.55).round() as i32,
-            (mon_h as f64 * 0.52).round() as i32,
-        ),
-        "music" => (
-            (mon_w as f64 * 0.662).round() as i32,
-            (mon_h as f64 * 0.785).round() as i32,
-        ),
-        _ => (
-            (mon_w as f64 * 0.55).round() as i32,
-            (mon_h as f64 * 0.55).round() as i32,
-        ),
+fn target_dimensions_for_size(kind: &str, mon_w: i32, mon_h: i32) -> (i32, i32) {
+    let (rw, rh) = match kind {
+        "terminal" => (0.55, 0.52),
+        "music" => (0.662, 0.785),
+        _ => (0.55, 0.55),
+    };
+    let w = ((mon_w as f64 * rw).round() as i32).clamp(1, mon_w.max(1));
+    let h = ((mon_h as f64 * rh).round() as i32).clamp(1, mon_h.max(1));
+    (w, h)
+}
+
+fn client_needs_refit(
+    client: &HyprClientRef,
+    target_w: i32,
+    target_h: i32,
+    mon_w: i32,
+    mon_h: i32,
+    last_monitor_size: Option<(i32, i32)>,
+) -> bool {
+    if !client.floating {
+        return true;
     }
+    if last_monitor_size != Some((mon_w, mon_h)) {
+        return true;
+    }
+    if client.size.len() != 2 {
+        return false;
+    }
+    let (cw, ch) = (client.size[0], client.size[1]);
+    if cw <= 0 || ch <= 0 {
+        return false;
+    }
+    let overflows = cw > mon_w || ch > mon_h;
+    let orientation_mismatch = (cw > ch && target_h > target_w) || (ch > cw && target_w > target_h);
+    overflows || orientation_mismatch
 }
 
 fn get_monitor_center() -> (i32, i32) {
     focused_monitor()
         .filter(|m| m.width > 0 && m.height > 0)
-        .map(|m| (m.x + m.width / 2, m.y + m.height / 2))
+        .map(|m| {
+            let (lw, lh) = m.logical_size();
+            (m.x + lw / 2, m.y + lh / 2)
+        })
         .unwrap_or((960, 540))
 }
 
@@ -741,22 +810,34 @@ fn toggle_scratchpad_inner(kind: &str) -> Result<(), String> {
         .cloned();
     debug(&format!("existing_client={}", existing.is_some()));
 
-    if let Some(client) = existing {
-        // Ensure floating geometry if the window got reset to tiled.
-        if !client.floating {
-            let (w, h) = get_target_dimensions(kind);
+    let (mon_w, mon_h) = focused_logical_size();
+    let refit_addr = if let Some(client) = existing {
+        // Ensure floating geometry and re-fit when untiled, when the focused
+        // monitor's logical size changed (including landscape <-> landscape),
+        // when overflowing logical bounds, or when orientation mismatches.
+        let (w, h) = target_dimensions_for_size(kind, mon_w, mon_h);
+        let last_size = last_size_slot(&mut state, kind).and_then(|s| *s);
+        if client_needs_refit(&client, w, h, mon_w, mon_h, last_size) {
             let addr = &client.address;
-            let _ = dispatch(&format!(r#"hl.dsp.window.float({{ window = "address:{addr}" }})"#));
+            if !client.floating {
+                let _ = dispatch(&format!(r#"hl.dsp.window.float({{ window = "address:{addr}" }})"#));
+            }
             let _ = dispatch(&format!(
                 r#"hl.dsp.window.resize({{ x = {w}, y = {h}, relative = false, window = "address:{addr}" }})"#
             ));
             let _ = dispatch(&format!(r#"hl.dsp.window.center({{ window = "address:{addr}" }})"#));
+            if let Some(slot) = last_size_slot(&mut state, kind) {
+                *slot = Some((mon_w, mon_h));
+            }
+            Some(client.address.clone())
+        } else {
+            None
         }
     } else {
         // COLD LAUNCH: start silently in the special workspace with floating geometry,
         // then wait until the window has mapped. The lock is held for the whole wait,
         // so a second keypress cannot spawn a duplicate.
-        let (w, h) = get_target_dimensions(kind);
+        let (w, h) = target_dimensions_for_size(kind, mon_w, mon_h);
         let command_to_run = match kind {
             "terminal" => {
                 let term = get_hypr_app_var("TERMINAL", "kitty");
@@ -788,7 +869,11 @@ fn toggle_scratchpad_inner(kind: &str) -> Result<(), String> {
         // Record the freshly mapped window as the owner of this scratchpad.
         let fresh: Vec<HyprClientRef> = query_json("clients").unwrap_or_default();
         claim_scratchpad_window(&mut state, kind, &target_ws, &fresh);
-    }
+        if let Some(slot) = last_size_slot(&mut state, kind) {
+            *slot = Some((mon_w, mon_h));
+        }
+        None
+    };
 
     // Mark this scratchpad as the one to restore focus from, then show it.
     state.active_kind = Some(kind.to_string());
@@ -804,6 +889,178 @@ fn toggle_scratchpad_inner(kind: &str) -> Result<(), String> {
         return Err(format!("{target_ws} did not become visible"));
     }
 
+    if let Some(ref addr) = refit_addr {
+        let _ = dispatch(&format!(r#"hl.dsp.window.center({{ window = "address:{addr}" }})"#));
+    }
+
     focus_scratchpad(kind, &target_ws);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(width: i32, height: i32, scale: f64, transform: u8) -> MonitorRef {
+        MonitorRef {
+            id: 0,
+            name: "test".to_string(),
+            x: 0,
+            y: 0,
+            width,
+            height,
+            scale,
+            transform,
+            focused: true,
+            special_workspace: None,
+            active_workspace: None,
+        }
+    }
+
+    fn client(floating: bool, size: Vec<i32>) -> HyprClientRef {
+        HyprClientRef {
+            address: "0xabc".to_string(),
+            class: "kitty".to_string(),
+            title: "kitty".to_string(),
+            workspace: WorkspaceRef {
+                id: -98,
+                name: "special:terminal".to_string(),
+            },
+            floating,
+            at: vec![0, 0],
+            size,
+        }
+    }
+
+    #[test]
+    fn logical_size_handles_scale_and_transform() {
+        assert_eq!(monitor(1920, 1080, 1.0, 0).logical_size(), (1920, 1080));
+        assert_eq!(monitor(1920, 1080, 1.5, 0).logical_size(), (1280, 720));
+        assert_eq!(monitor(2560, 1440, 1.0, 1).logical_size(), (1440, 2560));
+        assert_eq!(monitor(2560, 1440, 1.0, 2).logical_size(), (2560, 1440));
+        assert_eq!(monitor(2560, 1440, 1.0, 3).logical_size(), (1440, 2560));
+        assert_eq!(monitor(2560, 1440, 1.0, 5).logical_size(), (1440, 2560));
+        assert_eq!(monitor(1920, 1080, 0.0, 0).logical_size(), (1920, 1080));
+        assert_eq!(monitor(1920, 1080, f64::NAN, 0).logical_size(), (1920, 1080));
+    }
+
+    #[test]
+    fn monitor_ref_serde_defaults_scale_and_transform() {
+        let minimal: MonitorRef =
+            serde_json::from_str(r#"{"id":0,"name":"eDP-1","width":1920,"height":1080}"#).unwrap();
+        assert_eq!(minimal.scale, 1.0);
+        assert_eq!(minimal.transform, 0);
+        assert_eq!(minimal.logical_size(), (1920, 1080));
+
+        let rotated: MonitorRef = serde_json::from_str(
+            r#"{"id":1,"name":"HDMI-A-1","width":2560,"height":1440,"scale":1.25,"transform":3}"#,
+        )
+        .unwrap();
+        assert_eq!(rotated.logical_size(), (1152, 2048));
+    }
+
+    #[test]
+    fn target_dimensions_fit_logical_bounds() {
+        assert_eq!(target_dimensions_for_size("terminal", 1920, 1080), (1056, 562));
+        assert_eq!(target_dimensions_for_size("music", 1920, 1080), (1271, 848));
+        assert_eq!(target_dimensions_for_size("files", 1920, 1080), (1056, 594));
+
+        assert_eq!(target_dimensions_for_size("terminal", 1440, 2560), (792, 1331));
+        assert_eq!(target_dimensions_for_size("music", 1440, 2560), (953, 2010));
+        assert_eq!(target_dimensions_for_size("files", 1440, 2560), (792, 1408));
+
+        assert_eq!(target_dimensions_for_size("music", 1280, 720), (847, 565));
+    }
+
+    #[test]
+    fn client_refit_detects_untiled_monitor_change_overflow_and_orientation_mismatch() {
+        // Untiled always refits.
+        assert!(client_needs_refit(
+            &client(false, vec![792, 1331]),
+            792,
+            1331,
+            1440,
+            2560,
+            Some((1440, 2560)),
+        ));
+        // Unknown previous monitor size refits immediately.
+        assert!(client_needs_refit(
+            &client(true, vec![1408, 792]),
+            1056,
+            594,
+            1920,
+            1080,
+            None,
+        ));
+        // Moving between landscape monitors (2560x1440 <-> 1920x1080) refits files/terminal.
+        assert!(client_needs_refit(
+            &client(true, vec![1408, 792]),
+            1056,
+            594,
+            1920,
+            1080,
+            Some((2560, 1440)),
+        ));
+        assert!(client_needs_refit(
+            &client(true, vec![1056, 562]),
+            1408,
+            749,
+            2560,
+            1440,
+            Some((1920, 1080)),
+        ));
+        // Scale change (100% -> 150%) refits even within the same orientation.
+        assert!(client_needs_refit(
+            &client(true, vec![1056, 562]),
+            704,
+            374,
+            1280,
+            720,
+            Some((1920, 1080)),
+        ));
+        // Music sized for landscape overflows portrait width.
+        assert!(client_needs_refit(
+            &client(true, vec![1695, 1130]),
+            953,
+            2010,
+            1440,
+            2560,
+            Some((1440, 2560)),
+        ));
+        // Terminal sized for landscape fits width but mismatches portrait orientation.
+        assert!(client_needs_refit(
+            &client(true, vec![1408, 749]),
+            792,
+            1331,
+            1440,
+            2560,
+            Some((1440, 2560)),
+        ));
+        // Portrait window reopened on landscape mismatches orientation.
+        assert!(client_needs_refit(
+            &client(true, vec![792, 1331]),
+            1408,
+            749,
+            2560,
+            1440,
+            Some((2560, 1440)),
+        ));
+        // Same monitor logical size, same orientation, manually resized within bounds stays untouched.
+        assert!(!client_needs_refit(
+            &client(true, vec![900, 1500]),
+            792,
+            1331,
+            1440,
+            2560,
+            Some((1440, 2560)),
+        ));
+        assert!(!client_needs_refit(
+            &client(true, vec![1100, 620]),
+            1056,
+            562,
+            1920,
+            1080,
+            Some((1920, 1080)),
+        ));
+    }
 }
